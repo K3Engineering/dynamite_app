@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../services/app_settings.dart';
 import '../models/board_calibration.dart';
+import '../models/derived_channel.dart';
 import '../models/display_unit.dart';
 
 import '../models/bt_scan.dart';
@@ -39,7 +40,7 @@ import 'firmware_update_screen.dart';
 class LiveTab extends StatefulWidget {
   const new({super.key, required this.onGoToDevices});
 
-  /// The idle prompt's "Connect a device" action; the shell owns the tab index.
+  /// Connect/setup actions; the shell owns the tab index.
   final VoidCallback onGoToDevices;
 
   @override
@@ -110,7 +111,9 @@ class _LiveTabState extends State<LiveTab> {
       final hub = context.read<DataHub>();
       final result = recording.startSession(
         channelLabels: context.read<RigState>().channelTitles,
-        visibleChannels: settings.activeChannels,
+        // Sessions record raw hardware channels only; derived channels are
+        // recomputable display-side at review time.
+        visibleChannels: settings.activeChannels.sublist(0, kAdcChannelCount),
         // The unit the instrument is drawing, as the export's default.
         displayUnit: settings.displayUnit.effective(hub.unitAvailability),
       );
@@ -167,6 +170,24 @@ class _LiveTabState extends State<LiveTab> {
         _ => null,
       },
     );
+    // Subscribed so a math-profile change flips the CTA without a stream edge.
+    final mathChannelCount = context.select<DataHub, int>(
+      (h) => h.derivedChannels.length,
+    );
+
+    // The on-screen family's channels (see [AppSettings.channelFamily]):
+    // [tableIds] for the stats table (inactive included, greyed),
+    // [graphIds] for the graphs (active only).
+    final tableIds = [
+      for (int i = 0; i < hub.channelCount; i++)
+        if (settings.channelFamily.includes(i)) i,
+    ];
+    final graphIds = [
+      for (final i in tableIds)
+        if (settings.activeChannels[i]) i,
+    ];
+    final showMathCta =
+        settings.channelFamily == ChannelFamily.math && mathChannelCount == 0;
 
     final healthListenable = context.read<FeedHealthTracker>().health;
     return SafeArea(
@@ -187,7 +208,21 @@ class _LiveTabState extends State<LiveTab> {
           ),
           if (invalidBoardDetail != null)
             BoardFaultBanner(detail: invalidBoardDetail),
-          if (streaming)
+          if (streaming && showMathCta)
+            // The Math family selected with no math channels configured:
+            // the dead end gets a way out.
+            Expanded(
+              child: EmptyPlaceholder(
+                icon: Icons.calculate_outlined,
+                title: 'No math channels configured',
+                hint: 'Set up the rig\'s math channels to use this view',
+                action: FilledButton(
+                  onPressed: widget.onGoToDevices,
+                  child: const Text('Set up math channels'),
+                ),
+              ),
+            )
+          else if (streaming)
             Expanded(
               child: ValueListenableBuilder<bool>(
                 valueListenable: _showDerivative,
@@ -197,6 +232,7 @@ class _LiveTabState extends State<LiveTab> {
                       settings: settings,
                       rig: rig,
                       hub: hub,
+                      channelIds: tableIds,
                       ctrl: _graphCtrl,
                       unit: unit,
                       showDerivative: showDerivative,
@@ -205,7 +241,7 @@ class _LiveTabState extends State<LiveTab> {
                       child: _buildGraphArea(
                         hub,
                         unit,
-                        settings.activeChannelIndices,
+                        graphIds,
                         showDerivative,
                       ),
                     ),
@@ -263,6 +299,13 @@ class _LiveTabState extends State<LiveTab> {
       showDerivative: showDerivative,
     );
   }
+
+  /// Display label per channel id: the rig's hardware titles, then the
+  /// derived channels' minted labels (see `derived_channel.dart`).
+  static List<String> _channelLabels(RigState rig, DataHub hub) => [
+    ...rig.channelTitles,
+    for (final d in hub.derivedChannels) d.label,
+  ];
 }
 
 // ---------------------------------------------------------------------------
@@ -454,6 +497,10 @@ class LiveStats extends StatefulWidget {
   final RigState rig;
   final DataHub hub;
 
+  /// The channel ids the table shows: the on-screen family's channels,
+  /// inactive included greyed (see [AppSettings.channelFamily]).
+  final List<int> channelIds;
+
   /// The graph viewport; the Peak row reports the max over this window.
   final GraphController ctrl;
 
@@ -466,6 +513,7 @@ class LiveStats extends StatefulWidget {
     required this.settings,
     required this.rig,
     required this.hub,
+    required this.channelIds,
     required this.ctrl,
     required this.unit,
     this.showDerivative = false,
@@ -536,10 +584,12 @@ class _LiveStatsState extends State<LiveStats> {
     });
   }
 
-  double? _liveValue(int channel) {
-    final mean = widget.hub.liveRawMeans?[channel];
+  double? _liveValue(int id) {
+    // Derived channels have no hardware block mean.
+    if (isDerivedChannelId(id)) return widget.hub.currentValue(id, widget.unit);
+    final mean = widget.hub.liveRawMeans?[id];
     if (mean == null) return null;
-    return widget.hub.converterFor(channel).net(widget.unit, mean);
+    return widget.hub.converterFor(id).net(widget.unit, mean);
   }
 
   @override
@@ -549,37 +599,47 @@ class _LiveStatsState extends State<LiveStats> {
     final settings = widget.settings;
     final rig = widget.rig;
     final unit = widget.unit;
+    final channelIds = widget.channelIds;
+    final labels = _LiveTabState._channelLabels(rig, hub);
+
+    // Derived channels have no ADC rail of their own.
     final clipped = [
-      for (int i = 0; i < kAdcChannelCount; i++) hub.statsClipped(i),
+      for (final i in channelIds) !isDerivedChannelId(i) && hub.statsClipped(i),
     ];
     final (viewStart, viewEnd) = ctrl.resolve(hub.graphBounds).range;
 
     return Column(
       children: [
         ChannelStatsTable(
-          labels: rig.channelTitles,
-          activeChannels: settings.activeChannels,
-          unassignedChannels: [
-            for (int i = 0; i < kAdcChannelCount; i++)
-              unit.isForce && hub.calibrationFor(i).loadCell == null,
+          labels: [for (final i in channelIds) labels[i]],
+          activeChannels: [
+            for (final i in channelIds) settings.activeChannels[i],
           ],
-          onToggleChannel: (i) =>
+          unassignedChannels: [
+            for (final i in channelIds)
+              unit.isForce &&
+                  !isDerivedChannelId(i) &&
+                  hub.calibrationFor(i).loadCell == null,
+          ],
+          onToggleChannel: (pos) {
+            final i = channelIds[pos];
+            unawaited(
               settings.setChannelActive(i, !settings.activeChannels[i]),
+            );
+          },
           unit: unit,
           clipped: clipped,
           rows: [
             ChannelStatsRow(
               label: 'Live',
-              values: [
-                for (int i = 0; i < kAdcChannelCount; i++) _liveValue(i),
-              ],
+              values: [for (final i in channelIds) _liveValue(i)],
               emphasized: true,
               stale: _stale,
             ),
             ChannelStatsRow(
               label: 'Peak',
               values: [
-                for (int i = 0; i < kAdcChannelCount; i++)
+                for (final i in channelIds)
                   hub.peakValue(i, unit, start: viewStart, end: viewEnd),
               ],
             ),
@@ -590,14 +650,14 @@ class _LiveStatsState extends State<LiveStats> {
                 // through the diff map. A real load step in the window
                 // reads as noise: a wiggle meter, not a spec.
                 values: [
-                  for (int i = 0; i < kAdcChannelCount; i++)
+                  for (final i in channelIds)
                     switch (hub.windowedStdDev(
                       i,
                       hub.totalSamples - 4 * hub.sampleRateHz,
                       hub.totalSamples,
                     )) {
                       final sigma? =>
-                        hub.converterFor(i).diffMap(unit)?.call(sigma),
+                        hub.seriesConverterFor(i).diffMap(unit)?.call(sigma),
                       null => null,
                     },
                 ],
@@ -608,13 +668,31 @@ class _LiveStatsState extends State<LiveStats> {
               ChannelStatsRow(
                 label: 'dF/dt',
                 values: [
-                  for (int i = 0; i < kAdcChannelCount; i++)
-                    hub.currentDerivative(i, unit),
+                  for (final i in channelIds) hub.currentDerivative(i, unit),
                 ],
                 stale: _stale,
               ),
           ],
         ),
+        // Bound blends refuse electrical units (see
+        // [GraphSeriesQueries.isForceOnlyBlend]): they show '—' with
+        // no other explanation, so name them once.
+        if ([
+              for (final i in channelIds)
+                if (settings.activeChannels[i] && hub.isForceOnlyBlend(i, unit))
+                  labels[i],
+            ]
+            case final forceOnly when forceOnly.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text(
+              '— ${forceOnly.join(', ')}: force-only — select a force '
+              'unit to show',
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
         // Say why converted units show '—', once.
         if (switch (hub.boardCalibration) {
               UnprovisionedBoardCalibration() =>
