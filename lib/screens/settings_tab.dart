@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../models/app_meta.dart';
+import '../models/derived_channel.dart';
 import '../models/display_unit.dart';
 import '../services/app_settings.dart';
 import '../services/data_hub.dart';
@@ -90,6 +91,19 @@ class _SettingsTabState extends State<SettingsTab> {
                 ],
                 selected: unit,
                 enabled: enabledUnits,
+              ),
+              const SizedBox(height: 16),
+
+              Text('Channels', style: Theme.of(context).textTheme.titleSmall),
+              const SizedBox(height: 8),
+              SegmentedButton<ChannelFamily>(
+                segments: [
+                  for (final f in ChannelFamily.values)
+                    ButtonSegment(value: f, label: Text(f.label)),
+                ],
+                selected: {settings.channelFamily},
+                onSelectionChanged: (selection) =>
+                    settings.setChannelFamily(selection.first),
               ),
               const SizedBox(height: 16),
 
