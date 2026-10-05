@@ -841,7 +841,9 @@ void main() {
                 ctrl: ctrl,
                 unit: .raw,
                 activeChannels: const [0],
-                showDerivative: true,
+                analysis: const AnalysisPaneSelection(
+                  kind: AnalysisPaneKind.derivative,
+                ),
               ),
             ),
           ),
