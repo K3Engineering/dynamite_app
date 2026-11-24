@@ -69,6 +69,7 @@ void main() {
       VoidCallback? onTogglePause,
       VoidCallback? onTare,
       VoidCallback? onTareSettings,
+      VoidCallback? onInjectTest,
     }) => tester.pumpWidget(
       ChangeNotifierProvider<DataHub>.value(
         value: DataHub(),
@@ -82,6 +83,7 @@ void main() {
               onTogglePause: onTogglePause ?? () {},
               onTare: onTare ?? () {},
               onTareSettings: onTareSettings ?? () {},
+              onInjectTest: onInjectTest ?? () {},
             ),
           ),
         ),
@@ -161,6 +163,14 @@ void main() {
       await tester.tap(byIcon(Icons.pause));
       await tester.tap(tareButton());
       expect((recordCalls, pauseCalls, tareCalls), (1, 1, 1));
+    });
+
+    testWidgets('TEST SINE invokes the injection callback', (tester) async {
+      var injected = false;
+      await pumpButtons(tester, onInjectTest: () => injected = true);
+
+      await tester.tap(find.byIcon(Icons.bug_report));
+      expect(injected, isTrue);
     });
 
     testWidgets('touch long-press on TARE shows help without taring', (
