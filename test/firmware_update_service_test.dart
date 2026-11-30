@@ -78,6 +78,7 @@ void main() {
       events: events,
       demo: DemoDevice(),
       onDeviceFlash: (_) {},
+      onBoardCalibrationUpdated: (_) {},
       onAdcData: (_) {},
       onSampleRate: (_) {},
     );

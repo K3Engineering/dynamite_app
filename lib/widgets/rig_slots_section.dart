@@ -18,8 +18,8 @@ const quickSensitivitiesMvV = <double>[1, 2, 3];
 ///
 /// Edits take effect in this app immediately; nothing reaches the device until
 /// "Save to device" (the flash doc is the rig's truth: reads are automatic,
-/// writes explicit). Document and unsaved edits die with the link, so the
-/// parent mounts this only while streaming.
+/// writes explicit). Link loss drops the document but may retain edits for
+/// rebasing; the parent mounts this only while streaming.
 class RigSlotsSection extends StatefulWidget {
   const new({super.key, required this.rig});
 
@@ -56,9 +56,8 @@ class _RigSlotsSectionState extends State<RigSlotsSection> {
         'Load cells saved to device.',
       );
     } else if (rig.hasPending) {
-      // Only a live link can still hold edits: on a link drop RigState already
-      // discarded them and surfaced its own notice, so this continuation must
-      // not claim "changes kept" over the link-loss messages.
+      // A retained draft stays pending on link loss, so this message remains
+      // accurate even when the save failed because its transport timed out.
       showErrorSnackBar(
         ScaffoldMessenger.of(context),
         'Could not write to the device — changes kept.',
@@ -88,9 +87,8 @@ class _RigSlotsSectionState extends State<RigSlotsSection> {
     final slots = rig.effectiveSlots;
     final dirty = rig.hasPending;
 
-    // Dirty implies connected: both the document and pending edits die
-    // with the link (see RigState), and the parent unmounts this section
-    // once the link stops streaming.
+    // A dirty state here has a fresh live document: offline retained drafts
+    // have no document, and a same-device read rebases them before this mounts.
     final canSave = dirty && !_saving;
 
     return Column(
@@ -322,10 +320,10 @@ class _ChannelGutter extends StatelessWidget {
   }
 }
 
-/// The always-present save-state bar. Unsaved edits are discarded on
-/// disconnect, hence the error tint while dirty. One layout for both
-/// states — the buttons keep their space while hidden, so the bar (and the
-/// slot list below) never moves when the dirty state flips.
+/// The always-present save-state bar. Dirty changes can outlive the link and
+/// differ from the device, hence the error tint. One layout for both states —
+/// the buttons keep their space while hidden, so the bar (and the slot list
+/// below) never moves when the dirty state flips.
 class _StatusBar extends StatelessWidget {
   const new({
     required this.dirty,

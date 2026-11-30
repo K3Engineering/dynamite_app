@@ -41,7 +41,7 @@ class DataHub extends ChangeNotifier
   int _sampleRateHz = 1000;
 
   /// Push the sample rate parsed from the device config readback (once per
-  /// link, before the feed subscription).
+  /// link, after the feed subscription succeeds and before streaming).
   void setSampleRate(int hz) => _sampleRateHz = hz;
 
   /// Per-channel tare offset in raw counts; null = no offset. Null is
@@ -470,6 +470,11 @@ class DataHub extends ChangeNotifier
   void clearBoardCalibration() {
     if (_boardCalibration == null) return;
     _boardCalibration = null;
+    // Existing bucket sums still belong to the forgotten map. A later board
+    // read (prev == null) must not expose them under the new map.
+    for (final acc in _valueBuckets) {
+      acc.disarmMvV();
+    }
     _calibrationVersion++;
     notifyListeners();
   }

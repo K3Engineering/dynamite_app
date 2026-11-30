@@ -110,6 +110,9 @@ class DemoDevice implements LinkTransport, LinkBackend {
   void handleOtaFrame(Uint8List data) =>
       throw StateError('OTA frame routed to the demo device');
 
+  @override
+  bool get isOtaActive => false;
+
   /// The demo has no OTA service. The flash UI is gated off it, so a session
   /// here means the guard failed — fail loudly rather than fake a flash.
   @override

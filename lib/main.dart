@@ -102,7 +102,8 @@ void main() async {
     pauseChanges: monitorPause,
     pausedNow: () => monitorPause.paused,
   );
-  // A link loss ends the rig session; a dirty discard is surfaced.
+  // Link loss drops the stale document; RigState retains its dirty map until
+  // the next device's identity is known.
   RigLinkGuard(
     rig: rigState,
     linkChanges: linkManager,

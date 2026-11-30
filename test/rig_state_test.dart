@@ -14,8 +14,8 @@ import 'helpers/flash_docs.dart';
 
 import 'package:dynamite_app/services/rig_state.dart';
 
-/// Tests for [RigState]: flash reads, pending edits (which die with the
-/// link), save/revert, and history. The backend is a fake whose "device"
+/// Tests for [RigState]: flash reads, retained same-device edits, save/revert,
+/// and history. The backend is a fake whose "device"
 /// applies slot writes to its stored document the way the real transport
 /// mutates User-folder keys; SharedPreferences is mocked.
 class _FakeBackend implements LinkBackend {
@@ -76,8 +76,8 @@ void main() {
   late _FakeBackend transport;
   late AppEvents events;
 
-  Future<RigState> newRig() async => RigState(
-    backend: () => transport,
+  Future<RigState> newRig({bool backendAvailable = true}) async => RigState(
+    backend: () => backendAvailable ? transport : null,
     connectedDeviceName: () => transport.deviceName,
     prefs: await SharedPreferences.getInstance(),
     events: events,
@@ -239,29 +239,100 @@ void main() {
       },
     );
 
-    test('a link drop discards the document and pending edits', () async {
+    test('a link drop retains dirty slots for a same-device read', () async {
       final rig = await newRig();
       rig.onFlashRead('dev1', 'Bench unit', fixture());
       rig.setSlot(
         3,
         const LoadCellProfile(name: 'New', capacityKg: 50, sensitivityMvV: 1),
       );
+      final discarded = <AppEvent>[];
+      final sub = events.stream.listen(discarded.add);
+      addTearDown(() => unawaited(sub.cancel()));
 
-      final discarded = events.stream.firstWhere((e) => e is RigEditsDiscarded);
       rig.onLinkDropped();
       expect(rig.hasDeviceDoc, isFalse);
-      expect(rig.hasPending, isFalse);
-      expect(rig.channelTitles[3], 'CH 3'); // no document: bare channels
-      expect(await discarded, isA<RigEditsDiscarded>());
+      expect(rig.boardCalibration, isNull);
+      expect(rig.hasPending, isTrue);
+      expect(rig.channelTitles[3], 'CH 3'); // no live doc: bare channels
+      // No backend may receive a detached map, even if a stale backend object
+      // is still reachable through the callback.
+      expect(await rig.saveToDevice(), isFalse);
+      expect(transport.lastWrittenSlots, isNull);
+      expect(discarded.whereType<RigEditsDiscarded>(), isEmpty);
 
       // The typed-in cell was recorded in history at edit time, so
       // re-entering it after a reconnect is a pick, not a re-type.
       expect(rig.history.map((e) => e.cell.name), contains('New'));
 
-      // Reconnecting re-reads and starts clean.
+      // Reconnecting re-reads fresh board/KVS state and rebases the complete
+      // desired map. Merely adopting the document writes nothing.
+      rig.onFlashRead(
+        'dev1',
+        'Bench unit',
+        flashFromDoc(recalibratedDoc(), pgaGains: const [1, 1, 1, 1]),
+      );
+      expect(rig.hasPending, isTrue);
+      expect(rig.channelTitles[3], 'New');
+      expect(rig.kvsSnapshot!.user['lc0.sens'], '1.9985');
+      expect(rig.kvsSnapshot!.user.containsKey('lc3.name'), isFalse);
+      // The complete desired map also retains slot 0's old sensitivity, even
+      // though the freshly read KVS underneath it now says 1.9985.
+      expect(rig.channelCells[0]?.sensitivityMvV, closeTo(1.9993, 1e-12));
+      expect(transport.lastWrittenSlots, isNull);
+      expect(discarded.whereType<RigEditsDiscarded>(), isEmpty);
+    });
+
+    test('a different-device read discards the retained map', () async {
+      final rig = await newRig();
+      rig.onFlashRead('dev1', 'Bench unit', fixture());
+      rig.setSlot(
+        3,
+        const LoadCellProfile(name: 'New', capacityKg: 50, sensitivityMvV: 1),
+      );
+      rig.onLinkDropped();
+      final discarded = events.stream.firstWhere((e) => e is RigEditsDiscarded);
+
+      rig.onFlashRead('dev2', 'Other unit', fixture());
+
+      expect(await discarded, isA<RigEditsDiscarded>());
+      expect(rig.hasPending, isFalse);
+      expect(rig.channelTitles[3], 'CH 3');
+      expect(transport.lastWrittenSlots, isNull);
+    });
+
+    test('explicit revert discards a retained map', () async {
+      final rig = await newRig();
+      rig.onFlashRead('dev1', 'Bench unit', fixture());
+      rig.setSlot(
+        3,
+        const LoadCellProfile(name: 'New', capacityKg: 50, sensitivityMvV: 1),
+      );
+      rig.onLinkDropped();
+      final discarded = <AppEvent>[];
+      final sub = events.stream.listen(discarded.add);
+      addTearDown(() => unawaited(sub.cancel()));
+
+      rig.revert();
+      expect(rig.hasPending, isFalse);
       rig.onFlashRead('dev1', 'Bench unit', fixture());
       expect(rig.hasPending, isFalse);
       expect(rig.channelTitles[3], 'CH 3');
+      expect(discarded.whereType<RigEditsDiscarded>(), isEmpty);
+    });
+
+    test('a detached draft with no backend makes save return false', () async {
+      final rig = await newRig(backendAvailable: false);
+      rig.onFlashRead('dev1', 'Bench unit', fixture());
+      rig.setSlot(
+        3,
+        const LoadCellProfile(name: 'New', capacityKg: 50, sensitivityMvV: 1),
+      );
+      rig.onLinkDropped();
+
+      expect(rig.hasPending, isTrue);
+      expect(await rig.saveToDevice(), isFalse);
+      expect(rig.hasPending, isTrue);
     });
   });
 
@@ -326,14 +397,41 @@ void main() {
 
       transport.writeGate = Completer<void>();
       final saveFuture = rig.saveToDevice();
-      // The link dies while the write is in flight: the document and the
-      // pending session go with it, so the save must NOT commit.
+      // The document becomes stale while the map is retained; the old save
+      // cannot commit against a different state object.
       rig.onLinkDropped();
       transport.writeGate!.complete();
 
       expect(await saveFuture, isFalse);
       expect(rig.hasDeviceDoc, isFalse);
-      expect(rig.hasPending, isFalse);
+      expect(rig.hasPending, isTrue);
+    });
+
+    test('a late save cannot overwrite a same-device rebased map', () async {
+      final rig = await newRig();
+      rig.onFlashRead('dev1', 'Bench unit', fixture());
+      rig.setSlot(
+        3,
+        const LoadCellProfile(name: 'New', capacityKg: 50, sensitivityMvV: 1),
+      );
+
+      transport.writeGate = Completer<void>();
+      final saveFuture = rig.saveToDevice();
+      rig.onLinkDropped();
+      rig.onFlashRead('dev1', 'Bench unit', fixture());
+      rig.setSlot(
+        4,
+        const LoadCellProfile(name: 'Other', capacityKg: 10, sensitivityMvV: 2),
+      );
+      transport.writeGate!.complete();
+
+      expect(await saveFuture, isFalse);
+      expect(rig.hasPending, isTrue);
+      expect(rig.effectiveSlots[3]?.name, 'New');
+      expect(rig.effectiveSlots[4]?.name, 'Other');
+      // The old save's successful read-back was not adopted as document truth.
+      expect(rig.kvsSnapshot!.user.containsKey('lc3.name'), isFalse);
+      expect(rig.kvsSnapshot!.user['lc4.name'], 'Spare 50');
     });
 
     test('a read-back mismatch fails the save and keeps the edits', () async {

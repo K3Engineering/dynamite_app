@@ -112,11 +112,17 @@ class KvsFlashTransport {
   /// else — the board half, unknown keys — untouched. All writes go to the
   /// User folder, where the slots live; the app never writes Factory.
   ///
-  /// Throws when the device rejects a SET — the caller keeps its pending
-  /// edits. A retry re-issues the whole diff; every op is idempotent (SET
-  /// overwrites, DEL of a missing key is a rejection the transport absorbs),
-  /// so a partially applied save still converges. Without a prior read the
-  /// snapshot is empty, so every key is written and nothing is deleted.
+  /// Ordinary protocol failures (busy, device error, or a rejected SET/DEL)
+  /// leave the client usable: the caller retains pending edits and may retry
+  /// on this link. The whole diff is idempotent (SET overwrites; DEL absorbs
+  /// an absent-key rejection), so a partially applied save converges.
+  ///
+  /// A transport, timeout, or frame error instead spends the client and makes
+  /// its owner reconnect and read a fresh snapshot. The desired slot map must
+  /// be carried explicitly to that new link and submitted again; this transport
+  /// neither retries on the ambiguous wire nor reapplies edits automatically.
+  /// Without a prior read the snapshot is empty, so every key is written and
+  /// nothing is deleted.
   Future<void> writeSlots(Map<String, String> lcKeys) async {
     for (final key in lcKeys.keys) {
       if (!rigSlotKeys.contains(key)) {

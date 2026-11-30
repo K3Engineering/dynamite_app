@@ -1,17 +1,26 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:dynamite_app/models/bt_scan.dart' show BtLinkState;
 
 import 'package:dynamite_app/screens/devices_tab.dart'
-    show InactiveRowMood, InactiveRowVisual, inactiveRowVisual;
+    show
+        InactiveRowMood,
+        InactiveRowVisual,
+        inactiveRowVisual,
+        presentedActiveDeviceId;
 import 'package:dynamite_app/services/ble_link_manager.dart'
-    show BleLinkManager;
+    show
+        BleLinkManager,
+        ConnectFailureKind,
+        ConnectRefused,
+        Disconnected,
+        SetupFailed;
 import 'package:dynamite_app/status_colors.dart' show StatusColors;
 
 /// Tests for [inactiveRowVisual], the inactive device row's full presentation
 /// mapping (icon/colors/subtitle + the mood that drives stale-last ordering).
-/// The mood priority is the point: a reconnect-settle window outranks a
-/// recorded connect failure (transient beats history), which outranks
-/// staleness (actionable beats maybe-gone), which outranks the normal look.
+/// The mood priority is the point: a reconnect-settle window outranks history;
+/// otherwise staleness also applies to failures so old failed rows dim and sink.
 void main() {
   const status = StatusColors.light;
   final colors = ColorScheme.fromSeed(seedColor: Colors.blue);
@@ -58,14 +67,25 @@ void main() {
       },
     );
 
-    test('a failure hint outranks an otherwise-stale row', () {
+    test('a stale failure keeps its text but uses the dim stale treatment', () {
       final v = row(lastAliveMs: now - 60000, failureHint: "Couldn't connect");
+      expect(v.mood, InactiveRowMood.stale);
+      expect(v.icon, Icons.error_outline);
+      expect(v.subtitle, "Couldn't connect");
+      final dim = colors.onSurface.withValues(alpha: 0.38);
+      expect(v.iconColor, dim);
+      expect(v.subtitleColor, dim);
+      expect(v.cardColor, colors.surfaceContainerHighest);
+      expect(v.titleColor, dim);
+    });
+
+    test('a fresh failure keeps the error treatment', () {
+      final v = row(lastAliveMs: now - 1000, failureHint: "Couldn't connect");
       expect(v.mood, InactiveRowMood.failed);
       expect(v.icon, Icons.error_outline);
       expect(v.iconColor, colors.error);
       expect(v.subtitle, "Couldn't connect");
       expect(v.subtitleColor, colors.error);
-      // No dimming: the failure treatment replaces the stale one.
       expect(v.cardColor, isNull);
       expect(v.titleColor, isNull);
     });
@@ -111,6 +131,45 @@ void main() {
 
     test('exactly at the stale boundary is still normal', () {
       expect(row(lastAliveMs: now - staleMs).mood, InactiveRowMood.normal);
+    });
+  });
+
+  group('failed-close row presentation', () {
+    test('refused and failed-setup links leave the active row immediately', () {
+      for (final outcome in [
+        const ConnectRefused(ConnectFailureKind.failed),
+        const SetupFailed('bad constants'),
+      ]) {
+        expect(
+          presentedActiveDeviceId(
+            activeDeviceId: 'device',
+            linkState: BtLinkState.disconnecting,
+            outcome: outcome,
+          ),
+          isEmpty,
+        );
+      }
+    });
+
+    test('ordinary closing and non-closing states stay active', () {
+      String present(BtLinkState state, Disconnected? outcome) =>
+          presentedActiveDeviceId(
+            activeDeviceId: 'device',
+            linkState: state,
+            outcome: outcome,
+          );
+      expect(
+        present(BtLinkState.disconnecting, const Disconnected('dropped')),
+        'device',
+      );
+      expect(present(BtLinkState.disconnecting, null), 'device');
+      expect(
+        present(
+          BtLinkState.connecting,
+          const Disconnected('from an earlier link'),
+        ),
+        'device',
+      );
     });
   });
 }

@@ -17,6 +17,7 @@ import 'package:dynamite_app/services/data_hub.dart';
 import 'package:dynamite_app/services/demo_device.dart';
 import 'package:dynamite_app/services/firmware_catalog.dart';
 import 'package:dynamite_app/services/firmware_update_service.dart';
+import 'package:dynamite_app/services/recording_controller.dart';
 import 'package:dynamite_app/status_colors.dart';
 
 import 'helpers/mockble.dart';
@@ -69,7 +70,18 @@ void main() {
         );
         hub.updateLoadCells(rig.channelCells);
       },
+      onBoardCalibrationUpdated: rig.onBoardCalibrationUpdated,
     );
+    final recording = RecordingController(
+      dataHub: hub,
+      streamingChanges: link,
+      streamingNow: () => link.isStreaming,
+      deviceMetadataSnapshot: () => const {},
+      deviceKvsSnapshot: () => rig.kvsSnapshot,
+      onSessionBoundary: () {},
+      events: events,
+    );
+    addTearDown(recording.dispose);
     await tester.pumpWidget(
       MultiProvider(
         providers: [
@@ -82,6 +94,7 @@ void main() {
           ChangeNotifierProvider<DataHub>.value(value: hub),
           ChangeNotifierProvider<BleLinkManager>.value(value: link),
           ChangeNotifierProvider<RigState>.value(value: rig),
+          ChangeNotifierProvider<RecordingController>.value(value: recording),
           // The firmware card reads this; the harness's demo link is
           // simulated, so the service never reaches the real catalog.
           ChangeNotifierProvider<FirmwareUpdateService>.value(

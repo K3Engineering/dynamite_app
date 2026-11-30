@@ -29,8 +29,12 @@ void main() {
   // The mock device that advertises the ADC service (see _generateServices).
   const deviceId = '2';
 
-  (DataHub, BleLinkManager, VoidCallback) wire({required FakeAsync async}) {
+  setUp(() {
     UniversalBle.setInstance(MockBlePlatform.instance);
+    MockBlePlatform.instance.resetKnobs();
+  });
+
+  (DataHub, BleLinkManager, VoidCallback) wire({required FakeAsync async}) {
     final events = AppEvents();
     final hub = DataHub();
     final decoder = AdcPacketDecoder(hub);
@@ -38,7 +42,8 @@ void main() {
       events: events,
       onDeviceFlash: (flash) => hub.updateBoardCalibration(flash.board),
       onAdcData: decoder.onDataPacket,
-      onSampleRate: (_) {},
+      onSampleRate: hub.setSampleRate,
+      onBoardCalibrationUpdated: (_) {},
     );
     final reset = StreamResetCoordinator(
       hub: hub,
@@ -62,7 +67,6 @@ void main() {
 
   test('reconnecting resets the hub (no splice, no spurious gap)', () {
     fakeAsync((async) {
-      MockBlePlatform.instance.dropEveryNPackets = 0;
       final (hub, link, teardown) = wire(async: async);
 
       unawaited(link.connectToDevice(deviceId));
@@ -97,7 +101,6 @@ void main() {
 
   test('a link drop forgets the dead device\'s board calibration', () {
     fakeAsync((async) {
-      MockBlePlatform.instance.dropEveryNPackets = 0;
       final (hub, link, teardown) = wire(async: async);
 
       unawaited(link.connectToDevice(deviceId));
@@ -119,10 +122,57 @@ void main() {
   });
 
   test(
+    'a failed setup keeps the old rate; success changes it at stream entry',
+    () {
+      fakeAsync((async) {
+        final (hub, link, teardown) = wire(async: async);
+        final streamEntries = <({int sampleRateHz, int totalSamples})>[];
+        var generation = hub.generation;
+        hub.addListener(() {
+          if (hub.generation == generation) return;
+          generation = hub.generation;
+          streamEntries.add((
+            sampleRateHz: hub.sampleRateHz,
+            totalSamples: hub.totalSamples,
+          ));
+        });
+
+        unawaited(link.connectToDevice(deviceId));
+        async.elapse(const Duration(seconds: 4));
+        expect(link.isStreaming, isTrue);
+        expect(hub.sampleRateHz, 1000);
+        expect(hub.totalSamples, greaterThan(0));
+        final oldGeneration = hub.generation;
+
+        unawaited(link.disconnectSelectedDevice());
+        async.elapse(const Duration(seconds: 4));
+        // OSR 2048 -> 2000 samples/s. A failed second setup must not publish it
+        // over the retained first stream.
+        MockBlePlatform.instance.adcClockRegister = 0x0F10;
+        MockBlePlatform.instance.failFeedSubscribe = true;
+        unawaited(link.connectToDevice(deviceId));
+        async.elapse(const Duration(seconds: 4));
+        expect(link.linkState, BtLinkState.idle);
+        expect(hub.sampleRateHz, 1000);
+        expect(hub.generation, oldGeneration);
+
+        MockBlePlatform.instance.failFeedSubscribe = false;
+        unawaited(link.connectToDevice(deviceId));
+        async.elapse(const Duration(seconds: 4));
+        expect(link.isStreaming, isTrue);
+        expect(hub.sampleRateHz, 2000);
+        expect(streamEntries.map((entry) => entry.sampleRateHz), [1000, 2000]);
+        expect(streamEntries.every((entry) => entry.totalSamples == 0), isTrue);
+
+        teardown();
+      });
+    },
+  );
+
+  test(
     'a setup failure clears the calibration just read on that failed link',
     () {
       fakeAsync((async) {
-        MockBlePlatform.instance.dropEveryNPackets = 0;
         MockBlePlatform.instance.failFeedSubscribe = true;
         final (hub, link, teardown) = wire(async: async);
 

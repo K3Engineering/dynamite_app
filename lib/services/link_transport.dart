@@ -74,6 +74,11 @@ abstract interface class LinkTransport {
   /// unexpected characteristic.
   void handleOtaFrame(Uint8List data);
 
+  /// True from session startup through cleanup. The manager uses this to leave
+  /// disconnect reporting to the firmware-update flow, including the expected
+  /// reboot after an accepted image.
+  bool get isOtaActive;
+
   /// Run [body] as an OTA flash session: subscribe to the control
   /// characteristic, hand [body] a wired [OtaClient], then unwind. The ADC feed
   /// stays paused throughout (firmware rejects OTA writes while the streaming
@@ -129,9 +134,13 @@ class BleLinkTransport implements LinkTransport {
   int? _mtu;
   OtaClient? _otaClient;
   bool _disposed = false;
+  bool _otaActive = false;
 
   @override
   bool get isSimulated => false;
+
+  @override
+  bool get isOtaActive => _otaActive;
 
   @override
   LinkBackend? get backend => _backend;
@@ -271,6 +280,7 @@ class BleLinkTransport implements LinkTransport {
   @override
   Future<T> runOta<T>(Future<T> Function(OtaClient client) body) =>
       withFeedPaused(() async {
+        _otaActive = true;
         OtaClient? session;
         try {
           // An earlier feed-maintenance operation or a disconnect during the
@@ -320,6 +330,7 @@ class BleLinkTransport implements LinkTransport {
               }
             }
           }
+          _otaActive = false;
         }
       });
 

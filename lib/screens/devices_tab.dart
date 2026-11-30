@@ -50,7 +50,11 @@ class _DevicesTabState extends State<DevicesTab> {
     // Pull the list once: [BleLinkManager.devices] builds an unmodifiable copy
     // per call.
     final devices = bt.devices;
-    final activeId = bt.activeDeviceId;
+    final activeId = presentedActiveDeviceId(
+      activeDeviceId: bt.activeDeviceId,
+      linkState: bt.linkState,
+      outcome: bt.outcomeFor(bt.activeDeviceId),
+    );
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final visual = btAdapterScanVisual(
       availability: bt.bluetoothState,
@@ -265,6 +269,20 @@ class _DevicesTabState extends State<DevicesTab> {
   }
 }
 
+/// Internal teardown stays Closing until the platform settles. A failed
+/// attempt's row nevertheless becomes inactive as soon as its outcome exists;
+/// [BleLinkManager.canConnectTo] keeps its Connect button disabled meanwhile.
+@visibleForTesting
+String presentedActiveDeviceId({
+  required String activeDeviceId,
+  required BtLinkState linkState,
+  required DeviceOutcome? outcome,
+}) =>
+    linkState == BtLinkState.disconnecting &&
+        (outcome is ConnectRefused || outcome is SetupFailed)
+    ? ''
+    : activeDeviceId;
+
 /// Map a connect-failure [kind] to the per-row hint.
 String connectFailureHint(ConnectFailureKind kind, {required bool isWeb}) =>
     switch (kind) {
@@ -315,8 +333,8 @@ int compareStaleRowsByRecency(int? aAliveMs, int? bAliveMs) =>
 /// [inactiveRowVisual]).
 typedef _DeviceRow = ({DiscoveredDevice device, InactiveRowVisual visual});
 
-/// The inactive row's presentation state. Priority: reconnect window >
-/// failure > staleness > normal.
+/// The inactive row's presentation state. A reconnect window is transient;
+/// otherwise staleness determines dimming and grouping, including for failures.
 @visibleForTesting
 enum InactiveRowMood { normal, stale, failed }
 
@@ -367,17 +385,6 @@ InactiveRowVisual inactiveRowVisual({
       titleColor: null,
     );
   }
-  if (failureHint != null) {
-    return (
-      mood: .failed,
-      icon: Icons.error_outline,
-      iconColor: colors.error,
-      subtitle: failureHint,
-      subtitleColor: colors.error,
-      cardColor: null,
-      titleColor: null,
-    );
-  }
   final freshness = bleRowSubtitle(
     scanRssi: scanRssi,
     scanTs: scanTs,
@@ -385,13 +392,30 @@ InactiveRowVisual inactiveRowVisual({
     nowMs: nowMs,
     supportsScanRssi: supportsScanRssi,
   );
-  if (freshness != null && freshness.stale) {
+  final stale = freshness?.stale ?? false;
+  if (failureHint != null) {
+    // Failure text stays useful after the device goes stale, but no longer
+    // keeps a maybe-gone device visually promoted above the fresh rows.
+    final failureColor = stale
+        ? colors.onSurface.withValues(alpha: 0.38)
+        : colors.error;
+    return (
+      mood: stale ? .stale : .failed,
+      icon: Icons.error_outline,
+      iconColor: failureColor,
+      subtitle: failureHint,
+      subtitleColor: failureColor,
+      cardColor: stale ? colors.surfaceContainerHighest : null,
+      titleColor: stale ? failureColor : null,
+    );
+  }
+  if (stale) {
     final dim = colors.onSurface.withValues(alpha: 0.38);
     return (
       mood: .stale,
       icon: Icons.bluetooth,
       iconColor: dim,
-      subtitle: freshness.text,
+      subtitle: freshness!.text,
       subtitleColor: dim,
       cardColor: colors.surfaceContainerHighest,
       titleColor: dim,

@@ -73,7 +73,7 @@ class AppShellState extends State<AppShell> {
       case RigEditsDiscarded():
         showErrorSnackBar(
           messenger,
-          'Disconnected — unsaved load cell changes were discarded.',
+          'Unsaved load cell changes could not be kept and were discarded.',
         );
       case FirmwareFlashVerified(:final describe):
         showNoticeSnackBar(

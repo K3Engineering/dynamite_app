@@ -52,6 +52,11 @@ class OtaClient {
   /// finalize covers digest-checking the image).
   final Duration ackTimeout;
 
+  static const _abortError = OtaFlashException(
+    'The firmware update was interrupted because the device disconnected. '
+    'Reconnect and try again.',
+  );
+
   /// Raced against every platform await in [flash]: a platform write future
   /// can sit stuck until the BLE stack's own timeout, so link teardown must
   /// release the caller (the flash screen) rather than wait for it. The error
@@ -78,7 +83,7 @@ class OtaClient {
     // have no listener, which would turn this cancellation into an unhandled
     // future error. Every await in [flash] already races [_abort].
     _waiting = null;
-    if (!_aborted) _abort.completeError(StateError('OTA session aborted'));
+    if (!_aborted) _abort.completeError(_abortError);
   }
 
   /// Flash [image] onto the device's next OTA slot. Returns once the device
@@ -89,6 +94,7 @@ class OtaClient {
     required Uint8List image,
     void Function(int sentBytes)? onProgress,
   }) async {
+    if (_aborted) throw _abortError;
     if (_started) throw StateError('OtaClient is single-use');
     _started = true;
 
@@ -104,7 +110,7 @@ class OtaClient {
     }
 
     for (var offset = 0; offset < image.length; offset += chunkSize) {
-      if (_aborted) throw StateError('OTA session aborted');
+      if (_aborted) throw _abortError;
       final end = offset + chunkSize;
       await Future.any([
         writeData(
@@ -143,27 +149,45 @@ class OtaClient {
     String what, {
     bool withoutResponse = false,
   }) async {
-    if (_aborted) throw StateError('OTA session aborted');
+    if (_aborted) throw _abortError;
     final waiting = Completer<Uint8List>();
     _waiting = waiting;
+    Timer? timer;
     try {
-      await Future.any([
-        writeControl(bytes, withoutResponse: withoutResponse),
-        _abort.future,
-      ]);
-      final data = await Future.any([
-        waiting.future.timeout(ackTimeout),
-        _abort.future,
-      ]);
-      if (data.isEmpty) {
-        throw OtaFlashException(
-          'Empty reply while waiting for the device to $what.',
-        );
+      final write = writeControl(bytes, withoutResponse: withoutResponse);
+      final timeout = Completer<Never>()..future.ignore();
+      timer = Timer(ackTimeout, () {
+        timeout.completeError(TimeoutException('OTA ACK', ackTimeout));
+      });
+      final operation = () async {
+        await write;
+        return await Future.any<Uint8List>([waiting.future, timeout.future]);
+      }();
+
+      int responseCode(Uint8List data) {
+        if (data.isEmpty) {
+          throw OtaFlashException(
+            'Empty reply while waiting for the device to $what.',
+          );
+        }
+        return data[0];
       }
-      return data[0];
+
+      try {
+        return responseCode(
+          await Future.any<Uint8List>([operation, _abort.future]),
+        );
+      } on OtaFlashException catch (e) {
+        // An ACK inside the write handler proves the protocol result even if
+        // teardown aborts the still-pending platform write. On a healthy link,
+        // [operation] still requires both the write and the response.
+        if (!identical(e, _abortError) || !waiting.isCompleted) rethrow;
+        return responseCode(await waiting.future);
+      }
     } on TimeoutException {
       throw OtaFlashException('Timed out waiting for the device to $what.');
     } finally {
+      timer?.cancel();
       _waiting = null;
     }
   }

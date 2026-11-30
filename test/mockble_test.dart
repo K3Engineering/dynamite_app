@@ -43,6 +43,7 @@ void main() {
       onDeviceFlash: (flash) => hub.updateBoardCalibration(flash.board),
       onAdcData: decoder.onDataPacket,
       onSampleRate: (_) {},
+      onBoardCalibrationUpdated: (_) {},
     );
 
     return (

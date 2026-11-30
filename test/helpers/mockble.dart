@@ -62,6 +62,9 @@ class MockBlePlatform extends UniversalBlePlatform {
   /// When true, the ADC config read serves garbage, failing the connection.
   bool badAdcConfig = false;
 
+  /// CLOCK register served by the ADC config read (default: 1000 samples/s).
+  int adcClockRegister = 0x0F14;
+
   /// When true, KVS commands throw, failing the connect-time flash read.
   bool failKvsCommands = false;
 
@@ -80,6 +83,10 @@ class MockBlePlatform extends UniversalBlePlatform {
   /// to fail only a feed-pause resubscribe.
   bool failFeedSubscribe = false;
 
+  /// One-shot gate before the next ADC feed subscription succeeds or fails.
+  /// Consumed on entry so a later link can subscribe independently.
+  Completer<void>? feedSubscribeGate;
+
   /// How long a KVS command takes to answer (default instant).
   Duration kvsCommandDelay = Duration.zero;
 
@@ -93,6 +100,12 @@ class MockBlePlatform extends UniversalBlePlatform {
 
   /// Test knob: the OTA request is answered with a NAK.
   bool refuseOtaStart = false;
+
+  /// Leaves an OTA control transaction unanswered without blocking its write.
+  bool suppressOtaReplies = false;
+
+  /// Holds the DONE platform write after its ACK notification is delivered.
+  Completer<void>? otaDoneWriteGate;
 
   /// Test spy: image bytes received on the OTA Data characteristic.
   int otaDataBytes = 0;
@@ -177,11 +190,13 @@ class MockBlePlatform extends UniversalBlePlatform {
     includeAdcService = true;
     includeSoftwareRevision = true;
     badAdcConfig = false;
+    adcClockRegister = 0x0F14;
     failKvsCommands = false;
     kvsCommandsToFail = 0;
     kvsLockWhenStreaming = false;
     kvsDropCommands = false;
     failFeedSubscribe = false;
+    feedSubscribeGate = null;
     kvsCommandDelay = Duration.zero;
     failConnect = false;
     failConnectViaCallback = false;
@@ -200,6 +215,8 @@ class MockBlePlatform extends UniversalBlePlatform {
     rssiReadGate = null;
     otaControlSubscriptionLog.clear();
     refuseOtaStart = false;
+    suppressOtaReplies = false;
+    otaDoneWriteGate = null;
     otaDataBytes = 0;
     kvsCommandLog.clear();
     gattOpLog.clear();
@@ -347,7 +364,7 @@ class MockBlePlatform extends UniversalBlePlatform {
   }
 
   @override
-  Future<void> disconnect(String deviceId) async {
+  Future<void> disconnect(String deviceId, {String? error}) async {
     disconnectCalls.add(deviceId);
     if (hangDisconnect) {
       // No callback: the client's disconnect-timeout reconciliation tears it
@@ -357,7 +374,7 @@ class MockBlePlatform extends UniversalBlePlatform {
     _connectionState = BleConnectionState.disconnected;
     await setNotifiable(deviceId, '', '', BleInputProperty.disabled);
     _connectedDeviceId = null;
-    updateConnection(deviceId, false);
+    updateConnection(deviceId, false, error);
   }
 
   @override
@@ -384,6 +401,13 @@ class MockBlePlatform extends UniversalBlePlatform {
     String characteristic,
     BleInputProperty bleInputProperty,
   ) async {
+    if (characteristic == btChrAdcFeedId &&
+        bleInputProperty == BleInputProperty.notification &&
+        feedSubscribeGate != null) {
+      final gate = feedSubscribeGate!;
+      feedSubscribeGate = null;
+      await gate.future;
+    }
     if (failFeedSubscribe &&
         characteristic == btChrAdcFeedId &&
         bleInputProperty == BleInputProperty.notification) {
@@ -463,12 +487,12 @@ class MockBlePlatform extends UniversalBlePlatform {
     }
     if (characteristic == btChrAdcConfig) {
       if (badAdcConfig) return Uint8List(3);
-      // ADC config: version 1; CLOCK 0x0F14 (four channels, OSR 4096 → 1000 SPS,
-      // matching the feed timer); GAIN 0x0000 (PGA 1x, Pro-like).
+      // ADC config: version 1; CLOCK defaults to 0x0F14 (four channels, OSR
+      // 4096 → 1000 SPS, matching the feed timer); GAIN 0x0000 (PGA 1x).
       return Uint8List(11)
         ..[0] = 1
-        ..[8] = 0x0F
-        ..[7] = 0x14;
+        ..[8] = adcClockRegister >> 8
+        ..[7] = adcClockRegister & 0xFF;
     }
     await Future<void>.delayed(netDelay);
     return Uint8List(255);
@@ -517,12 +541,19 @@ class MockBlePlatform extends UniversalBlePlatform {
         (otaDoneOpcode, 1) => otaDoneAck,
         _ => otaRequestNak,
       };
-      updateCharacteristicValue(
-        deviceId,
-        btChrOtaControl,
-        Uint8List.fromList([reply]),
-        null,
-      );
+      if (!suppressOtaReplies) {
+        updateCharacteristicValue(
+          deviceId,
+          btChrOtaControl,
+          Uint8List.fromList([reply]),
+          null,
+        );
+      }
+      if (value[0] == otaDoneOpcode && otaDoneWriteGate != null) {
+        final gate = otaDoneWriteGate!;
+        otaDoneWriteGate = null;
+        await gate.future;
+      }
     } else if (characteristic == btChrOtaData) {
       // Chunks are consumed in the write handler; no reply.
       otaDataBytes += value.length;

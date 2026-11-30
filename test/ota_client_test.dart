@@ -49,6 +49,13 @@ void main() {
     unawaited(f.then((_) {}, onError: (Object e) => errors.add(e)));
   }
 
+  void expectAbort(List<Object> errors) {
+    expect(errors, hasLength(1));
+    expect(errors.single, isA<OtaFlashException>());
+    expect(errors.single.toString(), contains('device disconnected'));
+    expect(errors.single.toString(), contains('Reconnect and try again'));
+  }
+
   /// Push [client] through the happy-path handshake: request-ack, done-ack.
   /// Flushes microtasks around each step so awaited writes land.
   void completeHandshake(FakeAsync async, OtaClient client) {
@@ -127,6 +134,50 @@ void main() {
     });
   });
 
+  test('an early DONE ACK survives abort of its pending platform write', () {
+    fakeAsync((async) {
+      final doneWrite = Completer<void>();
+      late OtaClient client;
+      client = OtaClient(
+        chunkSize: chunkSize,
+        ackTimeout: ackTimeout,
+        writeControl: (bytes, {withoutResponse = false}) {
+          final isRequest = bytes.first == otaRequestOpcode;
+          client.handleNotification(
+            Uint8List.fromList([isRequest ? otaRequestAck : otaDoneAck]),
+          );
+          return isRequest ? Future<void>.value() : doneWrite.future;
+        },
+        writeData: (_) => Future<void>.value(),
+      );
+      final errors = <Object>[];
+      var settled = false;
+      track(
+        client.flash(image: Uint8List(250)).whenComplete(() => settled = true),
+        errors,
+      );
+      async.flushMicrotasks();
+
+      // A healthy session still requires BOTH halves of the round trip.
+      expect(settled, isFalse);
+      client.abort();
+      async.flushMicrotasks();
+      expect(settled, isTrue);
+      expect(errors, isEmpty);
+      expect(async.pendingTimers, isEmpty);
+
+      final laterErrors = <Object>[];
+      track(client.flash(image: Uint8List(1)), laterErrors);
+      async.flushMicrotasks();
+      expectAbort(laterErrors);
+
+      // The abandoned platform future retains an error handler.
+      doneWrite.completeError(StateError('late platform failure'));
+      async.flushMicrotasks();
+      expect(errors, isEmpty);
+    });
+  });
+
   test('REQUEST NAK aborts before any data is written', () {
     fakeAsync((async) {
       final (client, writes) = wire();
@@ -193,7 +244,7 @@ void main() {
     });
   });
 
-  test('abort settles flash immediately while a control write is pending', () {
+  test('abort before ACK cancels the timer with a control write pending', () {
     fakeAsync((async) {
       final writeGate = Completer<void>();
       final client = OtaClient(
@@ -205,16 +256,19 @@ void main() {
       final errors = <Object>[];
       track(client.flash(image: Uint8List(10)), errors);
       async.flushMicrotasks();
+      expect(async.pendingTimers, hasLength(1));
 
       client.abort();
       async.flushMicrotasks();
-      expect(errors.single, isA<StateError>());
+      expectAbort(errors);
+      expect(async.pendingTimers, isEmpty);
 
-      // Completing the abandoned platform write cannot add another outcome
-      // or an unhandled async error.
-      writeGate.complete();
+      // Neither timeout nor a late platform error adds another outcome.
+      async.elapse(ackTimeout);
+      writeGate.completeError(StateError('late platform failure'));
       async.flushMicrotasks();
       expect(errors, hasLength(1));
+      expect(async.pendingTimers, isEmpty);
     });
   });
 
@@ -227,8 +281,8 @@ void main() {
       client.abort();
       async.flushMicrotasks();
 
-      expect(errors, hasLength(1));
-      expect(errors.single, isA<StateError>());
+      expectAbort(errors);
+      expect(async.pendingTimers, isEmpty);
     });
   });
 
@@ -249,7 +303,7 @@ void main() {
 
       client.abort();
       async.flushMicrotasks();
-      expect(errors.single, isA<StateError>());
+      expectAbort(errors);
 
       dataGate.complete();
       async.flushMicrotasks();

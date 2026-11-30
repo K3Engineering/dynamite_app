@@ -418,7 +418,32 @@ void main() {
     },
   );
 
-  test('abort settles a caller while its write is still pending', () {
+  test('abort cancels the command timeout when the write never completes', () {
+    fakeAsync((async) {
+      var brokenLinks = 0;
+      final client = KvsClient(
+        write: (_) => Completer<void>().future,
+        onBrokenLink: () => brokenLinks++,
+      );
+      final errors = <Object>[];
+      track(client.get(kvsFolderFactory, 'ch0.r'), errors);
+      track(client.get(kvsFolderFactory, 'ch1.r'), errors);
+      async.flushMicrotasks();
+      expect(async.pendingTimers, hasLength(1));
+
+      client.abort();
+      async.flushMicrotasks();
+
+      expect(errors, hasLength(2));
+      expect(errors, everyElement(isA<StateError>()));
+      expect(async.pendingTimers, isEmpty);
+      async.elapse(const Duration(seconds: 4));
+      expect(brokenLinks, 0);
+      expect(async.pendingTimers, isEmpty);
+    });
+  });
+
+  test('abort consumes a late write error without reporting a broken link', () {
     fakeAsync((async) {
       final writeGate = Completer<void>();
       var brokenLinks = 0;
@@ -434,10 +459,12 @@ void main() {
       async.flushMicrotasks();
       expect(errors.single, isA<StateError>());
 
-      writeGate.complete();
+      expect(async.pendingTimers, isEmpty);
+      writeGate.completeError(StateError('late platform failure'));
       async.elapse(const Duration(seconds: 4));
       expect(errors.single, isA<StateError>());
       expect(brokenLinks, 0);
+      expect(async.pendingTimers, isEmpty);
     });
   });
 }

@@ -648,6 +648,19 @@ void main() {
       expect(hub.calibrationVersion, v2);
     });
 
+    test('link-drop calibration clear disarms old mV/V bucket sums', () {
+      final hub = DataHub()..updateBoardCalibration(nominalBoard());
+      feed(hub, frameOf(1000), DataHub.bucketSize);
+      expect(hub.valueBucketsFor(0).sumMvV, isNotNull);
+
+      hub.clearBoardCalibration();
+      hub.updateBoardCalibration(
+        boardFromDoc(demoBoardCalibrationDoc, pgaGains: demoGains),
+      );
+
+      expect(hub.valueBucketsFor(0).sumMvV, isNull);
+    });
+
     test('unit availability reflects the board constants and the rig', () {
       final hub = DataHub();
       const cell = LoadCellProfile(capacityKg: 200, sensitivityMvV: 2);
