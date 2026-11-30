@@ -5,8 +5,8 @@ on:
     types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
-    # Release tags; the android_bundle job builds the Play Store AAB from these.
-    tags: ["v*"]
+  release:
+    types: [published]
   schedule:
     # weekly, catch toolchain rot
     - cron: "0 6 * * 1"
@@ -164,22 +164,22 @@ jobs:
 
   # Play Store artifact. Separate job (not a matrix row) because it runs on a
   # different cadence than the build matrix, and a per-row conditional inside a
-  # matrix job is awkward YAML. Triggers: release tags (the shippable bundle,
-  # attached to the GitHub Release since Actions artifacts expire after 90
-  # days), weekly cron (toolchain-rot detection, so a broken bundle step is
-  # caught within a week instead of at release time), and PRs labeled
-  # "build-aab" (validate android/gradle/signing changes before merge). Not on
-  # plain main pushes - a pile of never-uploaded bundles buys nothing.
+  # matrix job is awkward YAML. Triggers: published GitHub Releases (attach the
+  # shippable bundle since Actions artifacts expire after 90 days), weekly cron
+  # (toolchain-rot detection, so a broken bundle step is caught within a week
+  # instead of at release time), and PRs labeled "build-aab" (validate
+  # android/gradle/signing changes before merge). Not on plain main pushes - a
+  # pile of never-uploaded bundles buys nothing.
   android_bundle:
     name: Build android AAB
     needs: [analyze_and_test, version]
     if: >-
-      startsWith(github.ref, 'refs/tags/') ||
+      github.event_name == 'release' ||
       github.event_name == 'schedule' ||
       (github.event_name == 'pull_request' &&
        contains(github.event.pull_request.labels.*.name, 'build-aab'))
     permissions:
-      contents: write # gh release create on tag pushes
+      contents: write # attach the AAB to published GitHub Releases
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -215,11 +215,16 @@ jobs:
           name: release-android-aab
           path: build/app/outputs/bundle/release/app-release.aab
       - name: Publish AAB to GitHub Release
-        # Multiple tags on one commit trigger multiple runs. Only the run for
-        # the selected highest-build tag publishes; lower-tag runs skip this.
-        if: needs.version.outputs.publish == 'true'
+        # Multiple releases on one commit trigger multiple runs. Only the
+        # release for the selected highest-build tag receives the upload;
+        # lower-tag runs skip this.
+        if: >-
+          github.event_name == 'release' &&
+          needs.version.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        # Fails if the release already exists (e.g. a workflow re-run); delete
-        # the existing release first if a redo is genuinely wanted.
-        run: gh release create "${{ needs.version.outputs.tag }}" --generate-notes build/app/outputs/bundle/release/app-release.aab
+        # --clobber replaces the AAB on reruns without changing release notes.
+        run: >-
+          gh release upload "${{ github.event.release.tag_name }}"
+          build/app/outputs/bundle/release/app-release.aab
+          --clobber
