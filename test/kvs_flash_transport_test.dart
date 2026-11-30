@@ -21,13 +21,13 @@ import 'helpers/mockble.dart';
 void main() {
   const deviceId = '2';
 
-  (KvsFlashTransport, KvsClient) wire() {
+  (KvsFlashTransport, KvsClient) wire({bool reset = true}) {
     UniversalBle.setInstance(MockBlePlatform.instance);
-    MockBlePlatform.instance.resetKnobs();
+    if (reset) MockBlePlatform.instance.resetKnobs();
     final client = KvsClient(
       write: (bytes) =>
           UniversalBle.write(deviceId, btServiceId, btChrKvs, bytes),
-      onTimeout: () {},
+      onBrokenLink: () {},
     );
     UniversalBle.onValueChange = (update) {
       if (update.characteristicId == btChrKvs) {
@@ -283,10 +283,10 @@ void main() {
     });
   });
 
-  test('a mid-write failure converges on retry: the re-sent SETs and DELs '
-      'are idempotent, so a partially applied save still finishes', () {
+  test('a mid-write failure converges on a fresh link: reconnect reads partial '
+      'state, and the remaining diff completes it', () {
     fakeAsync((async) {
-      final (transport, client) = wire();
+      final (transport, _) = wire();
       read(transport, async);
       mock.kvsCommandLog.clear();
 
@@ -320,13 +320,15 @@ void main() {
       expect(mock.kvsCommandsToFail, 0);
       mock.kvsCommandLog.clear();
 
-      // The retry re-issues the whole diff against the unchanged snapshot.
-      // That is safe rather than wasteful here: the re-sent SET overwrites
-      // with the same value, and a DEL of an already-deleted key answers
-      // '0' (no such key), which the transport treats as success.
-      expect(writeSlots(transport, modified, async), isNull);
+      // A transport error spends the KVS client and tears down its link, so
+      // the retry arrives on a fresh client/transport. Reconnect's read finds
+      // the confirmed first op, so only the unapplied remainder is re-issued;
+      // every SET overwrites and a DEL of an absent key is absorbed.
+      final (retry, client) = wire(reset: false);
+      read(retry, async);
+      mock.kvsCommandLog.clear();
+      expect(writeSlots(retry, modified, async), isNull);
       expect(mock.kvsCommandLog, [
-        'SETUlc0.sens=1.9985',
         'SETUlc6.cap=50',
         'SETUlc6.sens=2',
         'DELUlc4.cap',

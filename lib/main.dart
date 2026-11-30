@@ -90,6 +90,10 @@ void main() async {
         flash,
       );
     },
+    onBoardCalibrationUpdated: (flash) {
+      dataHub.updateBoardCalibration(flash.board);
+      rigState.onBoardCalibrationUpdated(flash);
+    },
   );
   final feedHealth = FeedHealthTracker(
     hub: dataHub,
@@ -107,8 +111,9 @@ void main() async {
   // New-stream clears and calibration forgetting on link transitions.
   StreamResetCoordinator(
     hub: dataHub,
-    streamingChanges: linkManager,
+    changes: linkManager,
     streamingNow: () => linkManager.isStreaming,
+    linkUpNow: () => linkManager.isLinkUp,
   );
   final recording = RecordingController(
     dataHub: dataHub,

@@ -97,7 +97,7 @@ class BleLinkTransport implements LinkTransport {
     required this.deviceId,
     required this.displayName,
     required this.withFeedPaused,
-    required this.onKvsTimeout,
+    required this.onBrokenLink,
     required this.connectTimeout,
     required this.disconnectTimeout,
     this.isWeb = kIsWeb,
@@ -116,8 +116,8 @@ class BleLinkTransport implements LinkTransport {
   /// supplied by the link manager (which owns the subscription).
   final WithFeedPaused withFeedPaused;
 
-  /// A timed-out command has an ambiguous wire state, so its link must end.
-  final void Function(BleLinkTransport transport) onKvsTimeout;
+  /// A failed KVS round trip leaves ambiguous wire state, so its link must end.
+  final void Function(BleLinkTransport transport) onBrokenLink;
 
   final Duration connectTimeout;
   final Duration disconnectTimeout;
@@ -143,6 +143,12 @@ class BleLinkTransport implements LinkTransport {
   @override
   Future<void> disconnect() async {
     try {
+      // In universal_ble, write() and disconnect() share the per-device command
+      // queue while connect() bypasses it. A hung GATT op would otherwise make
+      // this disconnect execute only after UniversalBle.timeout — over whatever
+      // replacement connection the app started meanwhile. Cancel queued GATT
+      // work and mint a fresh queue so the release is immediate.
+      UniversalBle.clearQueue(deviceId);
       await UniversalBle.disconnect(deviceId, timeout: disconnectTimeout);
     } catch (_) {
       // Best effort: the platform link is unwanted either way.
@@ -223,7 +229,7 @@ class BleLinkTransport implements LinkTransport {
     final client = KvsClient(
       write: (bytes) =>
           UniversalBle.write(deviceId, btServiceId, btChrKvs, bytes),
-      onTimeout: () => onKvsTimeout(this),
+      onBrokenLink: () => onBrokenLink(this),
     );
     await UniversalBle.subscribeNotifications(deviceId, btServiceId, btChrKvs);
     if (_disposed) {

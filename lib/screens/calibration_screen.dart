@@ -63,10 +63,21 @@ class CalibrationScreen extends StatelessWidget {
           'applies again.',
         ),
         onTap: () async {
-          final ok = await link.revertUserCalibration();
+          Object? error;
+          bool ok = false;
+          try {
+            ok = await link.revertUserCalibration();
+          } catch (e) {
+            error = e;
+          }
           if (!context.mounted) return;
           final messenger = ScaffoldMessenger.of(context);
-          if (ok) {
+          if (error != null) {
+            showErrorSnackBar(
+              messenger,
+              'Could not revert the calibration: $error',
+            );
+          } else if (ok) {
             showNoticeSnackBar(
               messenger,
               'Reverted to the factory calibration',

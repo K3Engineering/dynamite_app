@@ -164,6 +164,9 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
 
   Future<void> _flash(Uint8List image, {required String? flashedTag}) async {
     final flashing = _Flashing();
+    // runOta disconnects before returning, so [noteFlashAccepted] cannot read
+    // the id off the link afterwards — capture it while the link is ready.
+    final deviceId = _link.connectedDeviceId;
     setState(() {
       _stage = flashing;
     });
@@ -181,7 +184,7 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
       );
       if (!mounted) return;
       final tag = flashedTag;
-      if (tag != null) _updates.noteFlashAccepted(tag);
+      if (tag != null) _updates.noteFlashAccepted(tag: tag, deviceId: deviceId);
       setState(() => _stage = const _Done());
     } catch (e) {
       if (!mounted) return;
@@ -202,9 +205,6 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
     final linkUp = context.select<BleLinkManager, bool>(
       (l) => l.connectedDeviceId.isNotEmpty,
     );
-    // A flash reboots the device, which would interrupt any session; refuse it
-    // while recording. A session can only start from the Live tab, unreachable
-    // under this pushed route, so this cannot go stale once checked.
     final recording = context.select<RecordingController, bool>(
       (r) => r.sessionInProgress,
     );

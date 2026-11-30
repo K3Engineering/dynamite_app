@@ -13,15 +13,25 @@ class StreamResetCoordinator {
   new({
     required DataHub hub,
 
-    /// Notifies when the stream's liveness may have changed; polled via
-    /// [streamingNow]. main wires the link manager in.
-    required Listenable streamingChanges,
+    /// Notifies when either watched liveness may have changed. main wires the
+    /// link manager in.
+    required Listenable changes,
+
+    /// Polled on [changes] to detect stream-liveness edges for the hub reset.
     required bool Function() streamingNow,
+
+    /// Polled on [changes] for the calibration-clearing edge. Separate from
+    /// [streamingNow] because the connect-time calibration read lands while
+    /// the link is still setting up: when a later setup step fails, isLinkUp
+    /// is false but isStreaming was never true, so a calibration-clear watcher
+    /// on streaming alone misses it and would keep showing a dead device's
+    /// board. Defaults to [streamingNow] for test harnesses without setup.
+    bool Function()? linkUpNow,
   }) : _watcher = EdgeWatcher<bool>(
-         sources: [streamingChanges],
+         sources: [changes],
          now: streamingNow,
-         // Seeded "not streaming": a tracker built mid-stream resets the hub
-         // on the first notification, like an explicit constructor clear.
+         // Seeded "not streaming": a coordinator built mid-stream resets the
+         // hub on the first notification, like an explicit constructor clear.
          seed: false,
          effect: (streaming) {
            if (streaming) {
@@ -30,16 +40,27 @@ class StreamResetCoordinator {
              // trace; the decoder restarts continuity itself off the clear
              // (see AdcPacketDecoder's constructor). Runs on stream entry
              // (not on disconnect) so a recording being finalized after an
-             // unexpected drop can still flush the data it already
-             // snapshotted.
+             // unexpected drop can still flush the data it already snapshotted.
              hub.clear();
-           } else {
-             hub.clearBoardCalibration();
            }
+         },
+       ),
+       _linkWatcher = EdgeWatcher<bool>(
+         sources: [changes],
+         now: linkUpNow ?? streamingNow,
+         seed: false,
+         effect: (up) {
+           // A dropped (or failed) link forgets the board calibration;
+           // samples keep converting raw until the next connect's read.
+           if (!up) hub.clearBoardCalibration();
          },
        );
 
   final EdgeWatcher<bool> _watcher;
+  final EdgeWatcher<bool> _linkWatcher;
 
-  void dispose() => _watcher.dispose();
+  void dispose() {
+    _watcher.dispose();
+    _linkWatcher.dispose();
+  }
 }

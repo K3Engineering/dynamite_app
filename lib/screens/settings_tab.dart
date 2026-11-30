@@ -415,7 +415,9 @@ class _DeviceNameEditorState extends State<_DeviceNameEditor> {
     }
     if (!mounted) return;
     setState(() => _saving = false);
-    if (error != null) {
+    if (error != null && link.isStreaming) {
+      // A dead link already produced its own lost/discard notices; no second
+      // failure toast over a successful disconnect.
       showErrorSnackBar(messenger, error);
     }
   }

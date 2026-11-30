@@ -128,7 +128,7 @@ void main() {
       expect(service.checkState, isA<CheckOk>());
       expect(seen, isEmpty);
 
-      service.noteFlashAccepted('mock-1.0.0');
+      service.noteFlashAccepted(deviceId: deviceId, tag: 'mock-1.0.0');
       disconnectElapse(async, link);
       unawaited(link.connectToDevice(deviceId));
       async.elapse(const Duration(seconds: 4));
@@ -161,7 +161,7 @@ void main() {
       // Flashed v9.9.9 but the rebooted device still reports mock-1.0.0: the
       // rollback path — pend consumed, the check still differs, and NEVER a
       // verification.
-      service.noteFlashAccepted('v9.9.9');
+      service.noteFlashAccepted(deviceId: deviceId, tag: 'v9.9.9');
       disconnectElapse(async, link);
       unawaited(link.connectToDevice(deviceId));
       async.elapse(const Duration(seconds: 4));
@@ -184,7 +184,7 @@ void main() {
 
       // Flashed '2', then a different board running the same release
       // connects: no verification, and the pend survives.
-      service.noteFlashAccepted('mock-1.0.0');
+      service.noteFlashAccepted(deviceId: deviceId, tag: 'mock-1.0.0');
       disconnectElapse(async, link);
       unawaited(link.connectToDevice('4'));
       async.elapse(const Duration(seconds: 4));

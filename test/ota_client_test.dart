@@ -193,7 +193,7 @@ void main() {
     });
   });
 
-  test('abort during a pending control write has no unhandled error', () {
+  test('abort settles flash immediately while a control write is pending', () {
     fakeAsync((async) {
       final writeGate = Completer<void>();
       final client = OtaClient(
@@ -208,11 +208,13 @@ void main() {
 
       client.abort();
       async.flushMicrotasks();
-      expect(errors, isEmpty);
+      expect(errors.single, isA<StateError>());
 
+      // Completing the abandoned platform write cannot add another outcome
+      // or an unhandled async error.
       writeGate.complete();
       async.flushMicrotasks();
-      expect(errors.single, isA<StateError>());
+      expect(errors, hasLength(1));
     });
   });
 
@@ -227,6 +229,31 @@ void main() {
 
       expect(errors, hasLength(1));
       expect(errors.single, isA<StateError>());
+    });
+  });
+
+  test('abort settles flash immediately while a data write is pending', () {
+    fakeAsync((async) {
+      final dataGate = Completer<void>();
+      final client = OtaClient(
+        chunkSize: chunkSize,
+        ackTimeout: ackTimeout,
+        writeControl: (bytes, {withoutResponse = false}) async {},
+        writeData: (_) => dataGate.future,
+      );
+      final errors = <Object>[];
+      track(client.flash(image: Uint8List(10)), errors);
+      async.flushMicrotasks();
+      reply(client, otaRequestAck);
+      async.flushMicrotasks();
+
+      client.abort();
+      async.flushMicrotasks();
+      expect(errors.single, isA<StateError>());
+
+      dataGate.complete();
+      async.flushMicrotasks();
+      expect(errors, hasLength(1));
     });
   });
 }

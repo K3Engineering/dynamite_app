@@ -52,9 +52,17 @@ class OtaClient {
   /// finalize covers digest-checking the image).
   final Duration ackTimeout;
 
-  bool _aborted = false;
-  bool _started = false;
+  /// Raced against every platform await in [flash]: a platform write future
+  /// can sit stuck until the BLE stack's own timeout, so link teardown must
+  /// release the caller (the flash screen) rather than wait for it. The error
+  /// copy stays handled here so it can never surface as an unhandled future
+  /// error once [flash]'s race settles without it.
+  final Completer<Never> _abort = Completer<Never>()..future.ignore();
+  bool get _aborted => _abort.isCompleted;
+
   Completer<Uint8List>? _waiting;
+
+  bool _started = false;
 
   /// Entry point for Control notifications. Settles only the live wait.
   void handleNotification(Uint8List data) {
@@ -63,14 +71,14 @@ class OtaClient {
     waiting.complete(data);
   }
 
-  /// Fail the live wait, if any.
+  /// Fail the live wait, if any, and settle [flash] even with a platform write
+  /// still pending.
   void abort() {
-    _aborted = true;
-    final waiting = _waiting;
+    // Abort cannot error [_waiting]: until its control write settles it may
+    // have no listener, which would turn this cancellation into an unhandled
+    // future error. Every await in [flash] already races [_abort].
     _waiting = null;
-    if (waiting != null && !waiting.isCompleted) {
-      waiting.completeError(StateError('OTA session aborted'));
-    }
+    if (!_aborted) _abort.completeError(StateError('OTA session aborted'));
   }
 
   /// Flash [image] onto the device's next OTA slot. Returns once the device
@@ -98,9 +106,12 @@ class OtaClient {
     for (var offset = 0; offset < image.length; offset += chunkSize) {
       if (_aborted) throw StateError('OTA session aborted');
       final end = offset + chunkSize;
-      await writeData(
-        image.sublist(offset, end > image.length ? image.length : end),
-      );
+      await Future.any([
+        writeData(
+          image.sublist(offset, end > image.length ? image.length : end),
+        ),
+        _abort.future,
+      ]);
       onProgress?.call(end > image.length ? image.length : end);
     }
 
@@ -134,13 +145,16 @@ class OtaClient {
   }) async {
     if (_aborted) throw StateError('OTA session aborted');
     final waiting = Completer<Uint8List>();
-    // abort() can fire while writeControl is still pending, before the await
-    // below installs an error listener.
-    waiting.future.ignore();
     _waiting = waiting;
     try {
-      await writeControl(bytes, withoutResponse: withoutResponse);
-      final data = await waiting.future.timeout(ackTimeout);
+      await Future.any([
+        writeControl(bytes, withoutResponse: withoutResponse),
+        _abort.future,
+      ]);
+      final data = await Future.any([
+        waiting.future.timeout(ackTimeout),
+        _abort.future,
+      ]);
       if (data.isEmpty) {
         throw OtaFlashException(
           'Empty reply while waiting for the device to $what.',

@@ -77,6 +77,7 @@ void main() {
       events: events,
       demo: DemoDevice(),
       onDeviceFlash: onDeviceFlash ?? (_) {},
+      onBoardCalibrationUpdated: onDeviceFlash ?? (_) {},
       onAdcData: onAdcData ?? (_) {},
       onSampleRate: onSampleRate ?? (_) {},
       isWeb: isWeb ?? kIsWeb,
@@ -1699,6 +1700,106 @@ void main() {
         expect(link.linkState, BtLinkState.idle);
         expect(link.lastAliveMs('demo_device'), isNull);
       });
+    });
+  });
+
+  test(
+    'a failed feed pause tears down the link instead of claiming streaming',
+    () {
+      fakeAsync((async) {
+        final (link, seen) = wire();
+        unawaited(link.connectToDevice(deviceId));
+        async.elapse(const Duration(seconds: 4));
+        expect(link.isStreaming, isTrue);
+
+        MockBlePlatform.instance.failFeedUnsubscribe = true;
+        Object? error;
+        unawaited(
+          link
+              .setDeviceName('Rig 7')
+              .then((_) {}, onError: (Object e) => error = e),
+        );
+        async.elapse(const Duration(seconds: 4));
+
+        expect(error.toString(), contains('unsubscribe failure'));
+        expect(link.linkState, BtLinkState.idle);
+        expect(link.isStreaming, isFalse);
+        expect(seen.whereType<BleConnectionLost>(), hasLength(1));
+      });
+    },
+  );
+
+  test('a failing availability query cannot wedge an ordinary disconnect', () {
+    fakeAsync((async) {
+      final (link, seen) = wire();
+      unawaited(link.connectToDevice(deviceId));
+      async.elapse(const Duration(seconds: 4));
+      expect(link.isStreaming, isTrue);
+
+      MockBlePlatform.instance.failAvailability = true;
+      unawaited(link.disconnectSelectedDevice());
+      async.elapse(const Duration(seconds: 4));
+
+      expect(link.linkState, BtLinkState.idle);
+      expect(seen, isEmpty);
+      expect(MockBlePlatform.instance.disconnectCalls, [deviceId]);
+    });
+  });
+
+  test('a wrapped platform connectionTimeout records a timeout on web', () {
+    fakeAsync((async) {
+      MockBlePlatform.instance.failConnectWithConnectionTimeout = true;
+      final (link, _) = wire(isWeb: true);
+      final errors = <Object>[];
+      unawaited(link.connectToDevice(deviceId).catchError(errors.add));
+      async.elapse(const Duration(seconds: 4));
+
+      expect(errors, hasLength(1));
+      expect(link.outcomeFor(deviceId), isA<ConnectRefused>());
+      expect(
+        (link.outcomeFor(deviceId)! as ConnectRefused).kind,
+        ConnectFailureKind.timeout,
+      );
+      expect(link.linkState, BtLinkState.idle);
+    });
+  });
+
+  test('a web cancel during Connecting stamps no connected-link embargo', () {
+    fakeAsync((async) {
+      MockBlePlatform.instance.slowConnect = true;
+      final (link, _) = wire(
+        isWeb: true,
+        now: () =>
+            DateTime.fromMillisecondsSinceEpoch(async.elapsed.inMilliseconds),
+      );
+      unawaited(link.connectToDevice(deviceId));
+      async.elapse(const Duration(milliseconds: 500));
+      unawaited(link.disconnectSelectedDevice());
+      async.flushMicrotasks();
+
+      expect(link.linkState, BtLinkState.idle);
+      expect(link.reconnectPendingFor(deviceId), isFalse);
+      // The 20 s abandoned connect eventually resolves into the unwanted-link
+      // guard, not into the manager's link state.
+      async.elapse(const Duration(seconds: 20));
+      expect(link.linkState, BtLinkState.idle);
+    });
+  });
+
+  test('hot-restart shutdown releases a pending platform connection', () {
+    fakeAsync((async) {
+      MockBlePlatform.instance.slowConnect = true;
+      final (link, _) = wire();
+      unawaited(link.connectToDevice(deviceId));
+      async.elapse(const Duration(milliseconds: 500));
+      expect(link.linkState, BtLinkState.connecting);
+
+      unawaited(link.shutdownForHotRestart());
+      async.flushMicrotasks();
+
+      expect(link.linkState, BtLinkState.idle);
+      expect(MockBlePlatform.instance.disconnectCalls, [deviceId]);
+      async.elapse(const Duration(seconds: 1));
     });
   });
 }

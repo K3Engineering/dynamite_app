@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -90,7 +89,7 @@ class _DevicesTabState extends State<DevicesTab> {
             failureHint: switch (bt.outcomeFor(d.deviceId)) {
               ConnectRefused(:final kind) => connectFailureHint(
                 kind,
-                isWeb: kIsWeb,
+                isWeb: bt.isWeb,
               ),
               SetupFailed(:final detail) => 'Setup failed: $detail',
               Disconnected(:final error) => 'Disconnected: $error',
@@ -161,7 +160,8 @@ class _DevicesTabState extends State<DevicesTab> {
               ),
               const SizedBox(height: 8),
 
-              if (showEmptyBlock) _buildEmptyBlock(visual, bt.bluetoothState),
+              if (showEmptyBlock)
+                _buildEmptyBlock(visual, bt.bluetoothState, bt.isWeb),
 
               // The active row is found in the scan list, which no path clears
               // while a link is up.
@@ -231,7 +231,11 @@ class _DevicesTabState extends State<DevicesTab> {
   }
 
   /// The state-aware empty block.
-  Widget _buildEmptyBlock(BtStatusVisual visual, BtAvailability availability) {
+  Widget _buildEmptyBlock(
+    BtStatusVisual visual,
+    BtAvailability availability,
+    bool isWeb,
+  ) {
     final (title, hint) = switch (availability) {
       .poweredOn => (
         'No devices found',
@@ -242,7 +246,7 @@ class _DevicesTabState extends State<DevicesTab> {
         visual.label,
         'Grant Bluetooth permission to find devices',
       ),
-      .unsupported => (visual.label, unsupportedHint(isWeb: kIsWeb)),
+      .unsupported => (visual.label, unsupportedHint(isWeb: isWeb)),
       .unknown ||
       .resetting => (visual.label, 'This should only take a moment'),
     };

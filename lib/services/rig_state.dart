@@ -82,6 +82,9 @@ class RigState extends ChangeNotifier {
   /// emitted): keeping them would apply a buffer to a document it was never
   /// diffed against, so a save could write the old document's slots to a
   /// different device.
+  /// A flash document arrived during connect. Nothing mid-link may call this:
+  /// board-only mutations go through [onBoardCalibrationUpdated], which does
+  /// not adopt a fresh full document (see there).
   void onFlashRead(String deviceId, String deviceName, DeviceFlash flash) {
     // Delivery is token-gated to a live link upstream, so the document always
     // carries its device's identity.
@@ -109,6 +112,20 @@ class RigState extends ChangeNotifier {
     }
     if (seenAny) unawaited(_persistHistory());
 
+    notifyListeners();
+  }
+
+  /// A mid-link board-calibration mutation (e.g. reverting User calibration)
+  /// produced [flash]. The lc* slot keys are a disjoint KVS namespace from the
+  /// board's cal.*/ch* keys, so pending slot edits stay attached to the new
+  /// base document: nothing was written to them, so nothing must be discarded.
+  /// (A connecting link never sees this — connect reads use [onFlashRead].)
+  void onBoardCalibrationUpdated(DeviceFlash flash) {
+    _doc = switch (_doc) {
+      _NoDoc() => throw StateError('board calibration update with no live doc'),
+      _Clean() => _Clean(flash),
+      _Dirty(:final slots) => _Dirty(flash, slots),
+    };
     notifyListeners();
   }
 

@@ -121,6 +121,16 @@ class MockBlePlatform extends UniversalBlePlatform {
   /// (the native refusal flavor).
   bool failConnectViaCallback = false;
 
+  /// When true, [connect] fails with UniversalBleErrorCode.connectionTimeout,
+  /// as Web's connectionTimeout exception rather than a Dart TimeoutException.
+  bool failConnectWithConnectionTimeout = false;
+
+  /// When true, disabling the ADC feed notification fails.
+  bool failFeedUnsubscribe = false;
+
+  /// When true, the adapter-availability query fails.
+  bool failAvailability = false;
+
   /// When true, [startScan] throws.
   bool failScan = false;
 
@@ -175,6 +185,9 @@ class MockBlePlatform extends UniversalBlePlatform {
     kvsCommandDelay = Duration.zero;
     failConnect = false;
     failConnectViaCallback = false;
+    failConnectWithConnectionTimeout = false;
+    failFeedUnsubscribe = false;
+    failAvailability = false;
     failScan = false;
     isEnabled = true;
     refuseEnable = false;
@@ -203,6 +216,7 @@ class MockBlePlatform extends UniversalBlePlatform {
   @override
   Future<AvailabilityState> getBluetoothAvailabilityState() async {
     await Future<void>.delayed(hwDelay);
+    if (failAvailability) throw StateError('Mock availability failure');
     return isEnabled
         ? AvailabilityState.poweredOn
         : AvailabilityState.poweredOff;
@@ -306,6 +320,14 @@ class MockBlePlatform extends UniversalBlePlatform {
     _connectedDeviceId = deviceId;
     _connectionState = BleConnectionState.connecting;
     await Future<void>.delayed(slowConnect ? slowConnectDelay : netDelay);
+    if (failConnectWithConnectionTimeout) {
+      _connectedDeviceId = null;
+      _connectionState = BleConnectionState.disconnected;
+      throw UniversalBleException(
+        code: UniversalBleErrorCode.connectionTimeout,
+        message: 'Web connection timed out',
+      );
+    }
     if (failConnect) {
       // No link and no callback; the client's connect() catch path tears down.
       _connectedDeviceId = null;
@@ -366,6 +388,11 @@ class MockBlePlatform extends UniversalBlePlatform {
         characteristic == btChrAdcFeedId &&
         bleInputProperty == BleInputProperty.notification) {
       throw StateError('Mock feed subscribe failure');
+    }
+    if (failFeedUnsubscribe &&
+        characteristic == btChrAdcFeedId &&
+        bleInputProperty == BleInputProperty.disabled) {
+      throw StateError('Mock feed unsubscribe failure');
     }
     // Only the ADC feed drives the packet timer; KVS is request/response.
     if (characteristic == btChrOtaControl) {

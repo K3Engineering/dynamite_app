@@ -498,4 +498,33 @@ void main() {
       expect(rig.history.single.cell.name, 'Good');
     });
   });
+
+  test('a board calibration refresh keeps dirty slot edits on the new base', () async {
+    final rig = await newRig();
+    rig.onFlashRead('dev1', 'Bench unit', fixture());
+    rig.setSlot(
+      3,
+      const LoadCellProfile(name: 'New', capacityKg: 50, sensitivityMvV: 1),
+    );
+    final discarded = <AppEvent>[];
+    final sub = events.stream.listen(discarded.add);
+    addTearDown(() => unawaited(sub.cancel()));
+
+    rig.onBoardCalibrationUpdated(
+      flashFromDoc(recalibratedDoc(), pgaGains: const [1, 1, 1, 1]),
+    );
+
+    expect(rig.hasPending, isTrue);
+    expect(rig.channelTitles[3], 'New');
+    // The clean base moved, but effectiveSlots deliberately still shows the
+    // unsaved values seeded from the previous full document.
+    expect(rig.kvsSnapshot!.user['lc0.sens'], '1.9985');
+    expect(rig.channelCells[0]?.sensitivityMvV, closeTo(1.9993, 1e-12));
+    expect(discarded.whereType<RigEditsDiscarded>(), isEmpty);
+    // The user can still save the edits against the refreshed snapshot, and
+    // can separately discard just those edits without restoring the old board.
+    expect(await rig.saveToDevice(), isTrue);
+    expect(rig.hasPending, isFalse);
+    expect(rig.channelCells[0]?.sensitivityMvV, closeTo(1.9993, 1e-12));
+  });
 }

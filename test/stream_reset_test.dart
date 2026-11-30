@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:universal_ble/universal_ble.dart';
 
 import 'package:dynamite_app/models/board_calibration.dart';
+import 'package:dynamite_app/models/bt_scan.dart';
 import 'package:dynamite_app/services/adc_packet_decoder.dart';
 import 'package:dynamite_app/services/app_events.dart';
 import 'package:dynamite_app/services/ble_link_manager.dart';
@@ -41,8 +42,9 @@ void main() {
     );
     final reset = StreamResetCoordinator(
       hub: hub,
-      streamingChanges: link,
+      changes: link,
       streamingNow: () => link.isStreaming,
+      linkUpNow: () => link.isLinkUp,
     );
 
     return (
@@ -115,4 +117,22 @@ void main() {
       teardown();
     });
   });
+
+  test(
+    'a setup failure clears the calibration just read on that failed link',
+    () {
+      fakeAsync((async) {
+        MockBlePlatform.instance.dropEveryNPackets = 0;
+        MockBlePlatform.instance.failFeedSubscribe = true;
+        final (hub, link, teardown) = wire(async: async);
+
+        unawaited(link.connectToDevice(deviceId));
+        async.elapse(const Duration(seconds: 4));
+
+        expect(link.linkState, BtLinkState.idle);
+        expect(hub.boardCalibration, isNull);
+        teardown();
+      });
+    },
+  );
 }

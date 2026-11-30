@@ -19,13 +19,13 @@ import 'helpers/mockble.dart';
 void main() {
   const deviceId = '2';
 
-  KvsClient wire({void Function()? onTimeout}) {
+  KvsClient wire({void Function()? onBrokenLink}) {
     UniversalBle.setInstance(MockBlePlatform.instance);
     MockBlePlatform.instance.resetKnobs();
     final client = KvsClient(
       write: (bytes) =>
           UniversalBle.write(deviceId, btServiceId, btChrKvs, bytes),
-      onTimeout: onTimeout ?? () {},
+      onBrokenLink: onBrokenLink ?? () {},
     );
     UniversalBle.onValueChange = (update) {
       if (update.characteristicId == btChrKvs) {
@@ -171,7 +171,7 @@ void main() {
   test('an unanswered command aborts the client and reports a broken link', () {
     fakeAsync((async) {
       var timeouts = 0;
-      final client = wire(onTimeout: () => timeouts++);
+      final client = wire(onBrokenLink: () => timeouts++);
       silenceDevice();
 
       final errors = <Object>[];
@@ -200,7 +200,7 @@ void main() {
       var timeouts = 0;
       final client = KvsClient(
         write: (_) => Completer<void>().future,
-        onTimeout: () => timeouts++,
+        onBrokenLink: () => timeouts++,
       );
       final errors = <Object>[];
       track(client.get(kvsFolderFactory, 'ch0.r'), errors);
@@ -243,7 +243,8 @@ void main() {
       track(client.get(kvsFolderFactory, 'ch0.r'), errors);
       async.flushMicrotasks();
       client.handleNotification(Uint8List.fromList(utf8.encode('EGETFch0.r')));
-      async.flushMicrotasks();
+      // The early response is held until the ATT write settles too.
+      async.elapse(const Duration(seconds: 2));
 
       expect(errors, hasLength(1));
       expect(errors.single, isA<KvsDeviceException>());
@@ -323,10 +324,11 @@ void main() {
       final f = Uint8List.fromList(utf8.encode('1GETFch0.r=1,2,3'));
       client.handleNotification(f);
       expect(() => client.handleNotification(f), returnsNormally);
-      async.flushMicrotasks();
+      // The early frame does not release the caller before the ATT ack.
+      async.elapse(const Duration(seconds: 1));
       expect(value, '1,2,3');
-      // The mock's own frame lands afterwards and drops quietly as well.
-      async.elapse(const Duration(seconds: 2));
+      // The mock's own frame drops quietly as a duplicate.
+      async.flushMicrotasks();
     });
   });
 
@@ -343,6 +345,99 @@ void main() {
       expect(() => client.handleNotification(f), returnsNormally);
       async.flushMicrotasks();
       expect(errors, hasLength(1));
+    });
+  });
+
+  test(
+    'an early response cannot release a later command while the write hangs',
+    () {
+      fakeAsync((async) {
+        final writeGate = Completer<void>();
+        final requests = <Uint8List>[];
+        var brokenLinks = 0;
+        final client = KvsClient(
+          write: (bytes) {
+            requests.add(bytes);
+            return writeGate.future;
+          },
+          onBrokenLink: () => brokenLinks++,
+        );
+        final errors = <Object>[];
+        track(client.get(kvsFolderFactory, 'ch0.r'), errors);
+        track(client.get(kvsFolderFactory, 'ch1.r'), errors);
+        async.flushMicrotasks();
+
+        // The response is valid but the ATT write never settles. Together the
+        // two halves must still time out as one unfinished round trip.
+        client.handleNotification(
+          Uint8List.fromList(utf8.encode('1GETFch0.r=1')),
+        );
+        async.elapse(const Duration(seconds: 4));
+        expect(brokenLinks, 1);
+        expect(errors, hasLength(2));
+        expect(errors[0], isA<TimeoutException>());
+        expect(errors[1], isA<StateError>());
+        expect(requests, hasLength(1));
+      });
+    },
+  );
+
+  test(
+    'a platform operation timeout spends the client and fails the queue',
+    () {
+      fakeAsync((async) {
+        var writes = 0;
+        var brokenLinks = 0;
+        final client = KvsClient(
+          write: (_) {
+            writes++;
+            return Future<void>.error(
+              UniversalBleException(
+                code: UniversalBleErrorCode.operationTimeout,
+                message: 'operation timed out',
+              ),
+            );
+          },
+          onBrokenLink: () => brokenLinks++,
+        );
+        final errors = <Object>[];
+        track(client.get(kvsFolderFactory, 'ch0.r'), errors);
+        track(client.get(kvsFolderFactory, 'ch1.r'), errors);
+        async.flushMicrotasks();
+
+        expect(errors, hasLength(2));
+        expect(errors.first, isA<UniversalBleException>());
+        expect(errors.last, isA<StateError>());
+        expect(brokenLinks, 1);
+        expect(writes, 1);
+        track(client.get(kvsFolderFactory, 'ch2.r'), errors);
+        async.flushMicrotasks();
+        expect(errors, hasLength(3));
+        expect(writes, 1);
+      });
+    },
+  );
+
+  test('abort settles a caller while its write is still pending', () {
+    fakeAsync((async) {
+      final writeGate = Completer<void>();
+      var brokenLinks = 0;
+      final client = KvsClient(
+        write: (_) => writeGate.future,
+        onBrokenLink: () => brokenLinks++,
+      );
+      final errors = <Object>[];
+      track(client.get(kvsFolderFactory, 'ch0.r'), errors);
+      async.flushMicrotasks();
+
+      client.abort();
+      async.flushMicrotasks();
+      expect(errors.single, isA<StateError>());
+
+      writeGate.complete();
+      async.elapse(const Duration(seconds: 4));
+      expect(errors.single, isA<StateError>());
+      expect(brokenLinks, 0);
     });
   });
 }

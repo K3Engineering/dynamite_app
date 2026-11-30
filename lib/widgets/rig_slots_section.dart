@@ -55,7 +55,10 @@ class _RigSlotsSectionState extends State<RigSlotsSection> {
         ScaffoldMessenger.of(context),
         'Load cells saved to device.',
       );
-    } else {
+    } else if (rig.hasPending) {
+      // Only a live link can still hold edits: on a link drop RigState already
+      // discarded them and surfaced its own notice, so this continuation must
+      // not claim "changes kept" over the link-loss messages.
       showErrorSnackBar(
         ScaffoldMessenger.of(context),
         'Could not write to the device — changes kept.',
