@@ -19,6 +19,41 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Resolve once so every platform artifact has exactly the same version.
+  # Untagged builds deliberately do not consult ancestor tags.
+  version:
+    name: Select build version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.select.outputs.tag }}
+      build_name: ${{ steps.select.outputs.build_name }}
+      build_number: ${{ steps.select.outputs.build_number }}
+      msix_version: ${{ steps.select.outputs.msix_version }}
+      publish: ${{ steps.select.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - id: select
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            # All release tag tips at depth 1, never the repository history.
+            git fetch --depth=1 --no-tags origin '+refs/tags/v*:refs/tags/v*'
+            dart run tool/release_version.dart "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          else
+            printf '%s\n' \
+              'tag=' \
+              'build_name=0.0.0' \
+              'build_number=1' \
+              'msix_version=0.0.1.0' \
+              'publish=false' >> "$GITHUB_OUTPUT"
+          fi
+
   analyze_and_test:
     name: Analyze & Test
     runs-on: ubuntu-latest
@@ -67,7 +102,7 @@ jobs:
   # On PRs only when labeled "build-all-platforms". Required status is only ever Analyze & Test.
   build:
     name: Build ${{ matrix.platform }}
-    needs: [analyze_and_test]
+    needs: [analyze_and_test, version]
     if: >-
       github.event_name != 'pull_request' ||
       contains(github.event.pull_request.labels.*.name, 'build-all-platforms')
@@ -84,7 +119,7 @@ jobs:
               artifact: build/macos/Build/Products/Release/dynamite_app.app }
           - { platform: ios,     os: macos-latest,   cmd: "flutter build ios --release --no-codesign",
               artifact: build/ios/iphoneos/Runner.app }
-          - { platform: android, os: ubuntu-latest,  cmd: "flutter build apk --release --build-number=$GITHUB_RUN_NUMBER",
+          - { platform: android, os: ubuntu-latest,  cmd: "flutter build apk --release",
               artifact: build/app/outputs/apk/release/app-release.apk }
           - { platform: web,     os: ubuntu-latest,  cmd: "flutter build web --wasm --release --no-deprecated-js-interop",
               artifact: build/web }
@@ -117,7 +152,10 @@ jobs:
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       - name: Build ${{ matrix.platform }}
-        run: ${{ matrix.cmd }}
+        run: >-
+          ${{ matrix.cmd }}
+          --build-name="${{ needs.version.outputs.build_name }}"
+          --build-number="${{ needs.version.outputs.build_number }}"
       - name: Upload ${{ matrix.platform }} artifact
         uses: actions/upload-artifact@v7
         with:
@@ -134,7 +172,7 @@ jobs:
   # plain main pushes - a pile of never-uploaded bundles buys nothing.
   android_bundle:
     name: Build android AAB
-    needs: [analyze_and_test]
+    needs: [analyze_and_test, version]
     if: >-
       startsWith(github.ref, 'refs/tags/') ||
       github.event_name == 'schedule' ||
@@ -166,21 +204,22 @@ jobs:
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       - name: Build AAB
-        # versionCode = GITHUB_RUN_NUMBER: monotonic per repo, so every release
-        # tag gets a fresh, higher one. A workflow re-run REUSES the number -
-        # if the bundle is attached to the release, Play will never see two
-        # uploads with the same versionCode as long as the release asset is the
-        # upload source.
-        run: flutter build appbundle --release --build-number=$GITHUB_RUN_NUMBER
+        # A workflow rerun deterministically reuses the tag's build number.
+        run: >-
+          flutter build appbundle --release
+          --build-name="${{ needs.version.outputs.build_name }}"
+          --build-number="${{ needs.version.outputs.build_number }}"
       - name: Upload AAB artifact
         uses: actions/upload-artifact@v7
         with:
           name: release-android-aab
           path: build/app/outputs/bundle/release/app-release.aab
       - name: Publish AAB to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
+        # Multiple tags on one commit trigger multiple runs. Only the run for
+        # the selected highest-build tag publishes; lower-tag runs skip this.
+        if: needs.version.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         # Fails if the release already exists (e.g. a workflow re-run); delete
         # the existing release first if a redo is genuinely wanted.
-        run: gh release create "${GITHUB_REF_NAME}" --generate-notes build/app/outputs/bundle/release/app-release.aab
+        run: gh release create "${{ needs.version.outputs.tag }}" --generate-notes build/app/outputs/bundle/release/app-release.aab
