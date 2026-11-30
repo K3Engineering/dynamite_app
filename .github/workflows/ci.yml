@@ -106,6 +106,8 @@ jobs:
     if: >-
       github.event_name != 'pull_request' ||
       contains(github.event.pull_request.labels.*.name, 'build-all-platforms')
+    permissions:
+      contents: write # attach platform archives to published GitHub Releases
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -161,6 +163,19 @@ jobs:
         with:
           name: release-${{ matrix.platform }}
           path: ${{ matrix.artifact }}
+      - name: Publish ${{ matrix.platform }} to GitHub Release
+        if: >-
+          github.event_name == 'release' &&
+          needs.version.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        # Android is a file; the other artifacts are directories.
+        run: |
+          asset="release-${{ matrix.platform }}.tar.gz"
+          artifact="${{ matrix.artifact }}"
+          tar -czf "$asset" -C "$(dirname "$artifact")" "$(basename "$artifact")"
+          gh release upload "${{ github.event.release.tag_name }}" "$asset" --clobber
 
   # Play Store artifact. Separate job (not a matrix row) because it runs on a
   # different cadence than the build matrix, and a per-row conditional inside a
