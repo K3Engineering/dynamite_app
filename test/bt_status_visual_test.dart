@@ -17,10 +17,12 @@ void main() {
     BtAvailability availability = BtAvailability.poweredOn,
     bool isScanning = false,
     bool hasConnectableDevices = false,
+    bool isWeb = false,
   }) => btAdapterScanVisual(
     availability: availability,
     isScanning: isScanning,
     hasConnectableDevices: hasConnectableDevices,
+    isWeb: isWeb,
     status: status,
     colors: colors,
   );
@@ -56,6 +58,17 @@ void main() {
     expect(v.label, contains('Scanning'));
     expect(v.color, status.linkActive);
     expect(v.showSpinner, isTrue);
+  });
+
+  test('scanning label follows the injected platform', () {
+    expect(
+      adapterVisual(isScanning: true, isWeb: false).label,
+      'Scanning for devices…',
+    );
+    expect(
+      adapterVisual(isScanning: true, isWeb: true).label,
+      'Choose a device…',
+    );
   });
 
   test('powered-on hint requires a working Connect action', () {

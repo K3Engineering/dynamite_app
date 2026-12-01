@@ -2,6 +2,9 @@ import 'dart:typed_data';
 
 import '../models/device_flash.dart';
 
+/// A feed-maintenance operation, serialized with other operations on its link.
+typedef WithFeedPaused = Future<T> Function<T>(Future<T> Function() body);
+
 /// The device-side operations of the active link: the flash document round
 /// trip, the Settings-namespace device name, and KVS frame routing.
 /// Implemented by `GattLinkBackend` (a real link's KVS channel) and by the
@@ -14,16 +17,18 @@ abstract interface class LinkBackend {
   /// Write the load-cell slot keys (`lc0.cap`, ...): the only keys the app
   /// owns on the device. The backend SETs/DELs slot keys and leaves every
   /// other key — the factory board half, unknown keys — untouched.
-  /// Throws on failure — the caller keeps its pending edits.
-  Future<void> writeSlots(Map<String, String> lcKeys);
+  /// Returns the post-write snapshot used to verify normalization. Throws on
+  /// failure — the caller keeps its pending edits.
+  Future<KvsSnapshot> writeSlots(Map<String, String> lcKeys);
 
   /// Delete the User-namespace calibration group (a user-initiated revert to
   /// the factory calibration). Deletes exactly the cal-group keys the snapshot
-  /// holds and nothing else — never Factory keys, never slot keys. Throws on
-  /// failure; the caller re-reads the snapshot on success.
-  Future<void> revertUserCalibration();
+  /// holds and nothing else — never Factory keys, never slot keys. Returns the
+  /// post-delete snapshot. Throws on refusal or when no User calibration
+  /// remains.
+  Future<KvsSnapshot> revertUserCalibration();
 
-  /// Read the device KVS snapshot (connect-time load, save verification).
+  /// Read the device KVS snapshot during connect-time setup.
   /// Empty folders when the device holds no keys (an unprovisioned unit).
   /// Throws on failure.
   Future<KvsSnapshot> readKvsSnapshot();
@@ -40,7 +45,4 @@ abstract interface class LinkBackend {
   /// Route a KVS notification frame to the outstanding command. Unreachable
   /// on backends without a GATT notification path — throws there.
   void handleKvsFrame(Uint8List data);
-
-  /// The link is going away: stop the feed / abort in-flight commands.
-  void dispose();
 }

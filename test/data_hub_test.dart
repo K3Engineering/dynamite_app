@@ -636,7 +636,7 @@ void main() {
       expect(hub.currentValue(0, DisplayUnit.mVv), isNotNull);
       final v1 = hub.calibrationVersion;
 
-      hub.clearBoardCalibration();
+      hub.updateBoardCalibration(null);
       expect(hub.calibrationVersion, greaterThan(v1));
       expect(hub.boardCalibration, isNull);
       expect(hub.calibrationFor(0).board, isNull);
@@ -644,8 +644,21 @@ void main() {
 
       // A repeat clear is a no-op: no spurious cache invalidation.
       final v2 = hub.calibrationVersion;
-      hub.clearBoardCalibration();
+      hub.updateBoardCalibration(null);
       expect(hub.calibrationVersion, v2);
+    });
+
+    test('link-drop calibration clear disarms old mV/V bucket sums', () {
+      final hub = DataHub()..updateBoardCalibration(nominalBoard());
+      feed(hub, frameOf(1000), DataHub.bucketSize);
+      expect(hub.valueBucketsFor(0).sumMvV, isNotNull);
+
+      hub.updateBoardCalibration(null);
+      hub.updateBoardCalibration(
+        boardFromDoc(demoBoardCalibrationDoc, pgaGains: demoGains),
+      );
+
+      expect(hub.valueBucketsFor(0).sumMvV, isNull);
     });
 
     test('unit availability reflects the board constants and the rig', () {

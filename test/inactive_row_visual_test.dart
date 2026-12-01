@@ -9,9 +9,8 @@ import 'package:dynamite_app/status_colors.dart' show StatusColors;
 
 /// Tests for [inactiveRowVisual], the inactive device row's full presentation
 /// mapping (icon/colors/subtitle + the mood that drives stale-last ordering).
-/// The mood priority is the point: a reconnect-settle window outranks a
-/// recorded connect failure (transient beats history), which outranks
-/// staleness (actionable beats maybe-gone), which outranks the normal look.
+/// The mood priority is the point: a reconnect-settle window outranks history;
+/// otherwise staleness also applies to failures so old failed rows dim and sink.
 void main() {
   const status = StatusColors.light;
   final colors = ColorScheme.fromSeed(seedColor: Colors.blue);
@@ -58,14 +57,25 @@ void main() {
       },
     );
 
-    test('a failure hint outranks an otherwise-stale row', () {
+    test('a stale failure keeps its text but uses the dim stale treatment', () {
       final v = row(lastAliveMs: now - 60000, failureHint: "Couldn't connect");
+      expect(v.mood, InactiveRowMood.stale);
+      expect(v.icon, Icons.error_outline);
+      expect(v.subtitle, "Couldn't connect");
+      final dim = colors.onSurface.withValues(alpha: 0.38);
+      expect(v.iconColor, dim);
+      expect(v.subtitleColor, dim);
+      expect(v.cardColor, colors.surfaceContainerHighest);
+      expect(v.titleColor, dim);
+    });
+
+    test('a fresh failure keeps the error treatment', () {
+      final v = row(lastAliveMs: now - 1000, failureHint: "Couldn't connect");
       expect(v.mood, InactiveRowMood.failed);
       expect(v.icon, Icons.error_outline);
       expect(v.iconColor, colors.error);
       expect(v.subtitle, "Couldn't connect");
       expect(v.subtitleColor, colors.error);
-      // No dimming: the failure treatment replaces the stale one.
       expect(v.cardColor, isNull);
       expect(v.titleColor, isNull);
     });

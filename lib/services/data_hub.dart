@@ -41,7 +41,7 @@ class DataHub extends ChangeNotifier
   int _sampleRateHz = 1000;
 
   /// Push the sample rate parsed from the device config readback (once per
-  /// link, before the feed subscription).
+  /// link, after the feed subscription succeeds and before streaming).
   void setSampleRate(int hz) => _sampleRateHz = hz;
 
   /// Per-channel tare offset in raw counts; null = no offset. Null is
@@ -187,7 +187,7 @@ class DataHub extends ChangeNotifier
   /// Runs from the constructor and on each new device stream, so two
   /// connections never splice into one trace. Does NOT touch
   /// [boardCalibration] (read before the streaming reset; the disconnect side
-  /// is [clearBoardCalibration]).
+  /// is cleared by [RigLinkGuard] through [RigState.onLinkDropped]).
   void clear() {
     _pendingTare = null;
     totalSamples = 0;
@@ -442,34 +442,26 @@ class DataHub extends ChangeNotifier
     notifyListeners();
   }
 
-  /// Replace the board calibration. Content-equal updates are a no-op so a
-  /// reconnect re-reading identical data doesn't invalidate the graph caches.
-  @override
-  void updateBoardCalibration(BoardCalibration calibration) {
+  /// Replace the board calibration, or pass null to forget it on link drop
+  /// (conversions fall back to raw). Content-equal updates are a no-op so
+  /// slot-only `RigState` notifications don't invalidate graph caches. Safe
+  /// while a session finalizes: the writer captured its calibration at start.
+  void updateBoardCalibration(BoardCalibration? calibration) {
     final prev = _boardCalibration;
-    if (prev != null && _sameBoardCalibration(prev, calibration)) return;
+    if (prev == calibration ||
+        (prev != null &&
+            calibration != null &&
+            _sameBoardCalibration(prev, calibration))) {
+      return;
+    }
     _boardCalibration = calibration;
+    // Any change away from an old map makes its bucket-summed mV/V history
+    // stale. The buckets re-arm only on an ingest reset (a new stream).
     if (prev != null) {
-      // Samples already streamed were bucket-summed in mV/V under the
-      // previous board map; a replaced map makes those sums stale (not
-      // merely an accuracy loss) -- disarm rather than ever mix maps. The
-      // buckets re-arm only on an ingest reset (a new stream). First read
-      // (prev == null) needs nothing: either no samples yet, or a
-      // board-less stream already self-disarmed its accumulators.
       for (final acc in _valueBuckets) {
         acc.disarmMvV();
       }
     }
-    _calibrationVersion++;
-    notifyListeners();
-  }
-
-  /// Forget the board calibration on link drop; conversions degrade to raw
-  /// until the next read. Safe while a session finalizes (it snapshotted at
-  /// start). A no-op when already clear.
-  void clearBoardCalibration() {
-    if (_boardCalibration == null) return;
-    _boardCalibration = null;
     _calibrationVersion++;
     notifyListeners();
   }

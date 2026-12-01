@@ -1,6 +1,5 @@
 import 'dart:typed_data';
 
-import '../models/board_calibration.dart';
 import '../models/hub_event.dart';
 
 /// The decoded-ADC-feed destination consumed by `AdcPacketDecoder`;
@@ -39,8 +38,6 @@ abstract interface class AdcSink {
 
   /// Notify observers that samples `[startIdx, totalSamples)` were appended.
   void commitBatch(int startIdx);
-
-  void updateBoardCalibration(BoardCalibration calibration);
 
   /// Subscribe to the sink's lifecycle/data events (see `hub_event.dart`).
   void addEventListener(void Function(HubEvent) listener);

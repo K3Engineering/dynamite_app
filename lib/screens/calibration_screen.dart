@@ -3,8 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../models/board_calibration.dart';
-import '../services/ble_link_manager.dart';
 import '../services/export_delivery.dart';
+import '../services/recording_controller.dart';
 import '../services/report_export.dart';
 import '../services/rig_state.dart';
 import '../widgets/calibration_text.dart';
@@ -14,10 +14,15 @@ import '../widgets/snackbars.dart';
 /// The board calibration page: the factory calibration view
 /// ([CalibrationView]) plus the export row for the plain-text calibration
 /// report.
-class CalibrationScreen extends StatelessWidget {
-  const new({super.key, required this.deviceId});
+class CalibrationScreen extends StatefulWidget {
+  const new({super.key});
 
-  final String deviceId;
+  @override
+  State<CalibrationScreen> createState() => _CalibrationScreenState();
+}
+
+class _CalibrationScreenState extends State<CalibrationScreen> {
+  bool _reverting = false;
 
   @override
   Widget build(BuildContext context) {
@@ -27,6 +32,9 @@ class CalibrationScreen extends StatelessWidget {
         .select<RigState, (BoardCalibration?, String)>(
           (r) => (r.boardCalibration, r.connectedDeviceName),
         );
+    final recording = context.select<RecordingController, bool>(
+      (r) => r.sessionInProgress,
+    );
     return Scaffold(
       appBar: AppBar(title: const Text('Board calibration')),
       body: ListView(
@@ -42,7 +50,7 @@ class CalibrationScreen extends StatelessWidget {
           if (board is ProvisionedBoardCalibration &&
               board.calGroup?.namespace == CalNamespace.user) ...[
             const SizedBox(height: 16),
-            _revertCard(context),
+            _revertCard(context, recording: recording),
           ],
           // TODO: surface both calibrations side by side (Factory vs User)
           // and/or their per-point delta, instead of only the effective one.
@@ -51,30 +59,49 @@ class CalibrationScreen extends StatelessWidget {
     );
   }
 
+  Future<void> _revertUserCalibration() async {
+    if (_reverting) return;
+    final rig = context.read<RigState>();
+    if (!rig.hasDeviceDoc ||
+        context.read<RecordingController>().sessionInProgress) {
+      return;
+    }
+    setState(() => _reverting = true);
+
+    final ok = await rig.revertUserCalibration();
+    if (!mounted) return;
+    setState(() => _reverting = false);
+
+    // Pushed route stays mounted on link drop; global loss notice owns that
+    // failure.
+    if (!ok && !rig.hasDeviceDoc) return;
+    final messenger = ScaffoldMessenger.of(context);
+    if (ok) {
+      showNoticeSnackBar(messenger, 'Reverted to the factory calibration');
+    } else {
+      showErrorSnackBar(messenger, 'Could not revert the calibration');
+    }
+  }
+
   /// The way back from a User recalibration: delete it, Factory applies again.
-  Widget _revertCard(BuildContext context) {
-    final link = context.read<BleLinkManager>();
+  Widget _revertCard(BuildContext context, {required bool recording}) {
+    final hasDoc = context.select<RigState, bool>((r) => r.hasDeviceDoc);
+    final enabled = hasDoc && !recording && !_reverting;
     return Card(
       child: ListTile(
+        enabled: enabled,
         leading: const Icon(Icons.restore),
         title: const Text('Revert to factory calibration'),
-        subtitle: const Text(
-          'Deletes the recalibration from the device. The factory calibration '
-          'applies again.',
-        ),
-        onTap: () async {
-          final ok = await link.revertUserCalibration();
-          if (!context.mounted) return;
-          final messenger = ScaffoldMessenger.of(context);
-          if (ok) {
-            showNoticeSnackBar(
-              messenger,
-              'Reverted to the factory calibration',
-            );
-          } else {
-            showErrorSnackBar(messenger, 'Could not revert the calibration');
-          }
-        },
+        subtitle: recording
+            ? const Text(
+                'Stop the active recording before reverting to factory '
+                'calibration.',
+              )
+            : const Text(
+                'Deletes the recalibration from the device. The factory '
+                'calibration applies again.',
+              ),
+        onTap: enabled ? _revertUserCalibration : null,
       ),
     );
   }
@@ -85,16 +112,16 @@ class CalibrationScreen extends StatelessWidget {
     ProvisionedBoardCalibration board,
     String deviceName,
   ) {
-    // The report's owner label: the device name at flash-read time, falling
-    // back to the device id.
-    final label = deviceName.isEmpty ? deviceId : deviceName;
-    final report = calibrationReport(board, label);
+    // The report's owner label: the link's stored/advertised name, with its
+    // device id already applied as the fallback while the link was live.
+    final report = calibrationReport(board, deviceName);
 
     /// Build the report artifact and hand it to one delivery path
     /// (download or share), surfacing the outcome as a snackbar.
     void deliver(ExportDelivery delivery) => runExportAction(
       context,
-      () => delivery(calibrationReportArtifact(report, deviceLabel: label)),
+      () =>
+          delivery(calibrationReportArtifact(report, deviceLabel: deviceName)),
       errorTitle: 'Report export',
     );
 

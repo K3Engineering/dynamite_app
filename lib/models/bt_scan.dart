@@ -6,7 +6,8 @@ import 'package:meta/meta.dart';
 /// Lifecycle of a single device's BLE link. Per-device by design, though today
 /// only one link is tracked at a time (see [BleLinkManager]).
 enum BtLinkState {
-  /// No connection to this device; it may or may not be in the discovered list.
+  /// No user-visible connection. Background GATT cleanup may still block a
+  /// replacement while [BleLinkManager.linkBusy] remains true.
   idle,
 
   /// A `connect()` call is outstanding; not yet usable.

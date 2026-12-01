@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:universal_ble/universal_ble.dart';
 
+import 'package:dynamite_app/models/bt_scan.dart';
 import 'package:dynamite_app/models/firmware_release.dart';
 import 'package:dynamite_app/screens/firmware_update_screen.dart';
 import 'package:dynamite_app/services/app_events.dart';
@@ -37,7 +38,15 @@ class _FixedCatalog implements FirmwareCatalog {
       throw UnimplementedError('tests never download');
 }
 
-/// A catalog whose check always fails (fetch trouble).
+/// A catalog that serves a small in-memory image for OTA widget tests.
+class _DownloadCatalog extends _FixedCatalog {
+  new(super.releases);
+
+  @override
+  Future<Uint8List> downloadImage(FirmwareRelease release) async =>
+      Uint8List(600);
+}
+
 class _ErrorCatalog implements FirmwareCatalog {
   @override
   Future<List<FirmwareRelease>> available() => throw StateError('fetch failed');
@@ -59,6 +68,9 @@ FirmwareRelease _release(String tag) => FirmwareRelease(
 void main() {
   const deviceId = '2';
 
+  late FirmwareUpdateService updates;
+  late List<AppEvent> seen;
+
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     UniversalBle.setInstance(MockBlePlatform.instance);
@@ -75,6 +87,9 @@ void main() {
 
     final prefs = await SharedPreferences.getInstance();
     final events = AppEvents();
+    seen = <AppEvent>[];
+    final sub = events.stream.listen(seen.add);
+    addTearDown(() => unawaited(sub.cancel()));
     final hub = DataHub();
     final link = BleLinkManager(
       events: events,
@@ -101,6 +116,7 @@ void main() {
       events: events,
       catalog: catalog,
     );
+    updates = service;
     await tester.pumpWidget(
       MultiProvider(
         providers: [
@@ -202,4 +218,33 @@ void main() {
 
     await disconnect(tester, link);
   });
+
+  testWidgets(
+    'a catalog flash verifies against the flashed id after reconnect',
+    (tester) async {
+      final link = await pump(
+        tester,
+        catalog: _DownloadCatalog([_release('mock-1.0.0')]),
+      );
+      await connect(tester, link);
+
+      await tester.tap(find.text('Reflash mock-1.0.0'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Flash'));
+      // Download, OTA transfer, DONE, and runOta's post-accepted disconnect.
+      await tester.pump(const Duration(seconds: 6));
+
+      expect(link.linkState, BtLinkState.idle);
+      expect(find.textContaining('Image accepted'), findsOneWidget);
+      expect(seen.whereType<FirmwareFlashVerified>(), isEmpty);
+
+      // This only passes when noteFlashAccepted received the pre-disconnect id;
+      // looking up the now-empty connected id would silently miss verification.
+      await connect(tester, link);
+      expect(seen.whereType<FirmwareFlashVerified>(), hasLength(1));
+      expect(updates.checkState, isA<CheckOk>());
+
+      await disconnect(tester, link);
+    },
+  );
 }

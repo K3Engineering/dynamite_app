@@ -49,6 +49,13 @@ void main() {
     unawaited(f.then((_) {}, onError: (Object e) => errors.add(e)));
   }
 
+  void expectAbort(List<Object> errors) {
+    expect(errors, hasLength(1));
+    expect(errors.single, isA<OtaFlashException>());
+    expect(errors.single.toString(), contains('device disconnected'));
+    expect(errors.single.toString(), contains('Reconnect and try again'));
+  }
+
   /// Push [client] through the happy-path handshake: request-ack, done-ack.
   /// Flushes microtasks around each step so awaited writes land.
   void completeHandshake(FakeAsync async, OtaClient client) {
@@ -127,6 +134,30 @@ void main() {
     });
   });
 
+  test('a hung control write also fails after the round-trip timeout', () {
+    fakeAsync((async) {
+      final write = Completer<void>();
+      final client = OtaClient(
+        chunkSize: chunkSize,
+        ackTimeout: ackTimeout,
+        writeControl: (bytes, {withoutResponse = false}) => write.future,
+        writeData: (_) => Future<void>.value(),
+      );
+      final errors = <Object>[];
+      track(client.flash(image: Uint8List(10)), errors);
+      async.flushMicrotasks();
+
+      async.elapse(ackTimeout);
+      expect(errors.single, isA<OtaFlashException>());
+      expect(errors.single.toString(), contains('Timed out'));
+      expect(async.pendingTimers, isEmpty);
+      // The abandoned write retains an error listener after the timeout.
+      write.completeError(StateError('late platform failure'));
+      async.flushMicrotasks();
+      expect(errors, hasLength(1));
+    });
+  });
+
   test('REQUEST NAK aborts before any data is written', () {
     fakeAsync((async) {
       final (client, writes) = wire();
@@ -174,6 +205,53 @@ void main() {
     });
   });
 
+  test('a client rejects a second flash without disturbing the first', () {
+    fakeAsync((async) {
+      final (client, writes) = wire();
+      final firstErrors = <Object>[];
+      final secondErrors = <Object>[];
+      track(client.flash(image: Uint8List(10)), firstErrors);
+      async.flushMicrotasks();
+
+      track(client.flash(image: Uint8List(10)), secondErrors);
+      async.flushMicrotasks();
+      expect(secondErrors.single, isA<StateError>());
+      expect(writes.single.endpoint, 'control');
+
+      // The rejected call did not replace the first REQUEST's live wait.
+      completeHandshake(async, client);
+      expect(firstErrors, isEmpty);
+    });
+  });
+
+  test('abort before ACK cancels the timer with a control write pending', () {
+    fakeAsync((async) {
+      final writeGate = Completer<void>();
+      final client = OtaClient(
+        chunkSize: chunkSize,
+        ackTimeout: ackTimeout,
+        writeControl: (bytes, {withoutResponse = false}) => writeGate.future,
+        writeData: (_) => Future<void>.value(),
+      );
+      final errors = <Object>[];
+      track(client.flash(image: Uint8List(10)), errors);
+      async.flushMicrotasks();
+      expect(async.pendingTimers, hasLength(1));
+
+      client.abort();
+      async.flushMicrotasks();
+      expectAbort(errors);
+      expect(async.pendingTimers, isEmpty);
+
+      // Neither timeout nor a late platform error adds another outcome.
+      async.elapse(ackTimeout);
+      writeGate.completeError(StateError('late platform failure'));
+      async.flushMicrotasks();
+      expect(errors, hasLength(1));
+      expect(async.pendingTimers, isEmpty);
+    });
+  });
+
   test('abort fails the live wait', () {
     fakeAsync((async) {
       final (client, _) = wire();
@@ -183,8 +261,33 @@ void main() {
       client.abort();
       async.flushMicrotasks();
 
+      expectAbort(errors);
+      expect(async.pendingTimers, isEmpty);
+    });
+  });
+
+  test('abort settles flash immediately while a data write is pending', () {
+    fakeAsync((async) {
+      final dataGate = Completer<void>();
+      final client = OtaClient(
+        chunkSize: chunkSize,
+        ackTimeout: ackTimeout,
+        writeControl: (bytes, {withoutResponse = false}) async {},
+        writeData: (_) => dataGate.future,
+      );
+      final errors = <Object>[];
+      track(client.flash(image: Uint8List(10)), errors);
+      async.flushMicrotasks();
+      reply(client, otaRequestAck);
+      async.flushMicrotasks();
+
+      client.abort();
+      async.flushMicrotasks();
+      expectAbort(errors);
+
+      dataGate.complete();
+      async.flushMicrotasks();
       expect(errors, hasLength(1));
-      expect(errors.single, isA<StateError>());
     });
   });
 }

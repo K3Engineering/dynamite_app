@@ -14,6 +14,7 @@ import '../models/display_unit.dart';
 import '../services/ble_link_manager.dart';
 import '../services/data_hub.dart';
 import '../services/firmware_update_service.dart';
+import '../services/recording_controller.dart';
 import '../services/rig_state.dart';
 import '../status_colors.dart';
 import '../widgets/bt_icon.dart';
@@ -50,6 +51,9 @@ class _SettingsTabState extends State<SettingsTab> {
   Widget build(BuildContext context) {
     final settings = context.watch<AppSettings>();
     final appMeta = context.read<AppMeta>();
+    final recording = context.select<RecordingController, bool>(
+      (r) => r.sessionInProgress,
+    );
     final linkState = context.select<BleLinkManager, BtLinkState>(
       (l) => l.linkState,
     );
@@ -226,7 +230,10 @@ class _SettingsTabState extends State<SettingsTab> {
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
                 const SizedBox(height: 8),
-                RigSlotsSection(rig: context.read<RigState>()),
+                RigSlotsSection(
+                  rig: context.read<RigState>(),
+                  recording: recording,
+                ),
                 const SizedBox(height: 16),
 
                 // Tappable whenever a board object is held, invalid included.
@@ -241,8 +248,7 @@ class _SettingsTabState extends State<SettingsTab> {
                         ? null
                         : () => Navigator.of(context).push<void>(
                             MaterialPageRoute<void>(
-                              builder: (_) =>
-                                  CalibrationScreen(deviceId: deviceId),
+                              builder: (_) => const CalibrationScreen(),
                             ),
                           ),
                   ),
@@ -403,20 +409,16 @@ class _DeviceNameEditorState extends State<_DeviceNameEditor> {
 
   Future<void> _save() async {
     final link = context.read<BleLinkManager>();
-    final messenger = ScaffoldMessenger.of(context);
     setState(() => _saving = true);
-    String? error;
-    try {
-      if (!await link.setDeviceName(_controller.text)) {
-        error = 'The device rejected the name.';
-      }
-    } catch (e) {
-      error = 'Rename failed: $e';
-    }
+    final ok = await link.setDeviceName(_controller.text);
     if (!mounted) return;
     setState(() => _saving = false);
-    if (error != null) {
-      showErrorSnackBar(messenger, error);
+    if (!ok && link.isStreaming) {
+      // A dead link already produced its own lost/discard notices.
+      showErrorSnackBar(
+        ScaffoldMessenger.of(context),
+        'Could not save the device name.',
+      );
     }
   }
 
@@ -425,19 +427,24 @@ class _DeviceNameEditorState extends State<_DeviceNameEditor> {
     final trimmed = _controller.text.trim();
     final dirty = trimmed != (widget.storedName ?? '');
     final invalid = trimmed.isNotEmpty && !isValidDeviceName(trimmed);
+    final recording = context.select<RecordingController, bool>(
+      (r) => r.sessionInProgress,
+    );
     return Column(
       crossAxisAlignment: .start,
       children: [
         TextField(
           controller: _controller,
           maxLength: deviceNameMaxLength,
-          enabled: !_saving,
+          enabled: !_saving && !recording,
           onChanged: (_) => setState(() {}),
           decoration: InputDecoration(
             labelText: 'Device name',
             border: const OutlineInputBorder(),
             counterText: '',
-            helperText: 'Empty reverts to the factory name.',
+            helperText: recording
+                ? 'Stop the active recording to rename the device.'
+                : 'Empty reverts to the factory name.',
             errorText: invalid
                 ? 'Up to $deviceNameMaxLength characters: start with a '
                       "letter or digit, then letters, digits, spaces or . _ ( ) - '"
@@ -454,7 +461,7 @@ class _DeviceNameEditorState extends State<_DeviceNameEditor> {
             children: [
               TextButton(
                 key: const Key('device_name_revert'),
-                onPressed: _saving
+                onPressed: _saving || recording
                     ? null
                     : () => setState(
                         () => _controller.text = widget.storedName ?? '',
@@ -464,7 +471,9 @@ class _DeviceNameEditorState extends State<_DeviceNameEditor> {
               const SizedBox(width: 8),
               FilledButton(
                 key: const Key('device_name_save'),
-                onPressed: dirty && !invalid && !_saving ? _save : null,
+                onPressed: dirty && !invalid && !_saving && !recording
+                    ? _save
+                    : null,
                 child: Text(_saving ? 'Saving…' : 'Save to device'),
               ),
             ],

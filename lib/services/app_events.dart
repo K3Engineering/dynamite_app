@@ -42,7 +42,7 @@ class const RecordingStorageError(final Object error) extends AppEvent;
 
 /// Unsaved load cell edits were discarded: the link ended with edits in
 /// flight, or a flash document replaced the one they were seeded from (see
-/// `RigState.onFlashRead`).
+/// `RigState.onFlashRead` and `RigState.onLinkDropped`).
 class const RigEditsDiscarded() extends AppEvent;
 
 /// A flashed release's tag was confirmed on the device after its post-flash

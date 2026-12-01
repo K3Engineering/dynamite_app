@@ -126,8 +126,10 @@ class FirmwareUpdateService extends ChangeNotifier {
   /// proves or disproves it (see [noteFlashAccepted]).
   ({String deviceId, String tag})? _pendingFlash;
 
-  /// Record that the connected device accepted a flash of [tag], set by the
-  /// update screen when its flash returns. The device reboots on its own, so
+  /// Record that [deviceId] accepted a flash of [tag], supplied by the update
+  /// screen from the id it captured before [BleLinkManager.runOta] released
+  /// the link (the connected id is empty by the time a flash returns). The
+  /// device reboots on its own, so
   /// the verdict rides the next check of that device (typically the
   /// reconnect's auto-check) rather than a screen staying open: a match emits
   /// [FirmwareFlashVerified] and the pend is consumed either way (a mismatch
@@ -135,8 +137,9 @@ class FirmwareUpdateService extends ChangeNotifier {
   /// fleet boards tend to run the channel target, so a check of any OTHER
   /// board would "verify" a flash it never saw. A from-file flash records
   /// nothing — no identity to compare.
-  void noteFlashAccepted(String tag) {
-    _pendingFlash = (deviceId: _link.connectedDeviceId, tag: tag);
+  void noteFlashAccepted({required String deviceId, required String tag}) {
+    assert(deviceId.isNotEmpty);
+    _pendingFlash = (deviceId: deviceId, tag: tag);
   }
 
   Future<void> setChannel(FirmwareChannel channel) async {

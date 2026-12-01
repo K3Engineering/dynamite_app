@@ -22,7 +22,8 @@ class RigState extends ChangeNotifier {
     required this._connectedDeviceName,
     required this._prefs,
     required this._events,
-  }) {
+    bool Function()? isRecording,
+  }) : _isRecording = isRecording ?? _neverRecording {
     _loadHistory();
   }
 
@@ -35,6 +36,10 @@ class RigState extends ChangeNotifier {
   final String Function() _connectedDeviceName;
   final SharedPreferences _prefs;
   final AppEvents _events;
+
+  /// True while a recording session is active: calibration is frozen at
+  /// session start and saves pause the feed, so mutations are refused.
+  final bool Function() _isRecording;
 
   /// The rig's document state (see [_DocState]).
   _DocState _doc = const _NoDoc();
@@ -74,7 +79,7 @@ class RigState extends ChangeNotifier {
 
   // -- Connection events ------------------------------------------------------
 
-  /// A flash document arrived from device [deviceId]: adopt it and record every
+  /// A flash document arrived during connect: adopt it and record every
   /// populated slot in the cell history. Fires once per connect in practice.
   ///
   /// A second read mid-connection replaces the document; any pending edits
@@ -83,8 +88,6 @@ class RigState extends ChangeNotifier {
   /// diffed against, so a save could write the old document's slots to a
   /// different device.
   void onFlashRead(String deviceId, String deviceName, DeviceFlash flash) {
-    // Delivery is token-gated to a live link upstream, so the document always
-    // carries its device's identity.
     assert(deviceId.isNotEmpty, 'a flash read belongs to an identified device');
 
     final replacedDirty = _doc is _Dirty;
@@ -129,7 +132,9 @@ class RigState extends ChangeNotifier {
   /// to the document it seeded from, so a save can never apply a buffer to a
   /// superseded document.
   void _edit(RigSlots Function(RigSlots base) edit) {
-    _doc = switch (_doc) {
+    final doc = _doc;
+    _assertNotRecording();
+    _doc = switch (doc) {
       _NoDoc() => throw StateError('edits require a read flash document'),
       _Clean(:final flash) => _Dirty(flash, edit(flash.slots)),
       _Dirty(:final flash, :final slots) => _Dirty(flash, edit(slots)),
@@ -162,6 +167,7 @@ class RigState extends ChangeNotifier {
   void revert() {
     final doc = _doc;
     if (doc is! _Dirty) return;
+    _assertNotRecording();
     _doc = _Clean(doc.flash);
     notifyListeners();
   }
@@ -172,20 +178,18 @@ class RigState extends ChangeNotifier {
   Future<bool> saveToDevice() async {
     final doc = _doc;
     if (doc is! _Dirty) return true;
+    _assertNotRecording();
     final edited = doc.slots;
     final backend = _backend();
+    // Edits die with the link (see [onLinkDropped]), so a dirty state on a
+    // dead link is a caller bug, not a race.
     if (backend == null) {
-      // Edits die with the link (see [onLinkDropped]), so a dirty state on a
-      // dead link is a caller bug, not a race.
       throw StateError('saveToDevice with pending edits but no live link');
     }
     final KvsSnapshot readBack;
     final RigSlots verified;
     try {
-      await backend.writeSlots(edited.toKv());
-      // Verify: firmware may reject, truncate, or normalize the write, and
-      // there is no change detection. Reading back catches a mangled write.
-      readBack = await backend.readKvsSnapshot();
+      readBack = await backend.writeSlots(edited.toKv());
       verified = RigSlots.fromKv(readBack.user);
     } catch (_) {
       return false;
@@ -202,11 +206,58 @@ class RigState extends ChangeNotifier {
     // Adopt the read-back's slots (with any normalization), the read-time
     // board, and the fresh KVS.
     _doc = _Clean(
-      DeviceFlash(board: doc.flash.board, slots: verified, kvs: readBack),
+      DeviceFlash(
+        board: doc.flash.board,
+        slots: verified,
+        kvs: readBack,
+        pgaGains: doc.flash.pgaGains,
+      ),
     );
     notifyListeners();
     return true;
   }
+
+  /// Delete the User-namespace recalibration so the factory calibration applies
+  /// again, returning the verifying snapshot under the same feed pause. False
+  /// on a backend failure, leaving the document untouched; a missing document
+  /// or backend is a caller bug, as in [saveToDevice]. The
+  /// lc* slot keys are disjoint from the board's cal.*/ch* keys, so pending
+  /// slot edits stay attached to the new base document.
+  @useResult
+  Future<bool> revertUserCalibration() async {
+    final doc = _doc;
+    final oldFlash = doc.flash;
+    _assertNotRecording();
+    if (oldFlash == null) {
+      throw StateError('calibration revert requires a read flash document');
+    }
+    final backend = _backend();
+    if (backend == null) {
+      throw StateError('calibration revert with a document but no live link');
+    }
+    late final KvsSnapshot readBack;
+    try {
+      readBack = await backend.revertUserCalibration();
+    } catch (_) {
+      return false;
+    }
+    if (!identical(_doc, doc)) return false;
+    final flash = DeviceFlash.fromKvs(readBack, pgaGains: oldFlash.pgaGains);
+    _doc = switch (doc) {
+      _Dirty(:final slots) => _Dirty(flash, slots),
+      _ => _Clean(flash),
+    };
+    notifyListeners();
+    return true;
+  }
+
+  void _assertNotRecording() {
+    if (_isRecording()) {
+      throw StateError('Cannot modify rig calibration while recording');
+    }
+  }
+
+  static bool _neverRecording() => false;
 
   // -- History persistence ------------------------------------------------------
 

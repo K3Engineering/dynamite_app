@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
 import '../models/bt_scan.dart' show BtAvailability, BtLinkState;
@@ -64,6 +63,7 @@ BtStatusVisual btAdapterScanVisual({
   required BtAvailability availability,
   required bool isScanning,
   required bool hasConnectableDevices,
+  required bool isWeb,
   required StatusColors status,
   required ColorScheme colors,
 }) {
@@ -77,7 +77,7 @@ BtStatusVisual btAdapterScanVisual({
       return (
         Icons.bluetooth_searching,
         active,
-        kIsWeb ? 'Choose a device…' : 'Scanning for devices…',
+        isWeb ? 'Choose a device…' : 'Scanning for devices…',
       );
     }
     switch (availability) {

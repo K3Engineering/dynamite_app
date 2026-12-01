@@ -33,12 +33,16 @@ class _FakeBackend implements LinkBackend {
   /// that ignores or rewrites what it received.
   String? readBackDoc;
 
+  /// When true the device has a User recalibration shadowing its Factory
+  /// cal-group keys, so a revert reveals the Factory copy again.
+  bool hasUserCalibration = false;
+
   /// When set, the write completes only once this gate does — lets a test
   /// land an edit while a save is in flight.
   Completer<void>? writeGate;
 
   @override
-  Future<void> writeSlots(Map<String, String> lcKeys) async {
+  Future<KvsSnapshot> writeSlots(Map<String, String> lcKeys) async {
     if (failWrite) throw StateError('write failed');
     final gate = writeGate;
     if (gate != null) await gate.future;
@@ -47,17 +51,24 @@ class _FakeBackend implements LinkBackend {
       ..removeWhere((key, _) => rigSlotKeys.contains(key))
       ..addAll(lcKeys);
     deviceDoc = [for (final e in kv.entries) '${e.key}=${e.value}'].join('\n');
+    return readKvsSnapshot();
   }
 
   @override
-  Future<KvsSnapshot> readKvsSnapshot() async =>
-      kvsFromDoc(readBackDoc ?? deviceDoc);
+  Future<KvsSnapshot> readKvsSnapshot() async {
+    final snapshot = kvsFromDoc(readBackDoc ?? deviceDoc);
+    if (!hasUserCalibration) return snapshot;
+    return KvsSnapshot(
+      factory: snapshot.factory,
+      user: {...snapshot.factory, ...snapshot.user},
+    );
+  }
 
   @override
-  Future<void> revertUserCalibration() async {
-    final kv = parseFlashKv(deviceDoc)
-      ..removeWhere((key, _) => calGroupKeys.contains(key));
-    deviceDoc = [for (final e in kv.entries) '${e.key}=${e.value}'].join('\n');
+  Future<KvsSnapshot> revertUserCalibration() {
+    if (!hasUserCalibration) throw StateError('no User calibration to revert');
+    hasUserCalibration = false;
+    return readKvsSnapshot();
   }
 
   @override
@@ -68,9 +79,6 @@ class _FakeBackend implements LinkBackend {
 
   @override
   void handleKvsFrame(Uint8List data) {}
-
-  @override
-  void dispose() {}
 }
 
 void main() {
@@ -79,11 +87,15 @@ void main() {
   late _FakeBackend transport;
   late AppEvents events;
 
-  Future<RigState> newRig() async => RigState(
-    backend: () => transport,
+  Future<RigState> newRig({
+    bool Function()? isRecording,
+    bool withBackend = true,
+  }) async => RigState(
+    backend: () => withBackend ? transport : null,
     connectedDeviceName: () => transport.deviceName,
     prefs: await SharedPreferences.getInstance(),
     events: events,
+    isRecording: isRecording,
   );
 
   DeviceFlash fixture() =>
@@ -500,5 +512,78 @@ void main() {
       expect(rig.history, hasLength(1));
       expect(rig.history.single.cell.name, 'Good');
     });
+  });
+
+  test('calibration revert distinguishes refusal from caller bugs', () async {
+    final rig = await newRig();
+    await expectLater(rig.revertUserCalibration(), throwsStateError);
+
+    rig.onFlashRead('dev1', 'Bench unit', fixture());
+    expect(await rig.revertUserCalibration(), isFalse);
+
+    final noBackend = await newRig(withBackend: false);
+    noBackend.onFlashRead('dev1', 'Bench unit', fixture());
+    await expectLater(noBackend.revertUserCalibration(), throwsStateError);
+  });
+
+  test(
+    'factory-calibration revert keeps dirty slot edits on the fresh base',
+    () async {
+      transport.hasUserCalibration = true;
+      final rig = await newRig();
+      final initial = await transport.readKvsSnapshot();
+      rig.onFlashRead(
+        'dev1',
+        'Bench unit',
+        DeviceFlash.fromKvs(initial, pgaGains: const [1, 1, 1, 1]),
+      );
+      rig.setSlot(
+        3,
+        const LoadCellProfile(name: 'New', capacityKg: 50, sensitivityMvV: 1),
+      );
+
+      expect(await rig.revertUserCalibration(), isTrue);
+
+      expect(rig.hasPending, isTrue);
+      expect(rig.channelTitles[3], 'New');
+      final board = rig.boardCalibration! as ProvisionedBoardCalibration;
+      expect(board.calGroup?.namespace, CalNamespace.factory);
+      expect(rig.kvsSnapshot!.user.containsKey('cal.date'), isFalse);
+      // The pending save still targets the complete desired slot map.
+      expect(await rig.saveToDevice(), isTrue);
+      expect(rig.channelTitles[3], 'New');
+    },
+  );
+
+  test('recording refuses slot and calibration mutations', () async {
+    var recording = false;
+    transport.hasUserCalibration = true;
+    final rig = await newRig(isRecording: () => recording);
+    rig.onFlashRead(
+      'dev1',
+      'Bench unit',
+      DeviceFlash.fromKvs(
+        await transport.readKvsSnapshot(),
+        pgaGains: const [1, 1, 1, 1],
+      ),
+    );
+    rig.setSlot(
+      3,
+      const LoadCellProfile(name: 'New', capacityKg: 50, sensitivityMvV: 1),
+    );
+    recording = true;
+
+    expect(rig.revert, throwsStateError);
+    expect(
+      () => rig.setSlot(
+        4,
+        const LoadCellProfile(name: 'Other', capacityKg: 10, sensitivityMvV: 2),
+      ),
+      throwsStateError,
+    );
+    await expectLater(rig.saveToDevice(), throwsStateError);
+    await expectLater(rig.revertUserCalibration(), throwsStateError);
+    expect(transport.lastWrittenSlots, isNull);
+    expect(transport.hasUserCalibration, isTrue);
   });
 }

@@ -33,6 +33,18 @@ class KvsSnapshot {
   final Map<String, String> factory;
   final Map<String, String> user;
 
+  /// Record one confirmed User-folder write.
+  @useResult
+  KvsSnapshot withUserEntry(String key, String value) =>
+      KvsSnapshot(factory: factory, user: {...user, key: value});
+
+  /// Record one confirmed User-folder deletion.
+  @useResult
+  KvsSnapshot withoutUserKey(String key) {
+    final updated = Map<String, String>.of(user)..remove(key);
+    return KvsSnapshot(factory: factory, user: updated);
+  }
+
   /// Apply a complete slot-key save to the User folder.
   @useResult
   KvsSnapshot withUserSlots(Map<String, String> lcKeys) {
@@ -83,13 +95,23 @@ class KvsSnapshot {
 /// the app) plus the app-writable load cell slots.
 @immutable
 class DeviceFlash {
-  const new({required this.board, required this.slots, required this.kvs});
+  const new({
+    required this.board,
+    required this.slots,
+    required this.kvs,
+    required this.pgaGains,
+  });
 
   final BoardCalibration board;
   final RigSlots slots;
 
   /// The raw store the typed halves were parsed from (session provenance).
   final KvsSnapshot kvs;
+
+  /// The ADC's GAIN-register readback at read time. Retained so a re-read
+  /// mid-link ([RigState.revertUserCalibration]) re-parses against the same
+  /// gains without reaching back into the link manager.
+  final List<double> pgaGains;
 
   /// Parse the typed board/slot halves out of a raw KVS snapshot. The board
   /// half ([BoardCalibration.fromKv]) is strict — its [FormatException] is
@@ -115,12 +137,14 @@ class DeviceFlash {
         board: InvalidBoardCalibration(e.message),
         slots: RigSlots.fromKv(kvs.user),
         kvs: kvs,
+        pgaGains: List.unmodifiableOf(pgaGains),
       );
     }
     return DeviceFlash(
       board: board,
       slots: RigSlots.fromKv(kvs.user),
       kvs: kvs,
+      pgaGains: List.unmodifiableOf(pgaGains),
     );
   }
 }

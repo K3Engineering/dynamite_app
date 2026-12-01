@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -8,6 +7,7 @@ import '../models/bt_scan.dart';
 import '../services/ble_link_manager.dart';
 import '../services/demo_device.dart';
 import '../services/feed_health_tracker.dart';
+import '../services/recording_controller.dart';
 import '../utils/format.dart';
 import '../widgets/bt_icon.dart';
 import '../widgets/empty_placeholder.dart';
@@ -43,6 +43,9 @@ class _DevicesTabState extends State<DevicesTab> {
   @override
   Widget build(BuildContext context) {
     final bt = context.watch<BleLinkManager>();
+    final recording = context.select<RecordingController, bool>(
+      (r) => r.sessionInProgress,
+    );
     final scheme = Theme.of(context).colorScheme;
 
     // The top indicator reflects adapter/scan state only; link state lives on
@@ -52,11 +55,12 @@ class _DevicesTabState extends State<DevicesTab> {
     // per call.
     final devices = bt.devices;
     final activeId = bt.activeDeviceId;
-    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final nowMs = bt.nowMs;
     final visual = btAdapterScanVisual(
       availability: bt.bluetoothState,
       isScanning: bt.isScanning,
       hasConnectableDevices: devices.isNotEmpty && !bt.linkBusy,
+      isWeb: bt.isWeb,
       status: status,
       colors: scheme,
     );
@@ -90,7 +94,7 @@ class _DevicesTabState extends State<DevicesTab> {
             failureHint: switch (bt.outcomeFor(d.deviceId)) {
               ConnectRefused(:final kind) => connectFailureHint(
                 kind,
-                isWeb: kIsWeb,
+                isWeb: bt.isWeb,
               ),
               SetupFailed(:final detail) => 'Setup failed: $detail',
               Disconnected(:final error) => 'Disconnected: $error',
@@ -149,10 +153,10 @@ class _DevicesTabState extends State<DevicesTab> {
                     SizedBox(
                       width: deviceActionButtonWidth,
                       child: FilledButton(
-                        // TODO(ux): see BleLinkManager._startScan — starting a scan
-                        // while streaming kills the active link (and any in-progress
-                        // recording). Decide disable-vs-confirm.
-                        onPressed: () => _scanWithFeedback(context, bt),
+                        onPressed:
+                            bt.isScanning || (!recording && bt.canStartScan)
+                            ? () => _scanWithFeedback(context, bt)
+                            : null,
                         child: Text(bt.isScanning ? 'Stop' : 'Scan'),
                       ),
                     ),
@@ -161,7 +165,8 @@ class _DevicesTabState extends State<DevicesTab> {
               ),
               const SizedBox(height: 8),
 
-              if (showEmptyBlock) _buildEmptyBlock(visual, bt.bluetoothState),
+              if (showEmptyBlock)
+                _buildEmptyBlock(visual, bt.bluetoothState, bt.isWeb),
 
               // The active row is found in the scan list, which no path clears
               // while a link is up.
@@ -193,7 +198,7 @@ class _DevicesTabState extends State<DevicesTab> {
               // Demo devices section.
               const SectionHeader('Demo devices'),
               const SizedBox(height: 8),
-              if (bt.isSimulated && bt.linkState != BtLinkState.idle)
+              if (activeId == demoDeviceId)
                 _ActiveDeviceRow(
                   name: 'Demo Device',
                   icon: Icons.science,
@@ -231,7 +236,11 @@ class _DevicesTabState extends State<DevicesTab> {
   }
 
   /// The state-aware empty block.
-  Widget _buildEmptyBlock(BtStatusVisual visual, BtAvailability availability) {
+  Widget _buildEmptyBlock(
+    BtStatusVisual visual,
+    BtAvailability availability,
+    bool isWeb,
+  ) {
     final (title, hint) = switch (availability) {
       .poweredOn => (
         'No devices found',
@@ -242,7 +251,7 @@ class _DevicesTabState extends State<DevicesTab> {
         visual.label,
         'Grant Bluetooth permission to find devices',
       ),
-      .unsupported => (visual.label, unsupportedHint(isWeb: kIsWeb)),
+      .unsupported => (visual.label, unsupportedHint(isWeb: isWeb)),
       .unknown ||
       .resetting => (visual.label, 'This should only take a moment'),
     };
@@ -311,8 +320,7 @@ int compareStaleRowsByRecency(int? aAliveMs, int? bAliveMs) =>
 /// [inactiveRowVisual]).
 typedef _DeviceRow = ({DiscoveredDevice device, InactiveRowVisual visual});
 
-/// The inactive row's presentation state. Priority: reconnect window >
-/// failure > staleness > normal.
+/// Grouping and dimming state of an inactive row (see [inactiveRowVisual]).
 @visibleForTesting
 enum InactiveRowMood { normal, stale, failed }
 
@@ -363,17 +371,6 @@ InactiveRowVisual inactiveRowVisual({
       titleColor: null,
     );
   }
-  if (failureHint != null) {
-    return (
-      mood: .failed,
-      icon: Icons.error_outline,
-      iconColor: colors.error,
-      subtitle: failureHint,
-      subtitleColor: colors.error,
-      cardColor: null,
-      titleColor: null,
-    );
-  }
   final freshness = bleRowSubtitle(
     scanRssi: scanRssi,
     scanTs: scanTs,
@@ -381,13 +378,28 @@ InactiveRowVisual inactiveRowVisual({
     nowMs: nowMs,
     supportsScanRssi: supportsScanRssi,
   );
-  if (freshness != null && freshness.stale) {
+  final stale = freshness?.stale ?? false;
+  if (failureHint != null) {
+    final failureColor = stale
+        ? colors.onSurface.withValues(alpha: 0.38)
+        : colors.error;
+    return (
+      mood: stale ? .stale : .failed,
+      icon: Icons.error_outline,
+      iconColor: failureColor,
+      subtitle: failureHint,
+      subtitleColor: failureColor,
+      cardColor: stale ? colors.surfaceContainerHighest : null,
+      titleColor: stale ? failureColor : null,
+    );
+  }
+  if (stale) {
     final dim = colors.onSurface.withValues(alpha: 0.38);
     return (
       mood: .stale,
       icon: Icons.bluetooth,
       iconColor: dim,
-      subtitle: freshness.text,
+      subtitle: freshness!.text,
       subtitleColor: dim,
       cardColor: colors.surfaceContainerHighest,
       titleColor: dim,

@@ -8,20 +8,27 @@ import 'kvs_protocol.dart';
 
 /// Request/response client for the device's KVS. The firmware answers each
 /// command write with exactly one notification, so commands are serialized and
-/// matched by echoed text (see [parseKvsResponse]). A missing answer fails
-/// after [commandTimeout] — the device answers every command ('B' while
-/// locked/streaming), so a timeout means the link is broken. [abort] fails all
-/// pending work; the client is spent afterwards (a new link builds a new one).
-///
-/// A late answer for a timed-out command is normally stale and dropped; only a
-/// byte-identical one settles the live command, safe because the wire has no
-/// transaction id and SET/DEL are idempotent.
+/// matched by echoed text (see [parseKvsResponse]). A command settles only once
+/// its write and response BOTH land; missing the response (or the write) fails
+/// after [commandTimeout]. Device answers (missing key, 'B' busy, 'E' error)
+/// are ordinary protocol responses; any transport/frame failure instead means
+/// the GATT channel's wire state is unknown, which spends the client and
+/// invokes [onBrokenLink] so the owner tears down the link. [abort] fails all
+/// pending work immediately and spends the client without calling [onBrokenLink].
 class KvsClient {
-  new({required this.write, this.commandTimeout = const Duration(seconds: 3)});
+  new({
+    required this.write,
+    required this.onBrokenLink,
+    this.commandTimeout = const Duration(seconds: 3),
+  });
 
   /// One command frame: a write to the link's KVS characteristic, supplied by
   /// the link manager (which owns the platform BLE call).
   final Future<void> Function(Uint8List bytes) write;
+
+  /// Called on the first transport/timeout failure that strands wire state.
+  /// The owner supplies link teardown; the client has no connection handle.
+  final void Function() onBrokenLink;
 
   /// Upper bound on one command's write + response round trip; below the BLE
   /// stack's own timeout so an unanswered command fails while callers can react.
@@ -69,38 +76,42 @@ class KvsClient {
     return out;
   }
 
-  /// Entry point for KVS notifications (routed here by the link manager). A
-  /// frame can only settle the live command; with no command live, a duplicate
-  /// (the firmware notifies before the ATT write ack, so a frame can land while
-  /// the write is still awaited), or a stale answer it is dropped —
-  /// [parseKvsResponse] returns null for stale and throws only for garbage,
-  /// which fails the live command.
+  /// Entry point for KVS notifications (routed here by the link manager).
+  /// Firmware notifies inside its write handler, so a frame can land before
+  /// the ATT write ack: [response] records it until [_pump]'s awaited write
+  /// also settles. A frame can only settle the live command; duplicates and
+  /// stale answers drop, and garbage throws only from [parseKvsResponse].
   void handleNotification(Uint8List data) {
     final current = _current;
-    if (current == null || current.completer.isCompleted) return;
+    if (current == null || current.response.isCompleted) return;
     try {
       final response = parseKvsResponse(current.request, data);
       if (response == null) {
         debugPrint('Dropping stale KVS frame; live: "${current.request}"');
         return;
       }
-      current.completer.complete(response);
+      current.response.complete(response);
     } on FormatException catch (e) {
-      current.completer.completeError(e);
+      current.response.completeError(e);
     }
   }
 
-  /// Fail every pending and queued command (link teardown); frames that
-  /// arrive afterwards hit [handleNotification]'s no-live-command drop.
+  /// Fail every pending and queued command immediately (link teardown). The
+  /// live operation is raced against [_KvsCommand.unwind], so [_pump] also
+  /// returns now and its timeout is cancelled even if the platform write never
+  /// settles. Late frames drop; late write errors are consumed by the race.
+  /// The owner already knows it tore down the link, so [onBrokenLink] is not
+  /// invoked.
   void abort() {
     _aborted = true;
-    // The live command sits at the queue's head.
     final error = StateError('KVS link torn down');
+    final current = _current;
     _current = null;
+    if (current != null && !current.unwind.isCompleted) {
+      current.unwind.complete();
+    }
     for (final command in _queue) {
-      if (!command.completer.isCompleted) {
-        command.completer.completeError(error);
-      }
+      if (!command.result.isCompleted) command.result.completeError(error);
     }
     _queue.clear();
   }
@@ -112,7 +123,7 @@ class KvsClient {
     }
     _queue.add(command);
     if (_queue.length == 1) unawaited(_pump());
-    return command.completer.future;
+    return command.result.future;
   }
 
   Future<void> _pump() async {
@@ -120,13 +131,32 @@ class KvsClient {
       final command = _queue.first;
       _current = command;
       try {
-        await write(Uint8List.fromList(utf8.encode(command.request)));
-        await command.completer.future.timeout(commandTimeout);
+        // The caller's future resolves only after BOTH settle, so an early
+        // notification cannot release a caller (its feed-pause envelope) or a
+        // queued command while this write is still in flight on the platform.
+        final operation = () async {
+          await write(Uint8List.fromList(utf8.encode(command.request)));
+          return await command.response.future;
+        }();
+        // Future.any keeps an error handler on the abandoned operation after
+        // abort wins. The unwind branch deliberately throws into [_pump]'s
+        // catch, whose _aborted check suppresses onBrokenLink.
+        final reply = await Future.any<KvsResponse>([
+          operation,
+          command.unwind.future.then(
+            (_) => throw StateError('KVS link torn down'),
+          ),
+        ]).timeout(commandTimeout);
+        if (!command.result.isCompleted) command.result.complete(reply);
       } catch (e) {
-        // The response may have landed in the write window; it's the caller's
-        // completer, so only fail it when no answer did.
-        if (!command.completer.isCompleted) {
-          command.completer.completeError(e);
+        // Any transport/timeout/frame error leaves wire state ambiguous (the
+        // request may already be executing on-device): end the link rather
+        // than matching this command's late frame to a later identical one.
+        // [_aborted] means the owner already tore the link down itself.
+        if (!_aborted) {
+          if (!command.result.isCompleted) command.result.completeError(e);
+          abort();
+          onBrokenLink();
         }
       } finally {
         _current = null;
@@ -145,8 +175,14 @@ class _KvsCommand {
 
   final String request;
 
-  /// The future the caller awaits: completed by [KvsClient.handleNotification]
-  /// or failed by [_pump]/[KvsClient.abort], so ordering needs no second
-  /// channel.
-  final Completer<KvsResponse> completer = Completer();
+  /// Filled by [KvsClient.handleNotification]; held open until [_pump]'s
+  /// awaited write has also settled (see [_pump]).
+  final Completer<KvsResponse> response = Completer()..future.ignore();
+
+  /// Completed only by [KvsClient.abort] to release [_pump] independently of
+  /// the platform write and device response.
+  final Completer<void> unwind = Completer();
+
+  /// The future the caller awaits.
+  final Completer<KvsResponse> result = Completer();
 }

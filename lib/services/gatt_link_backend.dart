@@ -24,15 +24,20 @@ class GattLinkBackend implements LinkBackend {
 
   /// Run a KVS operation with the ADC feed subscription briefly paused,
   /// supplied by the link manager (which owns the subscription).
-  final Future<T> Function<T>(Future<T> Function()) withFeedPaused;
+  final WithFeedPaused withFeedPaused;
 
   @override
-  Future<void> writeSlots(Map<String, String> lcKeys) =>
-      withFeedPaused(() => _transport.writeSlots(lcKeys));
+  Future<KvsSnapshot> writeSlots(Map<String, String> lcKeys) =>
+      withFeedPaused(() async {
+        await _transport.writeSlots(lcKeys);
+        return _transport.readKvsSnapshot();
+      });
 
   @override
-  Future<void> revertUserCalibration() =>
-      withFeedPaused(_transport.revertUserCalibration);
+  Future<KvsSnapshot> revertUserCalibration() => withFeedPaused(() async {
+    await _transport.revertUserCalibration();
+    return _transport.readKvsSnapshot();
+  });
 
   @override
   Future<KvsSnapshot> readKvsSnapshot() =>
@@ -47,13 +52,10 @@ class GattLinkBackend implements LinkBackend {
 
   @override
   Future<String?> readDeviceName() =>
-      _client.get(kvsFolderSettings, kvsKeyDeviceName);
+      withFeedPaused(() => _client.get(kvsFolderSettings, kvsKeyDeviceName));
 
   @override
   void handleKvsFrame(Uint8List data) => _client.handleNotification(data);
-
-  @override
-  void dispose() => _client.abort();
 }
 
 /// Document-level view of the device KVS: reads the folder-separated store
@@ -96,30 +98,27 @@ class KvsFlashTransport {
     return _snapshot = KvsSnapshot(factory: factory, user: user);
   }
 
-  /// SET [key] and throw unless the device accepted it.
+  /// SET [key], throw unless the device accepted it, then record the confirmed
+  /// value so a later failure cannot leave the retry diff stale.
   Future<void> _set(String key, String value) async {
     if (!await _client.set(kvsFolderUser, key, value)) {
       throw StateError('KVS write rejected for $key');
     }
+    _snapshot = _snapshot.withUserEntry(key, value);
   }
 
   /// DEL [key]; a rejection means the key is already gone, which is what the
   /// caller wants. DEL idempotency is the whole retry story: see [writeSlots].
   Future<void> _delete(String key) async {
     await _client.delete(kvsFolderUser, key);
+    _snapshot = _snapshot.withoutUserKey(key);
   }
 
-  /// Write the exact load-cell slot keys [lcKeys] (`lc0.cap`, ...) as a
-  /// per-key diff against the last-read snapshot: SET the new/changed ones,
-  /// DEL slot keys the snapshot holds but [lcKeys] doesn't, leave everything
-  /// else — the board half, unknown keys — untouched. All writes go to the
-  /// User folder, where the slots live; the app never writes Factory.
-  ///
-  /// Throws when the device rejects a SET — the caller keeps its pending
-  /// edits. A retry re-issues the whole diff; every op is idempotent (SET
-  /// overwrites, DEL of a missing key is a rejection the transport absorbs),
-  /// so a partially applied save still converges. Without a prior read the
-  /// snapshot is empty, so every key is written and nothing is deleted.
+  /// Write the exact load-cell slot keys [lcKeys] (`lc0.cap`, ...) to the
+  /// User folder as a per-key diff against [_snapshot]: SET new/changed keys,
+  /// DEL slot keys absent from [lcKeys], and leave board/unknown keys
+  /// untouched. Confirmed ops advance [_snapshot] incrementally (see [_set],
+  /// [_delete]), so retries after a partial protocol failure converge.
   Future<void> writeSlots(Map<String, String> lcKeys) async {
     for (final key in lcKeys.keys) {
       if (!rigSlotKeys.contains(key)) {
@@ -138,7 +137,6 @@ class KvsFlashTransport {
       if (!rigSlotKeys.contains(key) || lcKeys.containsKey(key)) continue;
       await _delete(key);
     }
-    _snapshot = _snapshot.withUserSlots(lcKeys);
   }
 
   /// Delete the User-namespace calibration group from the last-read snapshot:
@@ -155,6 +153,5 @@ class KvsFlashTransport {
     for (final key in keys) {
       await _delete(key);
     }
-    _snapshot = _snapshot.withoutUserCalGroup();
   }
 }

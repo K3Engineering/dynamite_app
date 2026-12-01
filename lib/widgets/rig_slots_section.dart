@@ -19,13 +19,15 @@ const quickSensitivitiesMvV = <double>[1, 2, 3];
 /// Edits take effect in this app immediately; nothing reaches the device until
 /// "Save to device" (the flash doc is the rig's truth: reads are automatic,
 /// writes explicit). Document and unsaved edits die with the link, so the
-/// parent mounts this only while streaming.
+/// parent mounts this only while streaming. Both are blocked while recording.
 class RigSlotsSection extends StatefulWidget {
-  const new({super.key, required this.rig});
+  const new({super.key, required this.rig, this.recording = false});
 
   /// The rig's slot state. Passed in (not reached through Provider) so this
   /// section renders without an app-wide provider above it.
   final RigState rig;
+
+  final bool recording;
 
   @override
   State<RigSlotsSection> createState() => _RigSlotsSectionState();
@@ -55,7 +57,8 @@ class _RigSlotsSectionState extends State<RigSlotsSection> {
         ScaffoldMessenger.of(context),
         'Load cells saved to device.',
       );
-    } else {
+    } else if (rig.hasPending) {
+      // Link drop discards edits and emits [RigEditsDiscarded] instead.
       showErrorSnackBar(
         ScaffoldMessenger.of(context),
         'Could not write to the device — changes kept.',
@@ -84,17 +87,15 @@ class _RigSlotsSectionState extends State<RigSlotsSection> {
     }
     final slots = rig.effectiveSlots;
     final dirty = rig.hasPending;
-
-    // Dirty implies connected: both the document and pending edits die
-    // with the link (see RigState), and the parent unmounts this section
-    // once the link stops streaming.
-    final canSave = dirty && !_saving;
+    final recording = widget.recording;
+    final canSave = dirty && !_saving && !recording;
 
     return Column(
       crossAxisAlignment: .start,
       children: [
         _StatusBar(
           dirty: dirty,
+          recording: recording,
           saving: _saving,
           canSave: canSave,
           onRevert: rig.revert,
@@ -162,10 +163,11 @@ class _RigSlotsSectionState extends State<RigSlotsSection> {
   ) {
     final theme = Theme.of(context);
     final slot = slots[i];
+    final editable = !_saving && !widget.recording;
 
     return DragTarget<int>(
       // Dropping a row onto itself is not offered (and not highlighted).
-      onWillAcceptWithDetails: (details) => !_saving && details.data != i,
+      onWillAcceptWithDetails: (details) => editable && details.data != i,
       onAcceptWithDetails: (details) => rig.swapSlots(details.data, i),
       builder: (context, candidateData, rejectedData) {
         final highlighted = candidateData.isNotEmpty;
@@ -184,7 +186,7 @@ class _RigSlotsSectionState extends State<RigSlotsSection> {
               Icons.add_circle_outline,
               color: theme.colorScheme.outline,
             ),
-            onTap: _saving ? null : () => showSlotEditor(context, rig, i),
+            onTap: editable ? () => showSlotEditor(context, rig, i) : null,
           );
         } else {
           final feedback = Material(
@@ -209,7 +211,7 @@ class _RigSlotsSectionState extends State<RigSlotsSection> {
                 color: theme.colorScheme.outline,
               ),
             ),
-            onTap: _saving ? null : () => showSlotEditor(context, rig, i),
+            onTap: editable ? () => showSlotEditor(context, rig, i) : null,
           );
           tile = switch (defaultTargetPlatform) {
             TargetPlatform.android ||
@@ -217,7 +219,7 @@ class _RigSlotsSectionState extends State<RigSlotsSection> {
             .fuchsia => LongPressDraggable<int>(
               data: i,
               axis: .vertical,
-              maxSimultaneousDrags: _saving ? 0 : 1,
+              maxSimultaneousDrags: editable ? 1 : 0,
               onDragStarted: () => setState(() => _dragIndex = i),
               onDragEnd: (_) => setState(() => _dragIndex = null),
               feedback: feedback,
@@ -226,7 +228,7 @@ class _RigSlotsSectionState extends State<RigSlotsSection> {
             _ => Draggable<int>(
               data: i,
               axis: .vertical,
-              maxSimultaneousDrags: _saving ? 0 : 1,
+              maxSimultaneousDrags: editable ? 1 : 0,
               onDragStarted: () => setState(() => _dragIndex = i),
               onDragEnd: (_) => setState(() => _dragIndex = null),
               feedback: feedback,
@@ -237,13 +239,13 @@ class _RigSlotsSectionState extends State<RigSlotsSection> {
 
         final localizations = WidgetsLocalizations.of(context);
         final semanticsActions = <CustomSemanticsAction, VoidCallback>{};
-        if (!_saving && i > 0) {
+        if (editable && i > 0) {
           semanticsActions[CustomSemanticsAction(
             label: localizations.reorderItemUp,
           )] = () =>
               rig.swapSlots(i, i - 1);
         }
-        if (!_saving && i < kRigSlotCount - 1) {
+        if (editable && i < kRigSlotCount - 1) {
           semanticsActions[CustomSemanticsAction(
             label: localizations.reorderItemDown,
           )] = () =>
@@ -319,13 +321,13 @@ class _ChannelGutter extends StatelessWidget {
   }
 }
 
-/// The always-present save-state bar. Unsaved edits are discarded on
-/// disconnect, hence the error tint while dirty. One layout for both
-/// states — the buttons keep their space while hidden, so the bar (and the
-/// slot list below) never moves when the dirty state flips.
+/// The always-present save-state bar. One layout for both states — the buttons
+/// keep their space while hidden, so the bar (and the slot list below) never
+/// moves when the dirty state flips.
 class _StatusBar extends StatelessWidget {
   const new({
     required this.dirty,
+    required this.recording,
     required this.saving,
     required this.canSave,
     required this.onRevert,
@@ -333,6 +335,7 @@ class _StatusBar extends StatelessWidget {
   });
 
   final bool dirty;
+  final bool recording;
   final bool saving;
   final bool canSave;
   final VoidCallback onRevert;
@@ -358,7 +361,9 @@ class _StatusBar extends StatelessWidget {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                dirty
+                recording
+                    ? 'Stop the active recording to edit load cells.'
+                    : dirty
                     ? 'Changes not saved to device — readings in this app '
                           'already use them.'
                     // The clean state also covers a revert and a stale-edit
@@ -375,7 +380,7 @@ class _StatusBar extends StatelessWidget {
               child: Row(
                 children: [
                   TextButton(
-                    onPressed: saving ? null : onRevert,
+                    onPressed: saving || recording ? null : onRevert,
                     style: TextButton.styleFrom(
                       foregroundColor: colors.onErrorContainer,
                     ),
