@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' show min;
 
@@ -146,11 +147,28 @@ class BleLinkTransport implements LinkTransport {
   LinkBackend? get backend => _backend;
 
   @override
-  Future<void> connect() =>
-      UniversalBle.connect(deviceId, timeout: connectTimeout);
+  Future<void> connect() async {
+    try {
+      await UniversalBle.connect(deviceId, timeout: connectTimeout);
+    } on UniversalBleException catch (e) {
+      // Web reports a connect timeout as a package-specific exception, not
+      // the TimeoutException the native connect timeout throws.
+      if (e.code == UniversalBleErrorCode.connectionTimeout) {
+        throw TimeoutException(e.message, connectTimeout);
+      }
+      rethrow;
+    }
+  }
 
   @override
-  Future<void> disconnect() async {
+  Future<void> disconnect() => releaseOrphanGatt(deviceId, disconnectTimeout);
+
+  /// Best-effort release of a real platform link, also used for an orphaned
+  /// GATT connection with no live transport object.
+  static Future<void> releaseOrphanGatt(
+    String deviceId,
+    Duration timeout,
+  ) async {
     try {
       // In universal_ble, write() and disconnect() share the per-device command
       // queue while connect() bypasses it. A hung GATT op would otherwise make
@@ -158,7 +176,10 @@ class BleLinkTransport implements LinkTransport {
       // replacement connection the app started meanwhile. Cancel queued GATT
       // work and mint a fresh queue so the release is immediate.
       UniversalBle.clearQueue(deviceId);
-      await UniversalBle.disconnect(deviceId, timeout: disconnectTimeout);
+      await UniversalBle.disconnect(deviceId, timeout: timeout);
+      // Workaround for a universal_ble bug: its disconnect path can leave the
+      // availability stream stale without this extra query.
+      await UniversalBle.getBluetoothAvailabilityState();
     } catch (_) {
       // Best effort: the platform link is unwanted either way.
     }

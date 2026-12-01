@@ -152,42 +152,25 @@ class OtaClient {
     if (_aborted) throw _abortError;
     final waiting = Completer<Uint8List>();
     _waiting = waiting;
-    Timer? timer;
     try {
-      final write = writeControl(bytes, withoutResponse: withoutResponse);
-      final timeout = Completer<Never>()..future.ignore();
-      timer = Timer(ackTimeout, () {
-        timeout.completeError(TimeoutException('OTA ACK', ackTimeout));
-      });
       final operation = () async {
-        await write;
-        return await Future.any<Uint8List>([waiting.future, timeout.future]);
+        await writeControl(bytes, withoutResponse: withoutResponse);
+        return await waiting.future;
       }();
-
-      int responseCode(Uint8List data) {
-        if (data.isEmpty) {
-          throw OtaFlashException(
-            'Empty reply while waiting for the device to $what.',
-          );
-        }
-        return data[0];
-      }
-
-      try {
-        return responseCode(
-          await Future.any<Uint8List>([operation, _abort.future]),
+      // Both the write and the reply must settle before the round trip counts.
+      // [Future.any] retains an error handler on [operation] when [_abort]
+      // wins, and the outer timeout also covers a hung control write.
+      final data = await Future.any<Uint8List>([operation, _abort.future])
+          .timeout(ackTimeout);
+      if (data.isEmpty) {
+        throw OtaFlashException(
+          'Empty reply while waiting for the device to $what.',
         );
-      } on OtaFlashException catch (e) {
-        // An ACK inside the write handler proves the protocol result even if
-        // teardown aborts the still-pending platform write. On a healthy link,
-        // [operation] still requires both the write and the response.
-        if (!identical(e, _abortError) || !waiting.isCompleted) rethrow;
-        return responseCode(await waiting.future);
       }
+      return data[0];
     } on TimeoutException {
       throw OtaFlashException('Timed out waiting for the device to $what.');
     } finally {
-      timer?.cancel();
       _waiting = null;
     }
   }

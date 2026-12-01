@@ -43,7 +43,6 @@ void main() {
       onDeviceFlash: (flash) => hub.updateBoardCalibration(flash.board),
       onAdcData: decoder.onDataPacket,
       onSampleRate: hub.setSampleRate,
-      onBoardCalibrationUpdated: (_) {},
     );
     final reset = StreamResetCoordinator(
       hub: hub,

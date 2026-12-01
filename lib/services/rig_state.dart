@@ -12,8 +12,8 @@ import 'app_events.dart';
 import 'link_backend.dart';
 
 /// Owns the rig: the slot list read from the connected device, unsaved edits,
-/// and the cross-device cell history. Disconnect retains dirty slots for the
-/// same device; a different device or an explicit revert discards them.
+/// and the cross-device cell history. Unsaved edits die with a disconnect or
+/// a replaced document; typed-in cell values survive in [history].
 class RigState extends ChangeNotifier {
   /// [_backend] yields the active link's device operations; [_prefs] is injected
   /// so history loads synchronously in the constructor.
@@ -22,7 +22,11 @@ class RigState extends ChangeNotifier {
     required this._connectedDeviceName,
     required this._prefs,
     required this._events,
-  }) {
+    Listenable? recordingChanges,
+    bool Function()? isRecording,
+  }) : _recordingChanges = recordingChanges,
+       _isRecording = isRecording ?? _neverRecording {
+    recordingChanges?.addListener(notifyListeners);
     _loadHistory();
   }
 
@@ -35,14 +39,15 @@ class RigState extends ChangeNotifier {
   final String Function() _connectedDeviceName;
   final SharedPreferences _prefs;
   final AppEvents _events;
+  final Listenable? _recordingChanges;
 
-  /// The live connection's document state (see [_DocState]).
+  /// Slot edits change the live conversion immediately, and a save pauses the
+  /// feed. The session header and calibration freeze at recording start, so
+  /// neither is allowed while [RecordingController.sessionInProgress].
+  final bool Function() _isRecording;
+
+  /// The rig's document state (see [_DocState]).
   _DocState _doc = const _NoDoc();
-
-  /// A dirty map detached by link loss. It cannot be saved until the next
-  /// flash read rebases it onto the same device; until then [hasDeviceDoc]
-  /// is false and readings use bare channels rather than a stale document.
-  _RetainedDraft? _draft;
 
   List<RigHistoryEntry> _history = [];
 
@@ -61,7 +66,7 @@ class RigState extends ChangeNotifier {
   /// Live-view row titles: cell title or bare 'CH n'.
   List<String> get channelTitles => effectiveSlots.channelTitles;
 
-  bool get hasPending => _doc is _Dirty || _draft != null;
+  bool get hasPending => _doc is _Dirty;
 
   /// Whether this connection has delivered its flash document.
   bool get hasDeviceDoc => _doc.flash != null;
@@ -75,44 +80,34 @@ class RigState extends ChangeNotifier {
   /// The connected device's display name, live off the link.
   String get connectedDeviceName => _connectedDeviceName();
 
+  bool get recordingInProgress => _isRecording();
+
   List<RigHistoryEntry> get history => List.unmodifiableOf(_history);
 
   // -- Connection events ------------------------------------------------------
 
-  /// A flash document arrived during connect. Adopt it and record its populated
-  /// slots in history. A retained dirty map is rebased
-  /// only when [deviceId] matches its source: the fresh read remains the base
-  /// and raw KVS provenance, while the full desired map becomes effective.
-  /// Connecting another device discards the draft and emits
-  /// [RigEditsDiscarded]. Nothing is written automatically in either case.
+  /// A flash document arrived during connect: adopt it and record every
+  /// populated slot in the cell history. Fires once per connect in practice.
   ///
-  /// Without a retained draft, replacing a dirty live document still discards
-  /// its edits. Board-only mutations instead use [onBoardCalibrationUpdated].
+  /// A second read mid-connection replaces the document; any pending edits
+  /// seeded from the old document are discarded ([RigEditsDiscarded] is
+  /// emitted): keeping them would apply a buffer to a document it was never
+  /// diffed against, so a save could write the old document's slots to a
+  /// different device.
   void onFlashRead(String deviceId, String deviceName, DeviceFlash flash) {
     // Delivery is token-gated to a live link upstream, so the document always
     // carries its device's identity.
     assert(deviceId.isNotEmpty, 'a flash read belongs to an identified device');
 
-    final draft = _draft;
-    if (draft != null) {
-      _draft = null;
-      _doc = draft.deviceId == deviceId
-          ? _Dirty(deviceId, flash, draft.slots)
-          : _Clean(deviceId, flash);
-      if (draft.deviceId != deviceId) {
-        _events.emit(const RigEditsDiscarded());
-      }
-    } else {
-      final replacedDirty = _doc is _Dirty;
-      if (replacedDirty) _events.emit(const RigEditsDiscarded());
-      // Assert fires with the safe state already established: debug/test trips
-      // loudly, release lands on the discard branch above.
-      _doc = _Clean(deviceId, flash);
-      assert(
-        !replacedDirty,
-        'flash read while dirty: unsaved edits were discarded',
-      );
-    }
+    final replacedDirty = _doc is _Dirty;
+    if (replacedDirty) _events.emit(const RigEditsDiscarded());
+    // Assert fires with the safe state already established: debug/test trips
+    // loudly, release lands on the discard branch above.
+    _doc = _Clean(flash);
+    assert(
+      !replacedDirty,
+      'flash read while dirty: unsaved edits were discarded',
+    );
 
     // Every populated slot was seen now; one persist for the batch.
     final now = DateTime.now();
@@ -129,29 +124,12 @@ class RigState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// A mid-link board-calibration mutation (e.g. reverting User calibration)
-  /// produced [flash]. The lc* slot keys are a disjoint KVS namespace from the
-  /// board's cal.*/ch* keys, so pending slot edits stay attached to the new
-  /// base document: nothing was written to them, so nothing must be discarded.
-  /// (A connecting link never sees this — connect reads use [onFlashRead].)
-  void onBoardCalibrationUpdated(DeviceFlash flash) {
-    _doc = switch (_doc) {
-      _NoDoc() => throw StateError('board calibration update with no live doc'),
-      _Clean(:final deviceId) => _Clean(deviceId, flash),
-      _Dirty(:final deviceId, :final slots) => _Dirty(deviceId, flash, slots),
-    };
-    notifyListeners();
-  }
-
-  /// Drop the stale document but retain a dirty map with its source identity.
-  /// The next flash read decides whether to rebase or discard it; a bare link
-  /// transition alone cannot establish that it belongs to another device.
+  /// The link went away: the flash document and any unsaved edits die with the
+  /// connection ([RigEditsDiscarded] is emitted for the latter).
   void onLinkDropped() {
     final doc = _doc;
     if (doc is _NoDoc) return;
-    if (doc is _Dirty) {
-      _draft = _RetainedDraft(doc.deviceId, doc.slots);
-    }
+    if (doc is _Dirty) _events.emit(const RigEditsDiscarded());
     _doc = const _NoDoc();
     notifyListeners();
   }
@@ -163,18 +141,12 @@ class RigState extends ChangeNotifier {
   /// to the document it seeded from, so a save can never apply a buffer to a
   /// superseded document.
   void _edit(RigSlots Function(RigSlots base) edit) {
-    _doc = switch (_doc) {
+    final doc = _doc;
+    _assertNotRecording();
+    _doc = switch (doc) {
       _NoDoc() => throw StateError('edits require a read flash document'),
-      _Clean(:final deviceId, :final flash) => _Dirty(
-        deviceId,
-        flash,
-        edit(flash.slots),
-      ),
-      _Dirty(:final deviceId, :final flash, :final slots) => _Dirty(
-        deviceId,
-        flash,
-        edit(slots),
-      ),
+      _Clean(:final flash) => _Dirty(flash, edit(flash.slots)),
+      _Dirty(:final flash, :final slots) => _Dirty(flash, edit(slots)),
     };
   }
 
@@ -202,28 +174,27 @@ class RigState extends ChangeNotifier {
 
   /// Discard pending edits; the flash state becomes effective again.
   void revert() {
-    if (_draft != null) {
-      _draft = null;
-      notifyListeners();
-      return;
-    }
     final doc = _doc;
     if (doc is! _Dirty) return;
-    _doc = _Clean(doc.deviceId, doc.flash);
+    _assertNotRecording();
+    _doc = _Clean(doc.flash);
     notifyListeners();
   }
 
   /// Write the edited slots to the device, then verify with a read-back. False
-  /// on failure; pending edits are kept so the user can retry or revert. A
-  /// retained disconnected draft also returns false: it must be rebased by a
-  /// same-device flash read before any backend can receive it.
+  /// on failure; pending edits are kept so the user can retry or revert.
   @useResult
   Future<bool> saveToDevice() async {
     final doc = _doc;
-    if (doc is! _Dirty) return _draft == null;
+    if (doc is! _Dirty) return true;
+    _assertNotRecording();
     final edited = doc.slots;
     final backend = _backend();
-    if (backend == null) return false;
+    // Edits die with the link (see [onLinkDropped]), so a dirty state on a
+    // dead link is a caller bug, not a race.
+    if (backend == null) {
+      throw StateError('saveToDevice with pending edits but no live link');
+    }
     final KvsSnapshot readBack;
     final RigSlots verified;
     try {
@@ -247,12 +218,54 @@ class RigState extends ChangeNotifier {
     // Adopt the read-back's slots (with any normalization), the read-time
     // board, and the fresh KVS.
     _doc = _Clean(
-      doc.deviceId,
-      DeviceFlash(board: doc.flash.board, slots: verified, kvs: readBack),
+      DeviceFlash(
+        board: doc.flash.board,
+        slots: verified,
+        kvs: readBack,
+        pgaGains: doc.flash.pgaGains,
+      ),
     );
     notifyListeners();
     return true;
   }
+
+  /// Delete the User-namespace recalibration so the factory calibration applies
+  /// again, then re-read the flash document. False when there is no document or
+  /// backend, or the device refuses; the document is untouched then. The lc*
+  /// slot keys are disjoint from the board's cal.*/ch* keys, so pending slot
+  /// edits stay attached to the new base document.
+  @useResult
+  Future<bool> revertUserCalibration() async {
+    final doc = _doc;
+    final oldFlash = doc.flash;
+    if (oldFlash == null) return false;
+    _assertNotRecording();
+    final backend = _backend();
+    if (backend == null) return false;
+    late final KvsSnapshot readBack;
+    try {
+      await backend.revertUserCalibration();
+      readBack = await backend.readKvsSnapshot();
+    } catch (_) {
+      return false;
+    }
+    if (!identical(_doc, doc)) return false;
+    final flash = DeviceFlash.fromKvs(readBack, pgaGains: oldFlash.pgaGains);
+    _doc = switch (doc) {
+      _Dirty(:final slots) => _Dirty(flash, slots),
+      _ => _Clean(flash),
+    };
+    notifyListeners();
+    return true;
+  }
+
+  void _assertNotRecording() {
+    if (_isRecording()) {
+      throw StateError('Cannot modify rig calibration while recording');
+    }
+  }
+
+  static bool _neverRecording() => false;
 
   // -- History persistence ------------------------------------------------------
 
@@ -320,17 +333,24 @@ class RigState extends ChangeNotifier {
       return null;
     }
   }
+
+  @override
+  void dispose() {
+    _recordingChanges?.removeListener(notifyListeners);
+    super.dispose();
+  }
 }
 
 // ---------------------------------------------------------------------------
 // Document state
 // ---------------------------------------------------------------------------
 
-/// A live document state: nothing read, the document as read, or the document
-/// plus an unsaved edit buffer. Link-detached edits live separately in
-/// [_RetainedDraft] until a fresh same-device document can accept them. State
-/// objects are replaced, never mutated, so identity comparison pins a save to
-/// one state (see [RigState.saveToDevice]).
+/// The rig's document state: nothing read yet, the document as read, or the
+/// document plus an unsaved edit buffer. Sealed so "edits without a document"
+/// cannot exist: the buffer lives in [_Dirty], next to the document it
+/// seeded from. The state object is replaced (never mutated) on every
+/// transition, so identity comparison pins a state in time (see
+/// [RigState.saveToDevice]).
 sealed class _DocState {
   const new();
 
@@ -338,7 +358,7 @@ sealed class _DocState {
   DeviceFlash? get flash;
 }
 
-/// No live flash document yet, or it became stale when the link dropped (see
+/// No flash document read yet, or it died with the link (see
 /// [RigState.onLinkDropped]).
 class _NoDoc extends _DocState {
   const new();
@@ -349,9 +369,7 @@ class _NoDoc extends _DocState {
 
 /// The flash document as read; no unsaved edits.
 class _Clean extends _DocState {
-  const new(this.deviceId, this.flash);
-
-  final String deviceId;
+  const new(this.flash);
 
   @override
   final DeviceFlash flash;
@@ -360,24 +378,12 @@ class _Clean extends _DocState {
 /// The flash document plus [slots], its unsaved edit buffer (seeded from the
 /// document by the first edit — see [RigState._edit]).
 class _Dirty extends _DocState {
-  const new(this.deviceId, this.flash, this.slots);
-
-  final String deviceId;
+  const new(this.flash, this.slots);
 
   @override
   final DeviceFlash flash;
 
   /// The pending edit buffer.
-  final RigSlots slots;
-}
-
-class _RetainedDraft {
-  const new(this.deviceId, this.slots);
-
-  /// Identity captured with the live document, not the next connection's name.
-  final String deviceId;
-
-  /// The complete desired slot map, not a delta against the retained document.
   final RigSlots slots;
 }
 

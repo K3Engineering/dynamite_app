@@ -70,12 +70,8 @@ void main() async {
     isPaused: () => monitorPause.paused,
   );
   late final BleLinkManager linkManager;
-  final rigState = RigState(
-    backend: () => linkManager.backend,
-    connectedDeviceName: () => linkManager.connectedDeviceName,
-    prefs: prefs,
-    events: appEvents,
-  );
+  late final RigState rigState;
+  late final RecordingController recording;
   // Read off the link at delivery time, against the active link.
   linkManager = BleLinkManager(
     events: appEvents,
@@ -83,17 +79,13 @@ void main() async {
     onAdcData: decoder.onDataPacket,
     onSampleRate: dataHub.setSampleRate,
     onDeviceFlash: (flash) {
-      dataHub.updateBoardCalibration(flash.board);
       rigState.onFlashRead(
         linkManager.connectedDeviceId,
         linkManager.connectedDeviceName,
         flash,
       );
     },
-    onBoardCalibrationUpdated: (flash) {
-      dataHub.updateBoardCalibration(flash.board);
-      rigState.onBoardCalibrationUpdated(flash);
-    },
+    isRecording: () => recording.sessionInProgress,
   );
   final feedHealth = FeedHealthTracker(
     hub: dataHub,
@@ -102,13 +94,7 @@ void main() async {
     pauseChanges: monitorPause,
     pausedNow: () => monitorPause.paused,
   );
-  // Link loss drops the stale document; RigState retains its dirty map until
-  // the next device's identity is known.
-  RigLinkGuard(
-    rig: rigState,
-    linkChanges: linkManager,
-    linkUpNow: () => linkManager.isLinkUp,
-  );
+  // A link loss ends the rig session; a dirty discard is surfaced.
   // New-stream clears and calibration forgetting on link transitions.
   StreamResetCoordinator(
     hub: dataHub,
@@ -116,7 +102,7 @@ void main() async {
     streamingNow: () => linkManager.isStreaming,
     linkUpNow: () => linkManager.isLinkUp,
   );
-  final recording = RecordingController(
+  recording = RecordingController(
     dataHub: dataHub,
     streamingChanges: linkManager,
     streamingNow: () => linkManager.isStreaming,
@@ -129,6 +115,21 @@ void main() async {
     deviceKvsSnapshot: () => rigState.kvsSnapshot,
     onSessionBoundary: decoder.resetContinuity,
     events: appEvents,
+  );
+  linkManager.listenToRecording(recording);
+  rigState = RigState(
+    backend: () => linkManager.backend,
+    connectedDeviceName: () => linkManager.connectedDeviceName,
+    prefs: prefs,
+    events: appEvents,
+    recordingChanges: recording,
+    isRecording: () => recording.sessionInProgress,
+  );
+  // A link loss ends the rig session; a dirty discard is surfaced.
+  RigLinkGuard(
+    rig: rigState,
+    linkChanges: linkManager,
+    linkUpNow: () => linkManager.isLinkUp,
   );
   final appSettings = AppSettings(prefs: prefs);
   // Release checks + once-per-link update banner; holds the flash wake lock.
@@ -147,9 +148,21 @@ void main() async {
     holdChanges: firmwareUpdates.flashInProgress,
     holdNow: () => firmwareUpdates.flashInProgress.value,
   );
-  // Content-equal pushes are a no-op inside the hub.
-  dataHub.updateLoadCells(rigState.channelCells);
-  rigState.addListener(() => dataHub.updateLoadCells(rigState.channelCells));
+  // Content-equal pushes are a no-op inside the hub. [RigState] owns both
+  // halves of the flash doc (and their mid-link mutations), so one syncer keeps
+  // the live conversions attached to the current document.
+  void syncRigToHub() {
+    dataHub.updateLoadCells(rigState.channelCells);
+    final board = rigState.boardCalibration;
+    if (board == null) {
+      dataHub.clearBoardCalibration();
+    } else {
+      dataHub.updateBoardCalibration(board);
+    }
+  }
+
+  syncRigToHub();
+  rigState.addListener(syncRigToHub);
 
   // The full teardown for the NEXT generation, replacing the minimal one above.
   // Fire-and-forget: callbacks are silenced synchronously, the GATT disconnect

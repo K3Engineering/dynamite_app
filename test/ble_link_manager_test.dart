@@ -68,7 +68,7 @@ void main() {
     void Function(int sampleRateHz)? onSampleRate,
     bool? isWeb,
     DateTime Function()? now,
-    Future<BleConnectionState> Function(String deviceId)? getConnectionState,
+    bool Function()? isRecording,
   }) {
     final events = AppEvents();
     final seen = <AppEvent>[];
@@ -78,12 +78,11 @@ void main() {
       events: events,
       demo: DemoDevice(),
       onDeviceFlash: onDeviceFlash ?? (_) {},
-      onBoardCalibrationUpdated: onDeviceFlash ?? (_) {},
       onAdcData: onAdcData ?? (_) {},
       onSampleRate: onSampleRate ?? (_) {},
       isWeb: isWeb ?? kIsWeb,
       now: now,
-      getConnectionState: getConnectionState,
+      isRecording: isRecording,
     );
     return (link, seen);
   }
@@ -279,87 +278,6 @@ void main() {
       });
     },
   );
-
-  test('slow disconnect reconciliation is not mistaken for a timeout', () {
-    fakeAsync((async) {
-      final stateGate = Completer<void>();
-      var connectionStateQueries = 0;
-      final (link, seen) = wire(
-        getConnectionState: (_) {
-          connectionStateQueries++;
-          return stateGate.future.then((_) => BleConnectionState.disconnected);
-        },
-      );
-      unawaited(link.connectToDevice(deviceId));
-      async.elapse(const Duration(seconds: 4));
-      expect(link.isStreaming, isTrue);
-
-      var closed = false;
-      unawaited(link.disconnectSelectedDevice().then((_) => closed = true));
-      async.flushMicrotasks();
-      // The normal callback has started its independent state query. Let both
-      // disconnect and the availability query finish while that query is held.
-      expect(connectionStateQueries, 1);
-      async.elapse(const Duration(seconds: 4));
-      expect(link.linkState, BtLinkState.disconnecting);
-      expect(closed, isFalse);
-      expect(seen, isEmpty);
-
-      stateGate.complete();
-      async.elapse(const Duration(milliseconds: 300));
-      expect(link.linkState, BtLinkState.idle);
-      expect(closed, isTrue);
-      expect(seen.whereType<BleDisconnectTimeout>(), isEmpty);
-      expect(seen, isEmpty);
-      teardownLink(async, link);
-    });
-  });
-
-  test('late same-device disconnects cannot destroy its replacement', () {
-    fakeAsync((async) {
-      final (link, seen) = wire();
-      unawaited(link.connectToDevice(deviceId));
-      async.elapse(const Duration(seconds: 4));
-      expect(link.isStreaming, isTrue);
-
-      // Force idle without a connection callback, then clear the mock's old
-      // platform-side link while the manager is already idle. This leaves a
-      // clean platform connection for the replacement and an old callback to
-      // deliver late.
-      MockBlePlatform.instance.hangDisconnect = true;
-      unawaited(link.disconnectSelectedDevice());
-      async.elapse(const Duration(seconds: 4));
-      expect(link.linkState, BtLinkState.idle);
-      MockBlePlatform.instance.hangDisconnect = false;
-
-      // The mock keeps the old platform link up, like the native side of a
-      // disconnect that timed out. The replacement gets a new Link generation;
-      // the old disconnect callback must not tear it down.
-      unawaited(link.connectToDevice(deviceId));
-      expect(link.linkState, BtLinkState.connecting);
-      MockBlePlatform.instance.updateConnection(deviceId, true);
-      async.elapse(const Duration(milliseconds: 100));
-      expect(link.linkState, BtLinkState.connected);
-      MockBlePlatform.instance.updateConnection(deviceId, false);
-      async.flushMicrotasks();
-      expect(link.linkState, BtLinkState.connected);
-      expect(link.outcomeFor(deviceId), isNull);
-
-      async.elapse(const Duration(seconds: 4));
-      expect(link.isStreaming, isTrue);
-      MockBlePlatform.instance.updateConnection(deviceId, false);
-      async.flushMicrotasks();
-      expect(link.isStreaming, isTrue);
-
-      // The platform check must not suppress a drop of the current link.
-      unawaited(MockBlePlatform.instance.disconnect(deviceId));
-      async.elapse(const Duration(milliseconds: 100));
-      expect(link.linkState, BtLinkState.idle);
-      expect(seen.whereType<BleConnectionLost>(), hasLength(1));
-
-      teardownLink(async, link);
-    });
-  });
 
   test('disconnecting mid post-connect setup tears down silently', () {
     fakeAsync((async) {
@@ -588,26 +506,24 @@ void main() {
     });
   });
 
-  test(
-    'a setup failure exposes its outcome but stays Closing until settled',
-    () {
-      fakeAsync((async) {
-        MockBlePlatform.instance.badAdcConfig = true;
-        MockBlePlatform.instance.hangDisconnect = true;
-        final (link, _) = wire();
-        unawaited(link.connectToDevice(deviceId));
+  test('a setup failure drops the active row but stays busy until settled', () {
+    fakeAsync((async) {
+      MockBlePlatform.instance.badAdcConfig = true;
+      MockBlePlatform.instance.hangDisconnect = true;
+      final (link, _) = wire();
+      unawaited(link.connectToDevice(deviceId));
 
-        async.elapse(const Duration(milliseconds: 2100));
-        expect(link.outcomeFor(deviceId), isA<SetupFailed>());
-        expect(link.linkState, BtLinkState.disconnecting);
-        expect(link.canConnectTo(deviceId), isFalse);
+      async.elapse(const Duration(milliseconds: 2100));
+      expect(link.outcomeFor(deviceId), isA<SetupFailed>());
+      expect(link.linkState, BtLinkState.disconnecting);
+      expect(link.activeDeviceId, isEmpty);
+      expect(link.canConnectTo(deviceId), isFalse);
 
-        async.elapse(const Duration(seconds: 4));
-        expect(link.linkState, BtLinkState.idle);
-        expect(link.canConnectTo(deviceId), isTrue);
-      });
-    },
-  );
+      async.elapse(const Duration(seconds: 4));
+      expect(link.linkState, BtLinkState.idle);
+      expect(link.canConnectTo(deviceId), isTrue);
+    });
+  });
 
   test('a timed-out connect records a timeout failure marker', () {
     fakeAsync((async) {
@@ -977,6 +893,41 @@ void main() {
       expect(received, fromFeed);
       expect(link.minAdcPacketBytes, 242);
 
+      teardownLink(async, link);
+    });
+  });
+
+  test('recording refuses scans and feed-pausing operations', () {
+    fakeAsync((async) {
+      var recording = true;
+      final (link, _) = wire(isRecording: () => recording);
+      settleStartup(async);
+
+      unawaited(link.toggleScan());
+      async.flushMicrotasks();
+      expect(link.isScanning, isFalse);
+      expect(link.canStartScan, isFalse);
+
+      recording = false;
+      unawaited(link.connectToDevice(deviceId));
+      async.elapse(const Duration(seconds: 4));
+      expect(link.isStreaming, isTrue);
+
+      recording = true;
+      MockBlePlatform.instance.gattOpLog.clear();
+      final errors = <Object>[];
+      unawaited(link.runOta((_) async {}).catchError(errors.add));
+      async.flushMicrotasks();
+      expect(errors.single, isA<StateError>());
+      expect(link.isStreaming, isTrue);
+      expect(MockBlePlatform.instance.gattOpLog, isEmpty);
+      expect(link.canStartScan, isFalse);
+      unawaited(link.toggleScan());
+      async.flushMicrotasks();
+      expect(link.isStreaming, isTrue);
+      expect(MockBlePlatform.instance.disconnectCalls, isEmpty);
+
+      recording = false;
       teardownLink(async, link);
     });
   });
@@ -1517,50 +1468,6 @@ void main() {
     },
   );
 
-  test('an early DONE ACK plus expected reboot completes OTA successfully', () {
-    fakeAsync((async) {
-      final doneWrite = Completer<void>();
-      MockBlePlatform.instance.otaDoneWriteGate = doneWrite;
-      final (link, seen) = wire();
-      unawaited(link.connectToDevice(deviceId));
-      async.elapse(const Duration(seconds: 4));
-
-      var succeeded = false;
-      Object? error;
-      unawaited(
-        link
-            .runOta((client) => client.flash(image: Uint8List(600)))
-            .then((_) => succeeded = true, onError: (Object e) => error = e),
-      );
-      async.elapse(const Duration(milliseconds: 400));
-      expect(MockBlePlatform.instance.otaDoneWriteGate, isNull);
-      expect(MockBlePlatform.instance.otaDataBytes, 600);
-      expect(succeeded, isFalse);
-
-      // The ACK has arrived, but the platform write remains pending when the
-      // accepted device reboots before runOta can request its local close.
-      unawaited(
-        MockBlePlatform.instance.disconnect(
-          deviceId,
-          error: 'Mock accepted-image reboot',
-        ),
-      );
-      async.elapse(const Duration(milliseconds: 100));
-
-      expect(error, isNull);
-      expect(succeeded, isTrue);
-      expect(link.linkState, BtLinkState.idle);
-      expect(seen.whereType<BleConnectionLost>(), isEmpty);
-      expect(seen.whereType<BleDisconnectTimeout>(), isEmpty);
-      expect(link.outcomeFor(deviceId), isNull);
-      expect(MockBlePlatform.instance.disconnectCalls, [deviceId]);
-
-      doneWrite.complete();
-      async.flushMicrotasks();
-      teardownLink(async, link);
-    });
-  });
-
   test('a hanging close after accepted OTA is successful and silent', () {
     fakeAsync((async) {
       final (link, seen) = wire();
@@ -1746,61 +1653,6 @@ void main() {
       async.elapse(const Duration(milliseconds: 100));
       expect(link.linkState, BtLinkState.idle);
       expect(seen, isEmpty);
-    });
-  });
-
-  test('revert does not disguise a flash-listener failure as refusal', () {
-    fakeAsync((async) {
-      var rejectDelivery = false;
-      var deliveries = 0;
-      final (link, _) = wire(
-        onDeviceFlash: (_) {
-          deliveries++;
-          if (rejectDelivery) throw StateError('listener failed');
-        },
-      );
-      MockBlePlatform.instance.seedKvs(
-        KvsSnapshot(
-          factory: demoKvs.factory,
-          user: {...demoKvs.user, ...demoKvs.factory},
-        ),
-      );
-      unawaited(link.connectToDevice(deviceId));
-      async.elapse(const Duration(seconds: 4));
-      rejectDelivery = true;
-
-      Object? error;
-      unawaited(
-        link.revertUserCalibration().then(
-          (value) => error = StateError('unexpected result: $value'),
-          onError: (Object e) => error = e,
-        ),
-      );
-      async.elapse(const Duration(seconds: 4));
-
-      expect(error.toString(), contains('listener failed'));
-      expect(deliveries, 2);
-      teardownLink(async, link);
-    });
-  });
-
-  test('revert does not deliver a document after its link goes stale', () {
-    fakeAsync((async) {
-      var deliveries = 0;
-      final (link, _) = wire(onDeviceFlash: (_) => deliveries++);
-      settleStartup(async);
-      unawaited(link.connectToDemoDevice());
-      async.elapse(const Duration(milliseconds: 100));
-      expect(deliveries, 1);
-
-      bool? result;
-      unawaited(link.revertUserCalibration().then((value) => result = value));
-      unawaited(link.disconnectSelectedDevice());
-      async.elapse(const Duration(milliseconds: 100));
-
-      expect(result, isFalse);
-      expect(deliveries, 1);
-      expect(link.linkState, BtLinkState.idle);
     });
   });
 

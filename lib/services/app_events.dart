@@ -40,9 +40,9 @@ class const BleConnectionLost(
 /// `RecordingController.stopSession` for both user-initiated and auto stops.
 class const RecordingStorageError(final Object error) extends AppEvent;
 
-/// Unsaved load cell edits were discarded: a flash read arrived from a device
-/// other than the retained draft's source, or replaced a dirty live document
-/// (see `RigState.onFlashRead`). Link loss alone retains the draft.
+/// Unsaved load cell edits were discarded: the link ended with edits in
+/// flight, or a flash document replaced the one they were seeded from (see
+/// `RigState.onFlashRead` and `RigState.onLinkDropped`).
 class const RigEditsDiscarded() extends AppEvent;
 
 /// A flashed release's tag was confirmed on the device after its post-flash

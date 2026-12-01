@@ -7,8 +7,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:dynamite_app/models/board_calibration.dart';
 import 'package:dynamite_app/screens/calibration_screen.dart';
 import 'package:dynamite_app/services/app_events.dart';
-import 'package:dynamite_app/services/data_hub.dart';
-import 'package:dynamite_app/services/recording_controller.dart';
 import 'package:dynamite_app/services/report_export.dart';
 import 'package:dynamite_app/services/rig_state.dart';
 import 'package:dynamite_app/widgets/cal_deviation_plot.dart';
@@ -219,23 +217,9 @@ END
         flashFromDoc(demoBoardCalibrationDoc, pgaGains: const [1, 1, 1, 1]),
       );
     }
-    final streaming = ValueNotifier(false);
-    final recording = RecordingController(
-      dataHub: DataHub(),
-      streamingChanges: streaming,
-      streamingNow: () => streaming.value,
-      deviceMetadataSnapshot: () => const {},
-      deviceKvsSnapshot: () => null,
-      onSessionBoundary: () {},
-      events: events,
-    );
-    addTearDown(recording.dispose);
     await tester.pumpWidget(
-      MultiProvider(
-        providers: [
-          ChangeNotifierProvider<RigState>.value(value: rig),
-          ChangeNotifierProvider<RecordingController>.value(value: recording),
-        ],
+      ChangeNotifierProvider<RigState>.value(
+        value: rig,
         child: const MaterialApp(home: CalibrationScreen(deviceId: 'dev1')),
       ),
     );

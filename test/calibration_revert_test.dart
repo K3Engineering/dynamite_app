@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,57 +13,42 @@ import 'package:dynamite_app/models/load_cell.dart';
 import 'package:dynamite_app/screens/calibration_screen.dart';
 import 'package:dynamite_app/services/app_events.dart';
 import 'package:dynamite_app/services/ble_link_manager.dart';
-import 'package:dynamite_app/services/data_hub.dart';
-import 'package:dynamite_app/services/recording_controller.dart';
+import 'package:dynamite_app/services/kvs_protocol.dart';
+import 'package:dynamite_app/services/link_backend.dart';
+import 'package:dynamite_app/services/rig_link_guard.dart';
 import 'package:dynamite_app/services/rig_state.dart';
 
 import 'helpers/flash_docs.dart';
 import 'helpers/mockble.dart';
 
-class _TestLink extends BleLinkManager {
-  new({
-    this.refuseRevert = false,
-    required super.events,
-    required super.onDeviceFlash,
-    required super.onAdcData,
-    required super.onSampleRate,
-    required super.onBoardCalibrationUpdated,
-  });
+class _RefuseRevertBackend implements LinkBackend {
+  const new(this.inner);
 
-  final bool refuseRevert;
+  final LinkBackend inner;
 
   @override
-  Future<bool> revertUserCalibration() =>
-      refuseRevert ? Future.value(false) : super.revertUserCalibration();
-}
-
-class _TestRecordingController extends RecordingController {
-  new(
-    this._active, {
-    required DataHub hub,
-    required BleLinkManager link,
-    required super.events,
-  }) : super(
-         dataHub: hub,
-         streamingChanges: link,
-         streamingNow: () => link.isStreaming,
-         deviceMetadataSnapshot: () => const {},
-         deviceKvsSnapshot: () => null,
-         onSessionBoundary: () {},
-       );
-
-  final bool _active;
+  void handleKvsFrame(Uint8List data) => inner.handleKvsFrame(data);
 
   @override
-  bool get sessionInProgress => _active;
+  Future<String?> readDeviceName() => inner.readDeviceName();
+
+  @override
+  Future<KvsSnapshot> readKvsSnapshot() => inner.readKvsSnapshot();
+
+  @override
+  Future<void> revertUserCalibration() {
+    throw KvsDeviceException();
+  }
+
+  @override
+  Future<bool> storeDeviceName(String? name) => inner.storeDeviceName(name);
+
+  @override
+  Future<void> writeSlots(Map<String, String> lcKeys) =>
+      inner.writeSlots(lcKeys);
 }
 
-typedef _Harness = ({
-  RigState rig,
-  BleLinkManager link,
-  RecordingController recording,
-  List<AppEvent> seen,
-});
+typedef _Harness = ({RigState rig, BleLinkManager link, List<AppEvent> seen});
 
 void main() {
   setUp(() {
@@ -88,14 +74,18 @@ void main() {
     addTearDown(() => unawaited(sub.cancel()));
     late final BleLinkManager link;
     final rig = RigState(
-      backend: () => link.backend,
+      backend: () {
+        final backend = link.backend;
+        if (backend == null) return null;
+        return refuseRevert ? _RefuseRevertBackend(backend) : backend;
+      },
       connectedDeviceName: () => link.connectedDeviceName,
       prefs: await SharedPreferences.getInstance(),
       events: events,
+      isRecording: () => recording,
     );
 
-    link = _TestLink(
-      refuseRevert: refuseRevert,
+    link = BleLinkManager(
       events: events,
       onAdcData: (_) {},
       onSampleRate: (_) {},
@@ -106,28 +96,19 @@ void main() {
           flash,
         );
       },
-      onBoardCalibrationUpdated: rig.onBoardCalibrationUpdated,
-    );
-    final activeRecording = _TestRecordingController(
-      recording,
-      hub: DataHub(),
-      link: link,
-      events: events,
+      isRecording: () => recording,
     );
     addTearDown(() async {
       unawaited(link.disconnectSelectedDevice());
       await tester.pump(const Duration(seconds: 6));
-      activeRecording.dispose();
     });
+    RigLinkGuard(rig: rig, linkChanges: link, linkUpNow: () => link.isLinkUp);
 
     await tester.pumpWidget(
       MultiProvider(
         providers: [
           ChangeNotifierProvider<RigState>.value(value: rig),
           ChangeNotifierProvider<BleLinkManager>.value(value: link),
-          ChangeNotifierProvider<RecordingController>.value(
-            value: activeRecording,
-          ),
         ],
         child: const MaterialApp(home: CalibrationScreen(deviceId: '2')),
       ),
@@ -148,7 +129,7 @@ void main() {
     final board = rig.boardCalibration! as ProvisionedBoardCalibration;
     expect(board.calGroup?.namespace, CalNamespace.user);
 
-    return (rig: rig, link: link, recording: activeRecording, seen: seen);
+    return (rig: rig, link: link, seen: seen);
   }
 
   ListTile revertTile(WidgetTester tester) => tester.widget(
@@ -254,7 +235,7 @@ void main() {
 
     expect(MockBlePlatform.instance.kvsCommandLog, isEmpty);
     expect(MockBlePlatform.instance.gattOpLog, isEmpty);
-    expect(h.recording.sessionInProgress, isTrue);
+    expect(h.rig.recordingInProgress, isTrue);
   });
 
   testWidgets('a refused revert still shows the local failure', (tester) async {

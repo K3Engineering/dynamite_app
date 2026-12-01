@@ -72,7 +72,6 @@ void main() {
       },
       onAdcData: decoder.onDataPacket,
       onSampleRate: (_) {},
-      onBoardCalibrationUpdated: rigState.onBoardCalibrationUpdated,
     );
     StreamResetCoordinator(
       hub: dataHub,

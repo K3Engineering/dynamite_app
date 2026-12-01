@@ -427,19 +427,24 @@ class _DeviceNameEditorState extends State<_DeviceNameEditor> {
     final trimmed = _controller.text.trim();
     final dirty = trimmed != (widget.storedName ?? '');
     final invalid = trimmed.isNotEmpty && !isValidDeviceName(trimmed);
+    final recording = context.select<BleLinkManager, bool>(
+      (link) => link.recordingInProgress,
+    );
     return Column(
       crossAxisAlignment: .start,
       children: [
         TextField(
           controller: _controller,
           maxLength: deviceNameMaxLength,
-          enabled: !_saving,
+          enabled: !_saving && !recording,
           onChanged: (_) => setState(() {}),
           decoration: InputDecoration(
             labelText: 'Device name',
             border: const OutlineInputBorder(),
             counterText: '',
-            helperText: 'Empty reverts to the factory name.',
+            helperText: recording
+                ? 'Stop the active recording to rename the device.'
+                : 'Empty reverts to the factory name.',
             errorText: invalid
                 ? 'Up to $deviceNameMaxLength characters: start with a '
                       "letter or digit, then letters, digits, spaces or . _ ( ) - '"
@@ -456,7 +461,7 @@ class _DeviceNameEditorState extends State<_DeviceNameEditor> {
             children: [
               TextButton(
                 key: const Key('device_name_revert'),
-                onPressed: _saving
+                onPressed: _saving || recording
                     ? null
                     : () => setState(
                         () => _controller.text = widget.storedName ?? '',
@@ -466,7 +471,9 @@ class _DeviceNameEditorState extends State<_DeviceNameEditor> {
               const SizedBox(width: 8),
               FilledButton(
                 key: const Key('device_name_save'),
-                onPressed: dirty && !invalid && !_saving ? _save : null,
+                onPressed: dirty && !invalid && !_saving && !recording
+                    ? _save
+                    : null,
                 child: Text(_saving ? 'Saving…' : 'Save to device'),
               ),
             ],

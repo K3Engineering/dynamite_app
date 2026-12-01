@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:dynamite_app/services/app_events.dart';
+import 'package:dynamite_app/models/load_cell.dart';
 import 'package:dynamite_app/services/rig_state.dart';
 
 import 'helpers/flash_docs.dart';
@@ -20,7 +21,12 @@ import 'package:dynamite_app/widgets/rig_slots_section.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  Future<RigState> pump(WidgetTester tester, {bool withFlash = true}) async {
+  Future<RigState> pump(
+    WidgetTester tester, {
+    bool withFlash = true,
+    Listenable? recordingChanges,
+    bool Function()? isRecording,
+  }) async {
     SharedPreferences.setMockInitialValues({});
     final rig = RigState(
       backend: () => null,
@@ -29,6 +35,8 @@ void main() {
       // the flash right after construction is fine.
       prefs: await SharedPreferences.getInstance(),
       events: AppEvents(),
+      recordingChanges: recordingChanges,
+      isRecording: isRecording,
     );
     if (withFlash) {
       rig.onFlashRead(
@@ -114,6 +122,47 @@ void main() {
     expect(
       find.text('Settings shown are read from the device.'),
       findsOneWidget,
+    );
+  });
+
+  testWidgets('recording disables slot editing, saving and revert', (
+    tester,
+  ) async {
+    final recording = ValueNotifier(false);
+    final rig = await pump(
+      tester,
+      recordingChanges: recording,
+      isRecording: () => recording.value,
+    );
+    rig.setSlot(
+      3,
+      const LoadCellProfile(name: 'New', capacityKg: 50, sensitivityMvV: 1),
+    );
+    await tester.pump();
+
+    recording.value = true;
+    await tester.pump();
+    expect(
+      find.text('Stop the active recording to edit load cells.'),
+      findsOneWidget,
+    );
+    final save = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'Save to device'),
+    );
+    expect(save.onPressed, isNull);
+    await tester.tap(find.text('Empty slot').first);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+
+    recording.value = false;
+    await tester.pump();
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Save to device'),
+          )
+          .onPressed,
+      isNotNull,
     );
   });
 

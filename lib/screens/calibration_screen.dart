@@ -3,9 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../models/board_calibration.dart';
-import '../services/ble_link_manager.dart';
 import '../services/export_delivery.dart';
-import '../services/recording_controller.dart';
 import '../services/report_export.dart';
 import '../services/rig_state.dart';
 import '../widgets/calibration_text.dart';
@@ -35,8 +33,8 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
         .select<RigState, (BoardCalibration?, String)>(
           (r) => (r.boardCalibration, r.connectedDeviceName),
         );
-    final recording = context.select<RecordingController, bool>(
-      (r) => r.sessionInProgress,
+    final recording = context.select<RigState, bool>(
+      (r) => r.recordingInProgress,
     );
     return Scaffold(
       appBar: AppBar(title: const Text('Board calibration')),
@@ -63,33 +61,20 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
   }
 
   Future<void> _revertUserCalibration() async {
-    // The build-time disabled state can lag a tap already in the event queue;
-    // this synchronous guard is the single-entry point.
     if (_reverting) return;
-    final link = context.read<BleLinkManager>();
-    if (!link.isStreaming ||
-        context.read<RecordingController>().sessionInProgress) {
-      return;
-    }
+    final rig = context.read<RigState>();
+    if (!rig.hasDeviceDoc || rig.recordingInProgress) return;
     setState(() => _reverting = true);
 
-    Object? error;
-    bool ok = false;
-    try {
-      ok = await link.revertUserCalibration();
-    } catch (e) {
-      error = e;
-    }
+    final ok = await rig.revertUserCalibration();
     if (!mounted) return;
     setState(() => _reverting = false);
 
     // A dead link's global connection-loss notice owns this failure. This
     // route remains mounted, so a build-context liveness check is not enough.
-    if ((error != null || !ok) && !link.isStreaming) return;
+    if (!ok && !rig.hasDeviceDoc) return;
     final messenger = ScaffoldMessenger.of(context);
-    if (error != null) {
-      showErrorSnackBar(messenger, 'Could not revert the calibration: $error');
-    } else if (ok) {
+    if (ok) {
       showNoticeSnackBar(messenger, 'Reverted to the factory calibration');
     } else {
       showErrorSnackBar(messenger, 'Could not revert the calibration');
@@ -98,10 +83,8 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
 
   /// The way back from a User recalibration: delete it, Factory applies again.
   Widget _revertCard(BuildContext context, {required bool recording}) {
-    final streaming = context.select<BleLinkManager, bool>(
-      (link) => link.isStreaming,
-    );
-    final enabled = streaming && !recording && !_reverting;
+    final hasDoc = context.select<RigState, bool>((r) => r.hasDeviceDoc);
+    final enabled = hasDoc && !recording && !_reverting;
     return Card(
       child: ListTile(
         enabled: enabled,

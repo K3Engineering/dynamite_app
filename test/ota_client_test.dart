@@ -134,47 +134,27 @@ void main() {
     });
   });
 
-  test('an early DONE ACK survives abort of its pending platform write', () {
+  test('a hung control write also fails after the round-trip timeout', () {
     fakeAsync((async) {
-      final doneWrite = Completer<void>();
-      late OtaClient client;
-      client = OtaClient(
+      final write = Completer<void>();
+      final client = OtaClient(
         chunkSize: chunkSize,
         ackTimeout: ackTimeout,
-        writeControl: (bytes, {withoutResponse = false}) {
-          final isRequest = bytes.first == otaRequestOpcode;
-          client.handleNotification(
-            Uint8List.fromList([isRequest ? otaRequestAck : otaDoneAck]),
-          );
-          return isRequest ? Future<void>.value() : doneWrite.future;
-        },
+        writeControl: (bytes, {withoutResponse = false}) => write.future,
         writeData: (_) => Future<void>.value(),
       );
       final errors = <Object>[];
-      var settled = false;
-      track(
-        client.flash(image: Uint8List(250)).whenComplete(() => settled = true),
-        errors,
-      );
+      track(client.flash(image: Uint8List(10)), errors);
       async.flushMicrotasks();
 
-      // A healthy session still requires BOTH halves of the round trip.
-      expect(settled, isFalse);
-      client.abort();
-      async.flushMicrotasks();
-      expect(settled, isTrue);
-      expect(errors, isEmpty);
+      async.elapse(ackTimeout);
+      expect(errors.single, isA<OtaFlashException>());
+      expect(errors.single.toString(), contains('Timed out'));
       expect(async.pendingTimers, isEmpty);
-
-      final laterErrors = <Object>[];
-      track(client.flash(image: Uint8List(1)), laterErrors);
+      // The abandoned write retains an error listener after the timeout.
+      write.completeError(StateError('late platform failure'));
       async.flushMicrotasks();
-      expectAbort(laterErrors);
-
-      // The abandoned platform future retains an error handler.
-      doneWrite.completeError(StateError('late platform failure'));
-      async.flushMicrotasks();
-      expect(errors, isEmpty);
+      expect(errors, hasLength(1));
     });
   });
 

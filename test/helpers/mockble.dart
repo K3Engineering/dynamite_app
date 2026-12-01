@@ -104,9 +104,6 @@ class MockBlePlatform extends UniversalBlePlatform {
   /// Leaves an OTA control transaction unanswered without blocking its write.
   bool suppressOtaReplies = false;
 
-  /// Holds the DONE platform write after its ACK notification is delivered.
-  Completer<void>? otaDoneWriteGate;
-
   /// Test spy: image bytes received on the OTA Data characteristic.
   int otaDataBytes = 0;
 
@@ -216,7 +213,6 @@ class MockBlePlatform extends UniversalBlePlatform {
     otaControlSubscriptionLog.clear();
     refuseOtaStart = false;
     suppressOtaReplies = false;
-    otaDoneWriteGate = null;
     otaDataBytes = 0;
     kvsCommandLog.clear();
     gattOpLog.clear();
@@ -548,11 +544,6 @@ class MockBlePlatform extends UniversalBlePlatform {
           Uint8List.fromList([reply]),
           null,
         );
-      }
-      if (value[0] == otaDoneOpcode && otaDoneWriteGate != null) {
-        final gate = otaDoneWriteGate!;
-        otaDoneWriteGate = null;
-        await gate.future;
       }
     } else if (characteristic == btChrOtaData) {
       // Chunks are consumed in the write handler; no reply.

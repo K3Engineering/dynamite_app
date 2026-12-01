@@ -5,8 +5,8 @@ import 'rig_state.dart';
 
 /// Reacts to link-up transitions on behalf of [RigState]: when a link goes
 /// away (a user disconnect, an unexpected drop, or a failed post-connect
-/// setup), the rig drops its stale document but retains dirty slots for a
-/// possible same-device rebase (see [RigState.onLinkDropped]). Uses the
+/// setup), the rig's flash document and unsaved edits die with it (the
+/// discard of the latter is surfaced by [RigState.onLinkDropped]). Uses the
 /// same narrow notify-plus-poll port as [FeedHealthTracker] and
 /// [StreamResetCoordinator].
 class RigLinkGuard {

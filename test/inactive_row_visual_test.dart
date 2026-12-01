@@ -1,20 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:dynamite_app/models/bt_scan.dart' show BtLinkState;
 
 import 'package:dynamite_app/screens/devices_tab.dart'
-    show
-        InactiveRowMood,
-        InactiveRowVisual,
-        inactiveRowVisual,
-        presentedActiveDeviceId;
+    show InactiveRowMood, InactiveRowVisual, inactiveRowVisual;
 import 'package:dynamite_app/services/ble_link_manager.dart'
-    show
-        BleLinkManager,
-        ConnectFailureKind,
-        ConnectRefused,
-        Disconnected,
-        SetupFailed;
+    show BleLinkManager;
 import 'package:dynamite_app/status_colors.dart' show StatusColors;
 
 /// Tests for [inactiveRowVisual], the inactive device row's full presentation
@@ -131,45 +121,6 @@ void main() {
 
     test('exactly at the stale boundary is still normal', () {
       expect(row(lastAliveMs: now - staleMs).mood, InactiveRowMood.normal);
-    });
-  });
-
-  group('failed-close row presentation', () {
-    test('refused and failed-setup links leave the active row immediately', () {
-      for (final outcome in [
-        const ConnectRefused(ConnectFailureKind.failed),
-        const SetupFailed('bad constants'),
-      ]) {
-        expect(
-          presentedActiveDeviceId(
-            activeDeviceId: 'device',
-            linkState: BtLinkState.disconnecting,
-            outcome: outcome,
-          ),
-          isEmpty,
-        );
-      }
-    });
-
-    test('ordinary closing and non-closing states stay active', () {
-      String present(BtLinkState state, Disconnected? outcome) =>
-          presentedActiveDeviceId(
-            activeDeviceId: 'device',
-            linkState: state,
-            outcome: outcome,
-          );
-      expect(
-        present(BtLinkState.disconnecting, const Disconnected('dropped')),
-        'device',
-      );
-      expect(present(BtLinkState.disconnecting, null), 'device');
-      expect(
-        present(
-          BtLinkState.connecting,
-          const Disconnected('from an earlier link'),
-        ),
-        'device',
-      );
     });
   });
 }

@@ -97,7 +97,6 @@ void main() {
       onAdcData: (_) {},
       onSampleRate: (_) {},
       onDeviceFlash: (_) {},
-      onBoardCalibrationUpdated: (_) {},
     );
     final recording = RecordingController(
       dataHub: hub,

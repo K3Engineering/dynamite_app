@@ -37,7 +37,6 @@ void main() {
     final link = BleLinkManager(
       events: AppEvents(),
       onDeviceFlash: (_) {},
-      onBoardCalibrationUpdated: (_) {},
       onAdcData: (_) {},
       onSampleRate: (_) {},
     );

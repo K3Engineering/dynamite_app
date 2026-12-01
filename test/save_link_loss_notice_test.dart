@@ -21,7 +21,7 @@ void main() {
     MockBlePlatform.instance.resetKnobs();
   });
 
-  testWidgets('a timeout-driven link drop retains edits and fails the save', (
+  testWidgets('a timeout-driven link drop discards edits and fails the save', (
     tester,
   ) async {
     final events = AppEvents();
@@ -46,7 +46,6 @@ void main() {
           flash,
         );
       },
-      onBoardCalibrationUpdated: rig.onBoardCalibrationUpdated,
     );
     RigLinkGuard(rig: rig, linkChanges: link, linkUpNow: () => link.isLinkUp);
 
@@ -73,18 +72,17 @@ void main() {
     MockBlePlatform.instance.kvsDropCommands = true;
     await tester.tap(find.text('Save to device'));
     // One long pump leaves both the KVS timeout and the save continuation's
-    // microtask inside the same frame as RigLinkGuard's document drop/draft
-    // retention.
+    // microtask inside the same frame as RigLinkGuard's document discard.
     await tester.pump(const Duration(seconds: 5));
     await tester.pump();
 
     expect(link.isStreaming, isFalse);
     expect(rig.hasDeviceDoc, isFalse);
-    expect(rig.hasPending, isTrue);
-    expect(seen.whereType<RigEditsDiscarded>(), isEmpty);
+    expect(rig.hasPending, isFalse);
+    expect(seen.whereType<RigEditsDiscarded>(), hasLength(1));
     expect(
       find.text('Could not write to the device — changes kept.'),
-      findsOneWidget,
+      findsNothing,
     );
     expect(tester.takeException(), isNull);
   });

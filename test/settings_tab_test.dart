@@ -17,7 +17,6 @@ import 'package:dynamite_app/services/data_hub.dart';
 import 'package:dynamite_app/services/demo_device.dart';
 import 'package:dynamite_app/services/firmware_catalog.dart';
 import 'package:dynamite_app/services/firmware_update_service.dart';
-import 'package:dynamite_app/services/recording_controller.dart';
 import 'package:dynamite_app/status_colors.dart';
 
 import 'helpers/mockble.dart';
@@ -44,7 +43,10 @@ void main() {
     MockBlePlatform.instance.dropEveryNPackets = 0;
   });
 
-  Future<BleLinkManager> pump(WidgetTester tester) async {
+  Future<BleLinkManager> pump(
+    WidgetTester tester, {
+    bool recording = false,
+  }) async {
     final prefs = await SharedPreferences.getInstance();
     final events = AppEvents();
     final hub = DataHub();
@@ -54,6 +56,7 @@ void main() {
       connectedDeviceName: () => link.connectedDeviceName,
       prefs: prefs,
       events: events,
+      isRecording: () => recording,
     );
     // Wire the link's flash read to the hub and rig, as main() does.
     link = BleLinkManager(
@@ -70,18 +73,8 @@ void main() {
         );
         hub.updateLoadCells(rig.channelCells);
       },
-      onBoardCalibrationUpdated: rig.onBoardCalibrationUpdated,
+      isRecording: () => recording,
     );
-    final recording = RecordingController(
-      dataHub: hub,
-      streamingChanges: link,
-      streamingNow: () => link.isStreaming,
-      deviceMetadataSnapshot: () => const {},
-      deviceKvsSnapshot: () => rig.kvsSnapshot,
-      onSessionBoundary: () {},
-      events: events,
-    );
-    addTearDown(recording.dispose);
     await tester.pumpWidget(
       MultiProvider(
         providers: [
@@ -94,7 +87,6 @@ void main() {
           ChangeNotifierProvider<DataHub>.value(value: hub),
           ChangeNotifierProvider<BleLinkManager>.value(value: link),
           ChangeNotifierProvider<RigState>.value(value: rig),
-          ChangeNotifierProvider<RecordingController>.value(value: recording),
           // The firmware card reads this; the harness's demo link is
           // simulated, so the service never reaches the real catalog.
           ChangeNotifierProvider<FirmwareUpdateService>.value(
@@ -293,6 +285,27 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(seconds: 6));
     expect(link.linkState, BtLinkState.idle);
+  });
+
+  testWidgets('recording disables the device name editor', (tester) async {
+    tester.view.physicalSize = const Size(1200, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final link = await pump(tester, recording: true);
+    await link.connectToDemoDevice();
+    await tester.pump();
+
+    expect(
+      find.text('Stop the active recording to rename the device.'),
+      findsOneWidget,
+    );
+    expect(tester.widget<TextField>(find.byType(TextField)).enabled, isFalse);
+    expect(link.connectedStoredDeviceName, isNull);
+
+    await link.disconnectSelectedDevice();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 6));
   });
 
   testWidgets('device name editor: save and clear round-trip', (tester) async {

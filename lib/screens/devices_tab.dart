@@ -50,11 +50,7 @@ class _DevicesTabState extends State<DevicesTab> {
     // Pull the list once: [BleLinkManager.devices] builds an unmodifiable copy
     // per call.
     final devices = bt.devices;
-    final activeId = presentedActiveDeviceId(
-      activeDeviceId: bt.activeDeviceId,
-      linkState: bt.linkState,
-      outcome: bt.outcomeFor(bt.activeDeviceId),
-    );
+    final activeId = bt.activeDeviceId;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final visual = btAdapterScanVisual(
       availability: bt.bluetoothState,
@@ -152,10 +148,9 @@ class _DevicesTabState extends State<DevicesTab> {
                     SizedBox(
                       width: deviceActionButtonWidth,
                       child: FilledButton(
-                        // TODO(ux): see BleLinkManager._startScan — starting a scan
-                        // while streaming kills the active link (and any in-progress
-                        // recording). Decide disable-vs-confirm.
-                        onPressed: () => _scanWithFeedback(context, bt),
+                        onPressed: bt.isScanning || bt.canStartScan
+                            ? () => _scanWithFeedback(context, bt)
+                            : null,
                         child: Text(bt.isScanning ? 'Stop' : 'Scan'),
                       ),
                     ),
@@ -269,20 +264,6 @@ class _DevicesTabState extends State<DevicesTab> {
   }
 }
 
-/// Internal teardown stays Closing until the platform settles. A failed
-/// attempt's row nevertheless becomes inactive as soon as its outcome exists;
-/// [BleLinkManager.canConnectTo] keeps its Connect button disabled meanwhile.
-@visibleForTesting
-String presentedActiveDeviceId({
-  required String activeDeviceId,
-  required BtLinkState linkState,
-  required DeviceOutcome? outcome,
-}) =>
-    linkState == BtLinkState.disconnecting &&
-        (outcome is ConnectRefused || outcome is SetupFailed)
-    ? ''
-    : activeDeviceId;
-
 /// Map a connect-failure [kind] to the per-row hint.
 String connectFailureHint(ConnectFailureKind kind, {required bool isWeb}) =>
     switch (kind) {
@@ -394,8 +375,8 @@ InactiveRowVisual inactiveRowVisual({
   );
   final stale = freshness?.stale ?? false;
   if (failureHint != null) {
-    // Failure text stays useful after the device goes stale, but no longer
-    // keeps a maybe-gone device visually promoted above the fresh rows.
+    // Failure text stays useful after the device goes stale, but the row is
+    // dimmed like other stale devices so it does not crowd out fresh rows.
     final failureColor = stale
         ? colors.onSurface.withValues(alpha: 0.38)
         : colors.error;
