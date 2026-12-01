@@ -163,18 +163,44 @@ jobs:
         with:
           name: release-${{ matrix.platform }}
           path: ${{ matrix.artifact }}
+      # The unsigned iOS app is a CI artifact, not an installable download.
       - name: Publish ${{ matrix.platform }} to GitHub Release
         if: >-
           github.event_name == 'release' &&
-          needs.version.outputs.publish == 'true'
+          needs.version.outputs.publish == 'true' &&
+          matrix.platform != 'ios'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
-        # Android is a file; the other artifacts are directories.
         run: |
-          asset="release-${{ matrix.platform }}.tar.gz"
           artifact="${{ matrix.artifact }}"
-          tar -czf "$asset" -C "$(dirname "$artifact")" "$(basename "$artifact")"
+          asset="release-${{ matrix.platform }}"
+          case "${{ matrix.platform }}" in
+            android)
+              asset="$asset.apk"
+              cp "$artifact" "$asset"
+              ;;
+            linux)
+              asset="$asset-x86_64.tar.gz"
+              tar -czf "$asset" -C "$(dirname "$artifact")" "$(basename "$artifact")"
+              ;;
+            windows)
+              asset="$asset-x64.zip"
+              powershell.exe -NoProfile -Command "Compress-Archive -Path '$artifact' -DestinationPath '$asset' -Force"
+              ;;
+            macos)
+              asset="$asset-universal.zip"
+              ditto -c -k --keepParent "$artifact" "$asset"
+              ;;
+            web)
+              asset="$asset.zip"
+              (cd "$artifact" && zip -qr "$OLDPWD/$asset" .)
+              ;;
+            *)
+              echo "Unsupported release platform: ${{ matrix.platform }}" >&2
+              exit 1
+              ;;
+          esac
           gh release upload "${{ github.event.release.tag_name }}" "$asset" --clobber
 
   # Play Store artifact. Separate job (not a matrix row) because it runs on a
