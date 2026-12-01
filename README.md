@@ -6,6 +6,27 @@ You can try out the `main` branch build at https://dynamite-app.k3engineering.co
 
 `flutter run -d chrome --profile`
 
+## F-droid build:
+
+First, find the tag associated with the build (for example `v1.0.0-b1`). Then, run with:
+
+```sh
+flutter build apk --release --flavor fdroid --build-name=1.0.0 --build-number=1
+```
+
+If running with just `flutter build apk --release --flavor fdroid`, the app will show a dev build (0.0.0)
+
+
+The built APK will be located in `build/app/outputs/flutter-apk/app-fdroid-release.apk`.
+
+## Signed app store build:
+```sh
+flutter build apk --release --flavor store
+flutter build appbundle --release --flavor store
+```
+
+Store builds read `android/key.properties`, we do not provide that file and its keystore.
+
 ## App versioning and releases
 
 Local and untagged CI builds always use the `0.0.0+1` development version from

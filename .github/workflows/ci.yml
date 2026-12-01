@@ -121,8 +121,8 @@ jobs:
               artifact: build/macos/Build/Products/Release/dynamite_app.app }
           - { platform: ios,     os: macos-latest,   cmd: "flutter build ios --release --no-codesign",
               artifact: build/ios/iphoneos/Runner.app }
-          - { platform: android, os: ubuntu-latest,  cmd: "flutter build apk --release",
-              artifact: build/app/outputs/apk/release/app-release.apk }
+          - { platform: android, os: ubuntu-latest,  cmd: "flutter build apk --release --flavor store",
+              artifact: build/app/outputs/apk/store/release/app-store-release.apk }
           - { platform: web,     os: ubuntu-latest,  cmd: "flutter build web --wasm --release --no-deprecated-js-interop",
               artifact: build/web }
     steps:
@@ -221,14 +221,14 @@ jobs:
       - name: Build AAB
         # A workflow rerun deterministically reuses the tag's build number.
         run: >-
-          flutter build appbundle --release
+          flutter build appbundle --release --flavor store
           --build-name="${{ needs.version.outputs.build_name }}"
           --build-number="${{ needs.version.outputs.build_number }}"
       - name: Upload AAB artifact
         uses: actions/upload-artifact@v7
         with:
           name: release-android-aab
-          path: build/app/outputs/bundle/release/app-release.aab
+          path: build/app/outputs/bundle/storeRelease/app-store-release.aab
       - name: Publish AAB to GitHub Release
         # Multiple releases on one commit trigger multiple runs. Only the
         # release for the selected highest-build tag receives the upload;
@@ -241,5 +241,5 @@ jobs:
         # --clobber replaces the AAB on reruns without changing release notes.
         run: >-
           gh release upload "${{ github.event.release.tag_name }}"
-          build/app/outputs/bundle/release/app-release.aab
+          build/app/outputs/bundle/storeRelease/app-store-release.aab
           --clobber
