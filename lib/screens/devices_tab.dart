@@ -7,6 +7,7 @@ import '../models/bt_scan.dart';
 import '../services/ble_link_manager.dart';
 import '../services/demo_device.dart';
 import '../services/feed_health_tracker.dart';
+import '../services/recording_controller.dart';
 import '../utils/format.dart';
 import '../widgets/bt_icon.dart';
 import '../widgets/empty_placeholder.dart';
@@ -42,6 +43,9 @@ class _DevicesTabState extends State<DevicesTab> {
   @override
   Widget build(BuildContext context) {
     final bt = context.watch<BleLinkManager>();
+    final recording = context.select<RecordingController, bool>(
+      (r) => r.sessionInProgress,
+    );
     final scheme = Theme.of(context).colorScheme;
 
     // The top indicator reflects adapter/scan state only; link state lives on
@@ -148,7 +152,8 @@ class _DevicesTabState extends State<DevicesTab> {
                     SizedBox(
                       width: deviceActionButtonWidth,
                       child: FilledButton(
-                        onPressed: bt.isScanning || bt.canStartScan
+                        onPressed:
+                            bt.isScanning || (!recording && bt.canStartScan)
                             ? () => _scanWithFeedback(context, bt)
                             : null,
                         child: Text(bt.isScanning ? 'Stop' : 'Scan'),
@@ -375,8 +380,6 @@ InactiveRowVisual inactiveRowVisual({
   );
   final stale = freshness?.stale ?? false;
   if (failureHint != null) {
-    // Failure text stays useful after the device goes stale, but the row is
-    // dimmed like other stale devices so it does not crowd out fresh rows.
     final failureColor = stale
         ? colors.onSurface.withValues(alpha: 0.38)
         : colors.error;

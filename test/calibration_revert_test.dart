@@ -15,11 +15,13 @@ import 'package:dynamite_app/services/app_events.dart';
 import 'package:dynamite_app/services/ble_link_manager.dart';
 import 'package:dynamite_app/services/kvs_protocol.dart';
 import 'package:dynamite_app/services/link_backend.dart';
+import 'package:dynamite_app/services/recording_controller.dart';
 import 'package:dynamite_app/services/rig_link_guard.dart';
 import 'package:dynamite_app/services/rig_state.dart';
 
 import 'helpers/flash_docs.dart';
 import 'helpers/mockble.dart';
+import 'helpers/recording_stub.dart';
 
 class _RefuseRevertBackend implements LinkBackend {
   const new(this.inner);
@@ -36,7 +38,7 @@ class _RefuseRevertBackend implements LinkBackend {
   Future<KvsSnapshot> readKvsSnapshot() => inner.readKvsSnapshot();
 
   @override
-  Future<void> revertUserCalibration() {
+  Future<KvsSnapshot> revertUserCalibration() {
     throw KvsDeviceException();
   }
 
@@ -44,7 +46,7 @@ class _RefuseRevertBackend implements LinkBackend {
   Future<bool> storeDeviceName(String? name) => inner.storeDeviceName(name);
 
   @override
-  Future<void> writeSlots(Map<String, String> lcKeys) =>
+  Future<KvsSnapshot> writeSlots(Map<String, String> lcKeys) =>
       inner.writeSlots(lcKeys);
 }
 
@@ -73,6 +75,7 @@ void main() {
     final sub = events.stream.listen(seen.add);
     addTearDown(() => unawaited(sub.cancel()));
     late final BleLinkManager link;
+    final recordingState = RecordingStub(recording);
     final rig = RigState(
       backend: () {
         final backend = link.backend;
@@ -82,7 +85,7 @@ void main() {
       connectedDeviceName: () => link.connectedDeviceName,
       prefs: await SharedPreferences.getInstance(),
       events: events,
-      isRecording: () => recording,
+      isRecording: () => recordingState.sessionInProgress,
     );
 
     link = BleLinkManager(
@@ -96,7 +99,7 @@ void main() {
           flash,
         );
       },
-      isRecording: () => recording,
+      isRecording: () => recordingState.sessionInProgress,
     );
     addTearDown(() async {
       unawaited(link.disconnectSelectedDevice());
@@ -109,6 +112,9 @@ void main() {
         providers: [
           ChangeNotifierProvider<RigState>.value(value: rig),
           ChangeNotifierProvider<BleLinkManager>.value(value: link),
+          ChangeNotifierProvider<RecordingController>.value(
+            value: recordingState,
+          ),
         ],
         child: const MaterialApp(home: CalibrationScreen(deviceId: '2')),
       ),
@@ -184,8 +190,8 @@ void main() {
       MockBlePlatform.instance.gattOpLog
           .where((op) => op == 'adc:unsub')
           .length,
-      // One revert pauses once for deletion and once for the snapshot re-read.
-      2,
+      // One revert pauses once for deletion and the verifying snapshot read.
+      1,
     );
     expect(h.rig.boardCalibration, isA<ProvisionedBoardCalibration>());
     expect(find.text('Reverted to the factory calibration'), findsOneWidget);
@@ -235,7 +241,7 @@ void main() {
 
     expect(MockBlePlatform.instance.kvsCommandLog, isEmpty);
     expect(MockBlePlatform.instance.gattOpLog, isEmpty);
-    expect(h.rig.recordingInProgress, isTrue);
+    expect(h.rig.hasDeviceDoc, isTrue);
   });
 
   testWidgets('a refused revert still shows the local failure', (tester) async {

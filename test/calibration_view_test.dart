@@ -7,12 +7,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:dynamite_app/models/board_calibration.dart';
 import 'package:dynamite_app/screens/calibration_screen.dart';
 import 'package:dynamite_app/services/app_events.dart';
+import 'package:dynamite_app/services/recording_controller.dart';
 import 'package:dynamite_app/services/report_export.dart';
 import 'package:dynamite_app/services/rig_state.dart';
 import 'package:dynamite_app/widgets/cal_deviation_plot.dart';
 import 'package:dynamite_app/widgets/calibration_text.dart';
 
 import 'helpers/flash_docs.dart';
+import 'helpers/recording_stub.dart';
 
 import 'package:dynamite_app/widgets/calibration_view.dart';
 
@@ -218,8 +220,13 @@ END
       );
     }
     await tester.pumpWidget(
-      ChangeNotifierProvider<RigState>.value(
-        value: rig,
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<RigState>.value(value: rig),
+          ChangeNotifierProvider<RecordingController>.value(
+            value: RecordingStub(),
+          ),
+        ],
         child: const MaterialApp(home: CalibrationScreen(deviceId: 'dev1')),
       ),
     );

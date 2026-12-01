@@ -3,19 +3,19 @@ import 'dart:async';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:universal_ble/universal_ble.dart';
 
-import 'package:dynamite_app/models/board_calibration.dart';
 import 'package:dynamite_app/models/bt_scan.dart';
 import 'package:dynamite_app/services/adc_packet_decoder.dart';
 import 'package:dynamite_app/services/app_events.dart';
 import 'package:dynamite_app/services/ble_link_manager.dart';
 import 'package:dynamite_app/services/data_hub.dart';
+import 'package:dynamite_app/services/rig_link_guard.dart';
+import 'package:dynamite_app/services/rig_state.dart';
+import 'package:dynamite_app/services/stream_reset_coordinator.dart';
 
 import 'helpers/mockble.dart';
-import 'helpers/flash_docs.dart';
-
-import 'package:dynamite_app/services/stream_reset_coordinator.dart';
 
 /// The hub must start fresh on every new device stream: connecting (even to
 /// the same device) clears the previous stream's ring buffer, peaks and gaps,
@@ -32,29 +32,53 @@ void main() {
   setUp(() {
     UniversalBle.setInstance(MockBlePlatform.instance);
     MockBlePlatform.instance.resetKnobs();
+    SharedPreferences.setMockInitialValues({});
   });
 
-  (DataHub, BleLinkManager, VoidCallback) wire({required FakeAsync async}) {
+  (DataHub, BleLinkManager, VoidCallback) wire({
+    required FakeAsync async,
+    required SharedPreferences prefs,
+  }) {
     final events = AppEvents();
     final hub = DataHub();
     final decoder = AdcPacketDecoder(hub);
-    final link = BleLinkManager(
+    late final BleLinkManager link;
+    final rig = RigState(
+      backend: () => link.backend,
+      connectedDeviceName: () => link.connectedDeviceName,
+      prefs: prefs,
       events: events,
-      onDeviceFlash: (flash) => hub.updateBoardCalibration(flash.board),
+    );
+    link = BleLinkManager(
+      events: events,
+      onDeviceFlash: (flash) {
+        rig.onFlashRead(
+          link.connectedDeviceId,
+          link.connectedDeviceName,
+          flash,
+        );
+      },
       onAdcData: decoder.onDataPacket,
       onSampleRate: hub.setSampleRate,
     );
+    RigLinkGuard(rig: rig, linkChanges: link, linkUpNow: () => link.isLinkUp);
+    void syncRigToHub() {
+      hub.updateLoadCells(rig.channelCells);
+      hub.updateBoardCalibration(rig.boardCalibration);
+    }
+
+    rig.addListener(syncRigToHub);
     final reset = StreamResetCoordinator(
       hub: hub,
-      changes: link,
+      streamingChanges: link,
       streamingNow: () => link.isStreaming,
-      linkUpNow: () => link.isLinkUp,
     );
 
     return (
       hub,
       link,
       () {
+        rig.removeListener(syncRigToHub);
         reset.dispose();
         // Best-effort disconnect so the mock's timers are cancelled and the
         // singleton is left idle for the next test.
@@ -64,9 +88,10 @@ void main() {
     );
   }
 
-  test('reconnecting resets the hub (no splice, no spurious gap)', () {
+  test('reconnecting resets the hub (no splice, no spurious gap)', () async {
+    final prefs = await SharedPreferences.getInstance();
     fakeAsync((async) {
-      final (hub, link, teardown) = wire(async: async);
+      final (hub, link, teardown) = wire(async: async, prefs: prefs);
 
       unawaited(link.connectToDevice(deviceId));
       // connect(1s) + discoverServices(1s) + KVS flash read (instant in
@@ -98,19 +123,16 @@ void main() {
     });
   });
 
-  test('a link drop forgets the dead device\'s board calibration', () {
+  test('a link drop forgets the dead device\'s board calibration', () async {
+    final prefs = await SharedPreferences.getInstance();
     fakeAsync((async) {
-      final (hub, link, teardown) = wire(async: async);
+      final (hub, link, teardown) = wire(async: async, prefs: prefs);
 
       unawaited(link.connectToDevice(deviceId));
       async.elapse(const Duration(seconds: 4));
       expect(link.isStreaming, isTrue);
 
-      // Stand in for the connect-time calibration read landing on the hub.
-      hub.updateBoardCalibration(
-        boardFromDoc(demoBoardCalibrationDoc, pgaGains: const [32, 32, 32, 32]),
-      );
-      expect(hub.boardCalibration, isA<ProvisionedBoardCalibration>());
+      expect(hub.boardCalibration, isNotNull);
 
       unawaited(link.disconnectSelectedDevice());
       async.elapse(const Duration(seconds: 4));
@@ -122,9 +144,10 @@ void main() {
 
   test(
     'a failed setup keeps the old rate; success changes it at stream entry',
-    () {
+    () async {
+      final prefs = await SharedPreferences.getInstance();
       fakeAsync((async) {
-        final (hub, link, teardown) = wire(async: async);
+        final (hub, link, teardown) = wire(async: async, prefs: prefs);
         final streamEntries = <({int sampleRateHz, int totalSamples})>[];
         var generation = hub.generation;
         hub.addListener(() {
@@ -170,10 +193,11 @@ void main() {
 
   test(
     'a setup failure clears the calibration just read on that failed link',
-    () {
+    () async {
+      final prefs = await SharedPreferences.getInstance();
       fakeAsync((async) {
         MockBlePlatform.instance.failFeedSubscribe = true;
-        final (hub, link, teardown) = wire(async: async);
+        final (hub, link, teardown) = wire(async: async, prefs: prefs);
 
         unawaited(link.connectToDevice(deviceId));
         async.elapse(const Duration(seconds: 4));

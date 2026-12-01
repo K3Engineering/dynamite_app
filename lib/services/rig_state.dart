@@ -22,11 +22,8 @@ class RigState extends ChangeNotifier {
     required this._connectedDeviceName,
     required this._prefs,
     required this._events,
-    Listenable? recordingChanges,
     bool Function()? isRecording,
-  }) : _recordingChanges = recordingChanges,
-       _isRecording = isRecording ?? _neverRecording {
-    recordingChanges?.addListener(notifyListeners);
+  }) : _isRecording = isRecording ?? _neverRecording {
     _loadHistory();
   }
 
@@ -39,7 +36,6 @@ class RigState extends ChangeNotifier {
   final String Function() _connectedDeviceName;
   final SharedPreferences _prefs;
   final AppEvents _events;
-  final Listenable? _recordingChanges;
 
   /// Slot edits change the live conversion immediately, and a save pauses the
   /// feed. The session header and calibration freeze at recording start, so
@@ -79,8 +75,6 @@ class RigState extends ChangeNotifier {
 
   /// The connected device's display name, live off the link.
   String get connectedDeviceName => _connectedDeviceName();
-
-  bool get recordingInProgress => _isRecording();
 
   List<RigHistoryEntry> get history => List.unmodifiableOf(_history);
 
@@ -198,10 +192,7 @@ class RigState extends ChangeNotifier {
     final KvsSnapshot readBack;
     final RigSlots verified;
     try {
-      await backend.writeSlots(edited.toKv());
-      // Verify: firmware may reject, truncate, or normalize the write, and
-      // there is no change detection. Reading back catches a mangled write.
-      readBack = await backend.readKvsSnapshot();
+      readBack = await backend.writeSlots(edited.toKv());
       verified = RigSlots.fromKv(readBack.user);
     } catch (_) {
       return false;
@@ -230,22 +221,26 @@ class RigState extends ChangeNotifier {
   }
 
   /// Delete the User-namespace recalibration so the factory calibration applies
-  /// again, then re-read the flash document. False when there is no document or
-  /// backend, or the device refuses; the document is untouched then. The lc*
-  /// slot keys are disjoint from the board's cal.*/ch* keys, so pending slot
-  /// edits stay attached to the new base document.
+  /// again, returning the verifying snapshot under the same feed pause. False
+  /// on a backend failure, leaving the document untouched; a missing document
+  /// or backend is a caller bug, as in [saveToDevice]. The
+  /// lc* slot keys are disjoint from the board's cal.*/ch* keys, so pending
+  /// slot edits stay attached to the new base document.
   @useResult
   Future<bool> revertUserCalibration() async {
     final doc = _doc;
     final oldFlash = doc.flash;
-    if (oldFlash == null) return false;
     _assertNotRecording();
+    if (oldFlash == null) {
+      throw StateError('calibration revert requires a read flash document');
+    }
     final backend = _backend();
-    if (backend == null) return false;
+    if (backend == null) {
+      throw StateError('calibration revert with a document but no live link');
+    }
     late final KvsSnapshot readBack;
     try {
-      await backend.revertUserCalibration();
-      readBack = await backend.readKvsSnapshot();
+      readBack = await backend.revertUserCalibration();
     } catch (_) {
       return false;
     }
@@ -332,12 +327,6 @@ class RigState extends ChangeNotifier {
     } catch (_) {
       return null;
     }
-  }
-
-  @override
-  void dispose() {
-    _recordingChanges?.removeListener(notifyListeners);
-    super.dispose();
   }
 }
 

@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../models/board_calibration.dart';
 import '../services/export_delivery.dart';
+import '../services/recording_controller.dart';
 import '../services/report_export.dart';
 import '../services/rig_state.dart';
 import '../widgets/calibration_text.dart';
@@ -33,8 +34,8 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
         .select<RigState, (BoardCalibration?, String)>(
           (r) => (r.boardCalibration, r.connectedDeviceName),
         );
-    final recording = context.select<RigState, bool>(
-      (r) => r.recordingInProgress,
+    final recording = context.select<RecordingController, bool>(
+      (r) => r.sessionInProgress,
     );
     return Scaffold(
       appBar: AppBar(title: const Text('Board calibration')),
@@ -63,7 +64,10 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
   Future<void> _revertUserCalibration() async {
     if (_reverting) return;
     final rig = context.read<RigState>();
-    if (!rig.hasDeviceDoc || rig.recordingInProgress) return;
+    if (!rig.hasDeviceDoc ||
+        context.read<RecordingController>().sessionInProgress) {
+      return;
+    }
     setState(() => _reverting = true);
 
     final ok = await rig.revertUserCalibration();

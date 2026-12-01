@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../models/board_calibration.dart';
 import '../models/device_flash.dart';
 import '../models/device_info.dart';
 import '../models/device_profile.dart';
@@ -128,13 +129,16 @@ class DemoDevice implements LinkTransport, LinkBackend {
   // -- LinkBackend ------------------------------------------------------------
 
   @override
-  Future<void> writeSlots(Map<String, String> lcKeys) async {
-    _kvs = _kvs.withUserSlots(lcKeys);
+  Future<KvsSnapshot> writeSlots(Map<String, String> lcKeys) async {
+    return _kvs = _kvs.withUserSlots(lcKeys);
   }
 
   @override
-  Future<void> revertUserCalibration() async {
-    _kvs = _kvs.withoutUserCalGroup();
+  Future<KvsSnapshot> revertUserCalibration() async {
+    if (!_kvs.user.keys.any(calGroupKeys.contains)) {
+      throw StateError('no User calibration to revert');
+    }
+    return _kvs = _kvs.withoutUserCalGroup();
   }
 
   @override

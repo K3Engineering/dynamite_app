@@ -17,9 +17,11 @@ import 'package:dynamite_app/services/data_hub.dart';
 import 'package:dynamite_app/services/demo_device.dart';
 import 'package:dynamite_app/services/firmware_catalog.dart';
 import 'package:dynamite_app/services/firmware_update_service.dart';
+import 'package:dynamite_app/services/recording_controller.dart';
 import 'package:dynamite_app/status_colors.dart';
 
 import 'helpers/mockble.dart';
+import 'helpers/recording_stub.dart';
 
 import 'package:dynamite_app/services/rig_state.dart';
 
@@ -45,18 +47,19 @@ void main() {
 
   Future<BleLinkManager> pump(
     WidgetTester tester, {
-    bool recording = false,
+    bool recordingInProgress = false,
   }) async {
     final prefs = await SharedPreferences.getInstance();
     final events = AppEvents();
     final hub = DataHub();
+    final recording = RecordingStub(recordingInProgress);
     late final BleLinkManager link;
     final rig = RigState(
       backend: () => link.backend,
       connectedDeviceName: () => link.connectedDeviceName,
       prefs: prefs,
       events: events,
-      isRecording: () => recording,
+      isRecording: () => recording.sessionInProgress,
     );
     // Wire the link's flash read to the hub and rig, as main() does.
     link = BleLinkManager(
@@ -73,7 +76,7 @@ void main() {
         );
         hub.updateLoadCells(rig.channelCells);
       },
-      isRecording: () => recording,
+      isRecording: () => recording.sessionInProgress,
     );
     await tester.pumpWidget(
       MultiProvider(
@@ -87,6 +90,7 @@ void main() {
           ChangeNotifierProvider<DataHub>.value(value: hub),
           ChangeNotifierProvider<BleLinkManager>.value(value: link),
           ChangeNotifierProvider<RigState>.value(value: rig),
+          ChangeNotifierProvider<RecordingController>.value(value: recording),
           // The firmware card reads this; the harness's demo link is
           // simulated, so the service never reaches the real catalog.
           ChangeNotifierProvider<FirmwareUpdateService>.value(
@@ -292,7 +296,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
 
-    final link = await pump(tester, recording: true);
+    final link = await pump(tester, recordingInProgress: true);
     await link.connectToDemoDevice();
     await tester.pump();
 

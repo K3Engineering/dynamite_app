@@ -515,8 +515,10 @@ void main() {
 
       async.elapse(const Duration(milliseconds: 2100));
       expect(link.outcomeFor(deviceId), isA<SetupFailed>());
-      expect(link.linkState, BtLinkState.disconnecting);
+      expect(link.linkState, BtLinkState.idle);
       expect(link.activeDeviceId, isEmpty);
+      expect(link.connectedDeviceName, isEmpty);
+      expect(link.linkBusy, isTrue);
       expect(link.canConnectTo(deviceId), isFalse);
 
       async.elapse(const Duration(seconds: 4));
@@ -915,8 +917,11 @@ void main() {
 
       recording = true;
       MockBlePlatform.instance.gattOpLog.clear();
+      expect(() => link.runOta((_) async {}), throwsStateError);
       final errors = <Object>[];
-      unawaited(link.runOta((_) async {}).catchError(errors.add));
+      unawaited(
+        link.setDeviceName('Rig 7').then<void>((_) {}, onError: errors.add),
+      );
       async.flushMicrotasks();
       expect(errors.single, isA<StateError>());
       expect(link.isStreaming, isTrue);
@@ -926,6 +931,30 @@ void main() {
       async.flushMicrotasks();
       expect(link.isStreaming, isTrue);
       expect(MockBlePlatform.instance.disconnectCalls, isEmpty);
+
+      recording = false;
+      teardownLink(async, link);
+    });
+  });
+
+  test('recording refuses a demo device name write', () {
+    fakeAsync((async) {
+      var recording = false;
+      final (link, _) = wire(isRecording: () => recording);
+      unawaited(link.connectToDemoDevice());
+      async.flushMicrotasks();
+      expect(link.isStreaming, isTrue);
+      recording = true;
+
+      final errors = <Object>[];
+      unawaited(
+        link.setDeviceName('Renamed').then<void>((_) {}, onError: errors.add),
+      );
+      async.flushMicrotasks();
+
+      expect(errors.single, isA<StateError>());
+      expect(link.connectedStoredDeviceName, isNull);
+      expect(link.isStreaming, isTrue);
 
       recording = false;
       teardownLink(async, link);
@@ -1224,7 +1253,8 @@ void main() {
             .setDeviceName('Rig 7')
             .then((_) {}, onError: (Object e) => nameError = e),
       );
-      async.elapse(const Duration(seconds: 5));
+      // Verification reads the whole snapshot at the same 200 ms per command.
+      async.elapse(const Duration(seconds: 20));
 
       expect(writeError, isNull);
       expect(nameError, isNull);
@@ -1238,16 +1268,26 @@ void main() {
       );
       expect(link.isStreaming, isTrue);
       expect(seen, isEmpty);
-      // The envelopes ran back to back, not interleaved: each op's KVS
-      // command is bracketed by ITS unsubscribe/subscribe pair.
-      expect(MockBlePlatform.instance.gattOpLog, [
-        'adc:unsub',
-        'kvs:SET${kvsFolderUser}lc0.cap=250',
-        'adc:sub',
-        'adc:unsub',
-        'kvs:SET$kvsFolderSettings$kvsKeyDeviceName=Rig 7',
-        'adc:sub',
-      ]);
+      // The envelopes ran back to back: write + verifying read completed before
+      // the rename's pause, so only the cap SET is logged before the first
+      // resume (IDX/GET reads are part of the same envelope).
+      final ops = MockBlePlatform.instance.gattOpLog;
+      expect(
+        ops.where((op) => op.startsWith('adc:') || op.startsWith('kvs:SET')),
+        [
+          'adc:unsub',
+          'kvs:SET${kvsFolderUser}lc0.cap=250',
+          'adc:sub',
+          'adc:unsub',
+          'kvs:SET$kvsFolderSettings$kvsKeyDeviceName=Rig 7',
+          'adc:sub',
+        ],
+      );
+      final firstRead = ops.indexWhere(
+        (op) => op.startsWith('kvs:') && !op.startsWith('kvs:SET'),
+      );
+      expect(firstRead, greaterThan(1));
+      expect(firstRead, lessThan(ops.indexOf('adc:sub')));
 
       teardownLink(async, link);
     });
@@ -1395,6 +1435,36 @@ void main() {
       expect(link.backend, isNull);
       expect(seen, [isA<BleConnectionLost>()]);
       expect(MockBlePlatform.instance.disconnectCalls, [deviceId]);
+    });
+  });
+
+  test('background release stays invisible while blocking a replacement', () {
+    fakeAsync((async) {
+      final (link, seen) = wire();
+      unawaited(link.connectToDevice(deviceId));
+      async.elapse(const Duration(seconds: 4));
+      expect(link.isStreaming, isTrue);
+
+      MockBlePlatform.instance.kvsDropCommands = true;
+      MockBlePlatform.instance.hangDisconnect = true;
+      Object? error;
+      unawaited(
+        link
+            .setDeviceName('Rig 7')
+            .then((_) {}, onError: (Object e) => error = e),
+      );
+      async.elapse(const Duration(seconds: 4));
+
+      expect(error, isA<TimeoutException>());
+      expect(link.linkState, BtLinkState.idle);
+      expect(link.activeDeviceId, isEmpty);
+      expect(link.connectedDeviceName, isEmpty);
+      expect(link.linkBusy, isTrue);
+      expect(link.canConnectTo(deviceId), isFalse);
+      expect(link.canStartScan, isFalse);
+      expect(seen, [isA<BleConnectionLost>()]);
+
+      teardownLink(async, link);
     });
   });
 

@@ -94,13 +94,11 @@ void main() async {
     pauseChanges: monitorPause,
     pausedNow: () => monitorPause.paused,
   );
-  // A link loss ends the rig session; a dirty discard is surfaced.
-  // New-stream clears and calibration forgetting on link transitions.
+  // Clear the live hub on each new stream.
   StreamResetCoordinator(
     hub: dataHub,
-    changes: linkManager,
+    streamingChanges: linkManager,
     streamingNow: () => linkManager.isStreaming,
-    linkUpNow: () => linkManager.isLinkUp,
   );
   recording = RecordingController(
     dataHub: dataHub,
@@ -116,13 +114,11 @@ void main() async {
     onSessionBoundary: decoder.resetContinuity,
     events: appEvents,
   );
-  linkManager.listenToRecording(recording);
   rigState = RigState(
     backend: () => linkManager.backend,
     connectedDeviceName: () => linkManager.connectedDeviceName,
     prefs: prefs,
     events: appEvents,
-    recordingChanges: recording,
     isRecording: () => recording.sessionInProgress,
   );
   // A link loss ends the rig session; a dirty discard is surfaced.
@@ -153,12 +149,7 @@ void main() async {
   // the live conversions attached to the current document.
   void syncRigToHub() {
     dataHub.updateLoadCells(rigState.channelCells);
-    final board = rigState.boardCalibration;
-    if (board == null) {
-      dataHub.clearBoardCalibration();
-    } else {
-      dataHub.updateBoardCalibration(board);
-    }
+    dataHub.updateBoardCalibration(rigState.boardCalibration);
   }
 
   syncRigToHub();

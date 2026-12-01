@@ -27,12 +27,17 @@ class GattLinkBackend implements LinkBackend {
   final WithFeedPaused withFeedPaused;
 
   @override
-  Future<void> writeSlots(Map<String, String> lcKeys) =>
-      withFeedPaused(() => _transport.writeSlots(lcKeys));
+  Future<KvsSnapshot> writeSlots(Map<String, String> lcKeys) =>
+      withFeedPaused(() async {
+        await _transport.writeSlots(lcKeys);
+        return _transport.readKvsSnapshot();
+      });
 
   @override
-  Future<void> revertUserCalibration() =>
-      withFeedPaused(_transport.revertUserCalibration);
+  Future<KvsSnapshot> revertUserCalibration() => withFeedPaused(() async {
+    await _transport.revertUserCalibration();
+    return _transport.readKvsSnapshot();
+  });
 
   @override
   Future<KvsSnapshot> readKvsSnapshot() =>
@@ -117,10 +122,11 @@ class KvsFlashTransport {
   /// on this link. The whole diff is idempotent (SET overwrites; DEL absorbs
   /// an absent-key rejection), so a partially applied save converges.
   ///
-  /// A transport, timeout, or frame error instead spends the client and makes
-  /// its owner reconnect and read a fresh snapshot. The desired slot map must
-  /// be carried explicitly to that new link and submitted again; this transport
-  /// neither retries on the ambiguous wire nor reapplies edits automatically.
+  /// A transport, timeout, or frame error instead spends the client and ends
+  /// the link via [KvsClient.onBrokenLink]: an ambiguous wire command is never
+  /// replayed silently. An ordinary failure leaves [_snapshot] at its last
+  /// confirmed state, so the caller may re-run the idempotent diff.
+  ///
   /// Without a prior read the snapshot is empty, so every key is written and
   /// nothing is deleted.
   Future<void> writeSlots(Map<String, String> lcKeys) async {

@@ -113,6 +113,7 @@ sealed class Link {
 
   @nonVirtual
   String get displayName {
+    if (this is NoLink || this is Releasing) return '';
     final t = transport;
     if (t == null) return '';
     return storedName ?? (t.displayName.isEmpty ? t.deviceId : t.displayName);
@@ -201,9 +202,10 @@ final class Closing extends Link {
   BtLinkState get state => BtLinkState.disconnecting;
 }
 
-/// Background platform release after a failed or broken link. Same transition
-/// phase as [Closing] but without an active row: its outcome is already known
-/// and the user did not initiate a visible disconnect.
+/// Background platform release after a failed or broken link. Its outcome is
+/// already known and no user-initiated disconnect is in flight, so screens see
+/// the idle state while [linkBusy], [canConnectTo], and [canStartScan] still
+/// wait for the platform close to settle before admitting a replacement link.
 final class Releasing extends Link {
   new(this.transport);
 
@@ -211,7 +213,7 @@ final class Releasing extends Link {
   final LinkTransport transport;
 
   @override
-  BtLinkState get state => BtLinkState.disconnecting;
+  BtLinkState get state => BtLinkState.idle;
 }
 
 /// Chrome signals picker dismissal with UserCancelledDialogError /
@@ -274,7 +276,7 @@ class BleLinkManager extends ChangeNotifier {
   /// stamped, so the demo device is never embargoed. Both the Devices tab's
   /// Connect buttons and [_beginConnect] gate on this.
   bool canConnectTo(String deviceId) =>
-      _link.state == BtLinkState.idle && !reconnectPendingFor(deviceId);
+      _link is NoLink && !reconnectPendingFor(deviceId);
 
   Timer? _reconnectPoke;
 
@@ -332,7 +334,7 @@ class BleLinkManager extends ChangeNotifier {
   /// A link transition is in flight. The per-device reconnect embargo is NOT
   /// folded in — callers deciding whether a given device can be connected
   /// must use [canConnectTo].
-  bool get linkBusy => _link.state != BtLinkState.idle;
+  bool get linkBusy => _link is! NoLink;
 
   String get connectedDeviceId => _link.isLinkUp ? _link.deviceId : '';
 
@@ -340,21 +342,11 @@ class BleLinkManager extends ChangeNotifier {
   /// because its attempt already failed (see [_closePlatformLink]).
   String get activeDeviceId => _link is Releasing ? '' : _link.deviceId;
 
-  /// Follow recording transitions through the manager's own notifier so
-  /// recording-aware controls don't need the concrete controller provided.
-  void listenToRecording(Listenable recordingChanges) {
-    _recordingChanges?.removeListener(notifyListeners);
-    _recordingChanges = recordingChanges;
-    recordingChanges.addListener(notifyListeners);
-  }
-
-  bool get recordingInProgress => _isRecording();
-
   /// Scanning while streaming disconnects the active link (see [_startScan]).
   /// Recording makes that an explicit refusal instead of auto-stopping a
   /// session behind the user's back.
   bool get canStartScan =>
-      !_isRecording() && (_link.state == BtLinkState.idle || _link.isStreaming);
+      !_isRecording() && (_link is NoLink || _link.isStreaming);
 
   String get connectedDeviceName => _link.displayName;
 
@@ -434,14 +426,15 @@ class BleLinkManager extends ChangeNotifier {
   /// samples from a session, so the service layer refuses them.
   final bool Function() _isRecording;
 
-  Listenable? _recordingChanges;
-
   /// Run [body] as an OTA flash session against the live link. A body that
   /// RETURNS had its image accepted — the device reboots into it ~0.5 s later
   /// (see [OtaClient.flash]) — so the link is then closed without a manual-
   /// disconnect timeout notice. A body that THROWS keeps the link (nothing
   /// rebooted): the feed resumes and the error reaches the caller.
   Future<T> runOta<T>(Future<T> Function(OtaClient client) body) {
+    if (_isRecording()) {
+      throw StateError('Cannot flash firmware while recording');
+    }
     final link = _link;
     if (link is! Ready) {
       throw StateError('OTA requires a ready device');
@@ -545,6 +538,9 @@ class BleLinkManager extends ChangeNotifier {
   /// the device rejects the write; throws on invalid input or no link.
   @useResult
   Future<bool> setDeviceName(String name) async {
+    if (_isRecording()) {
+      throw StateError('Cannot rename the device while recording');
+    }
     final link = _link;
     if (link is! Ready) {
       throw StateError('setDeviceName with no device connected');
@@ -1134,8 +1130,6 @@ class BleLinkManager extends ChangeNotifier {
     _freshnessPoke = null;
     _reconnectPoke?.cancel();
     _reconnectPoke = null;
-    _recordingChanges?.removeListener(notifyListeners);
-    _recordingChanges = null;
 
     try {
       if (_isScanning) {

@@ -17,16 +17,18 @@ abstract interface class LinkBackend {
   /// Write the load-cell slot keys (`lc0.cap`, ...): the only keys the app
   /// owns on the device. The backend SETs/DELs slot keys and leaves every
   /// other key — the factory board half, unknown keys — untouched.
-  /// Throws on failure — the caller keeps its pending edits.
-  Future<void> writeSlots(Map<String, String> lcKeys);
+  /// Returns the post-write snapshot used to verify normalization. Throws on
+  /// failure — the caller keeps its pending edits.
+  Future<KvsSnapshot> writeSlots(Map<String, String> lcKeys);
 
   /// Delete the User-namespace calibration group (a user-initiated revert to
   /// the factory calibration). Deletes exactly the cal-group keys the snapshot
-  /// holds and nothing else — never Factory keys, never slot keys. Throws on
-  /// failure; the caller re-reads the snapshot on success.
-  Future<void> revertUserCalibration();
+  /// holds and nothing else — never Factory keys, never slot keys. Returns the
+  /// post-delete snapshot. Throws on refusal or when no User calibration
+  /// remains.
+  Future<KvsSnapshot> revertUserCalibration();
 
-  /// Read the device KVS snapshot (connect-time load, save verification).
+  /// Read the device KVS snapshot during connect-time setup.
   /// Empty folders when the device holds no keys (an unprovisioned unit).
   /// Throws on failure.
   Future<KvsSnapshot> readKvsSnapshot();

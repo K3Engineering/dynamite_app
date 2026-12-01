@@ -24,8 +24,7 @@ void main() {
   Future<RigState> pump(
     WidgetTester tester, {
     bool withFlash = true,
-    Listenable? recordingChanges,
-    bool Function()? isRecording,
+    ValueNotifier<bool>? recording,
   }) async {
     SharedPreferences.setMockInitialValues({});
     final rig = RigState(
@@ -35,8 +34,7 @@ void main() {
       // the flash right after construction is fine.
       prefs: await SharedPreferences.getInstance(),
       events: AppEvents(),
-      recordingChanges: recordingChanges,
-      isRecording: isRecording,
+      isRecording: () => recording?.value ?? false,
     );
     if (withFlash) {
       rig.onFlashRead(
@@ -48,7 +46,15 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: SingleChildScrollView(child: RigSlotsSection(rig: rig)),
+          body: SingleChildScrollView(
+            child: recording == null
+                ? RigSlotsSection(rig: rig)
+                : ValueListenableBuilder<bool>(
+                    valueListenable: recording,
+                    builder: (context, recording, _) =>
+                        RigSlotsSection(rig: rig, recording: recording),
+                  ),
+          ),
         ),
       ),
     );
@@ -129,11 +135,7 @@ void main() {
     tester,
   ) async {
     final recording = ValueNotifier(false);
-    final rig = await pump(
-      tester,
-      recordingChanges: recording,
-      isRecording: () => recording.value,
-    );
+    final rig = await pump(tester, recording: recording);
     rig.setSlot(
       3,
       const LoadCellProfile(name: 'New', capacityKg: 50, sensitivityMvV: 1),

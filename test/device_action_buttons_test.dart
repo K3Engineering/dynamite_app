@@ -75,9 +75,8 @@ void main() {
     );
     StreamResetCoordinator(
       hub: dataHub,
-      changes: linkManager,
+      streamingChanges: linkManager,
       streamingNow: () => linkManager.isStreaming,
-      linkUpNow: () => linkManager.isLinkUp,
     );
     final recording = RecordingController(
       dataHub: dataHub,

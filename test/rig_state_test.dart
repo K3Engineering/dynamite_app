@@ -42,7 +42,7 @@ class _FakeBackend implements LinkBackend {
   Completer<void>? writeGate;
 
   @override
-  Future<void> writeSlots(Map<String, String> lcKeys) async {
+  Future<KvsSnapshot> writeSlots(Map<String, String> lcKeys) async {
     if (failWrite) throw StateError('write failed');
     final gate = writeGate;
     if (gate != null) await gate.future;
@@ -51,6 +51,7 @@ class _FakeBackend implements LinkBackend {
       ..removeWhere((key, _) => rigSlotKeys.contains(key))
       ..addAll(lcKeys);
     deviceDoc = [for (final e in kv.entries) '${e.key}=${e.value}'].join('\n');
+    return readKvsSnapshot();
   }
 
   @override
@@ -64,8 +65,10 @@ class _FakeBackend implements LinkBackend {
   }
 
   @override
-  Future<void> revertUserCalibration() async {
+  Future<KvsSnapshot> revertUserCalibration() {
+    if (!hasUserCalibration) throw StateError('no User calibration to revert');
     hasUserCalibration = false;
+    return readKvsSnapshot();
   }
 
   @override
@@ -84,8 +87,11 @@ void main() {
   late _FakeBackend transport;
   late AppEvents events;
 
-  Future<RigState> newRig({bool Function()? isRecording}) async => RigState(
-    backend: () => transport,
+  Future<RigState> newRig({
+    bool Function()? isRecording,
+    bool withBackend = true,
+  }) async => RigState(
+    backend: () => withBackend ? transport : null,
     connectedDeviceName: () => transport.deviceName,
     prefs: await SharedPreferences.getInstance(),
     events: events,
@@ -506,6 +512,18 @@ void main() {
       expect(rig.history, hasLength(1));
       expect(rig.history.single.cell.name, 'Good');
     });
+  });
+
+  test('calibration revert distinguishes refusal from caller bugs', () async {
+    final rig = await newRig();
+    await expectLater(rig.revertUserCalibration(), throwsStateError);
+
+    rig.onFlashRead('dev1', 'Bench unit', fixture());
+    expect(await rig.revertUserCalibration(), isFalse);
+
+    final noBackend = await newRig(withBackend: false);
+    noBackend.onFlashRead('dev1', 'Bench unit', fixture());
+    await expectLater(noBackend.revertUserCalibration(), throwsStateError);
   });
 
   test(

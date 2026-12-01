@@ -14,6 +14,7 @@ import '../models/display_unit.dart';
 import '../services/ble_link_manager.dart';
 import '../services/data_hub.dart';
 import '../services/firmware_update_service.dart';
+import '../services/recording_controller.dart';
 import '../services/rig_state.dart';
 import '../status_colors.dart';
 import '../widgets/bt_icon.dart';
@@ -50,6 +51,9 @@ class _SettingsTabState extends State<SettingsTab> {
   Widget build(BuildContext context) {
     final settings = context.watch<AppSettings>();
     final appMeta = context.read<AppMeta>();
+    final recording = context.select<RecordingController, bool>(
+      (r) => r.sessionInProgress,
+    );
     final linkState = context.select<BleLinkManager, BtLinkState>(
       (l) => l.linkState,
     );
@@ -226,7 +230,10 @@ class _SettingsTabState extends State<SettingsTab> {
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
                 const SizedBox(height: 8),
-                RigSlotsSection(rig: context.read<RigState>()),
+                RigSlotsSection(
+                  rig: context.read<RigState>(),
+                  recording: recording,
+                ),
                 const SizedBox(height: 16),
 
                 // Tappable whenever a board object is held, invalid included.
@@ -427,8 +434,8 @@ class _DeviceNameEditorState extends State<_DeviceNameEditor> {
     final trimmed = _controller.text.trim();
     final dirty = trimmed != (widget.storedName ?? '');
     final invalid = trimmed.isNotEmpty && !isValidDeviceName(trimmed);
-    final recording = context.select<BleLinkManager, bool>(
-      (link) => link.recordingInProgress,
+    final recording = context.select<RecordingController, bool>(
+      (r) => r.sessionInProgress,
     );
     return Column(
       crossAxisAlignment: .start,

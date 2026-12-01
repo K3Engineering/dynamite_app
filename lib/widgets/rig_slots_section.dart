@@ -21,11 +21,15 @@ const quickSensitivitiesMvV = <double>[1, 2, 3];
 /// writes explicit). Document and unsaved edits die with the link, so the
 /// parent mounts this only while streaming. Both are blocked while recording.
 class RigSlotsSection extends StatefulWidget {
-  const new({super.key, required this.rig});
+  const new({super.key, required this.rig, this.recording = false});
 
   /// The rig's slot state. Passed in (not reached through Provider) so this
   /// section renders without an app-wide provider above it.
   final RigState rig;
+
+  /// Slot edits change live conversions and saves pause the feed, both of which
+  /// are forbidden once a recording has frozen its calibration header.
+  final bool recording;
 
   @override
   State<RigSlotsSection> createState() => _RigSlotsSectionState();
@@ -86,7 +90,7 @@ class _RigSlotsSectionState extends State<RigSlotsSection> {
     }
     final slots = rig.effectiveSlots;
     final dirty = rig.hasPending;
-    final recording = rig.recordingInProgress;
+    final recording = widget.recording;
     final canSave = dirty && !_saving && !recording;
 
     return Column(
@@ -162,7 +166,7 @@ class _RigSlotsSectionState extends State<RigSlotsSection> {
   ) {
     final theme = Theme.of(context);
     final slot = slots[i];
-    final editable = !_saving && !rig.recordingInProgress;
+    final editable = !_saving && !widget.recording;
 
     return DragTarget<int>(
       // Dropping a row onto itself is not offered (and not highlighted).
