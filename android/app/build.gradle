@@ -51,7 +51,7 @@ android {
     productFlavors {
         fdroid {}
         store {
-            signingConfig signingConfigs.store
+            signingConfig = signingConfigs.getByName("store")
         }
     }
 }

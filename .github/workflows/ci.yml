@@ -158,19 +158,9 @@ jobs:
           ${{ matrix.cmd }}
           --build-name="${{ needs.version.outputs.build_name }}"
           --build-number="${{ needs.version.outputs.build_number }}"
-      - name: Upload ${{ matrix.platform }} artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-${{ matrix.platform }}
-          path: ${{ matrix.artifact }}
-      # The unsigned iOS app is a CI artifact, not an installable download.
-      - name: Publish ${{ matrix.platform }} to GitHub Release
-        if: >-
-          github.event_name == 'release' &&
-          needs.version.outputs.publish == 'true' &&
-          matrix.platform != 'ios'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # Package on every build so the release-only publish step is a plain upload.
+      - name: Package ${{ matrix.platform }}
+        id: package
         shell: bash
         run: |
           artifact="${{ matrix.artifact }}"
@@ -192,6 +182,10 @@ jobs:
               asset="$asset-universal.zip"
               ditto -c -k --keepParent "$artifact" "$asset"
               ;;
+            ios)
+              asset="$asset-unsigned.zip"
+              ditto -c -k --keepParent "$artifact" "$asset"
+              ;;
             web)
               asset="$asset.zip"
               (cd "$artifact" && zip -qr "$OLDPWD/$asset" .)
@@ -201,7 +195,24 @@ jobs:
               exit 1
               ;;
           esac
-          gh release upload "${{ github.event.release.tag_name }}" "$asset" --clobber
+          printf 'asset=%s\n' "$asset" >> "$GITHUB_OUTPUT"
+      - name: Upload ${{ matrix.platform }} artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.platform }}
+          path: ${{ steps.package.outputs.asset }}
+      # The unsigned iOS app is a CI artifact, not an installable download.
+      - name: Publish ${{ matrix.platform }} to GitHub Release
+        if: >-
+          github.event_name == 'release' &&
+          needs.version.outputs.publish == 'true' &&
+          matrix.platform != 'ios'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: >-
+          gh release upload "${{ github.event.release.tag_name }}"
+          "${{ steps.package.outputs.asset }}" --clobber
 
   # Play Store artifact. Separate job (not a matrix row) because it runs on a
   # different cadence than the build matrix, and a per-row conditional inside a
