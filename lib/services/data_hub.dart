@@ -443,10 +443,9 @@ class DataHub extends ChangeNotifier
   }
 
   /// Replace the board calibration, or pass null to forget it on link drop
-  /// (conversions degrade to raw until the next read). Content-equal updates
-  /// are a no-op so a reconnect re-reading identical data doesn't invalidate
-  /// the graph caches. Clearing a link's board is safe while a session
-  /// finalizes: the writer captured its calibration at recording start.
+  /// (conversions fall back to raw). Content-equal updates are a no-op so
+  /// slot-only `RigState` notifications don't invalidate graph caches. Safe
+  /// while a session finalizes: the writer captured its calibration at start.
   void updateBoardCalibration(BoardCalibration? calibration) {
     final prev = _boardCalibration;
     if (prev == calibration ||

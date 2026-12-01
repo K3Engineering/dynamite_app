@@ -114,21 +114,11 @@ class KvsFlashTransport {
     _snapshot = _snapshot.withoutUserKey(key);
   }
 
-  /// Write the exact load-cell slot keys [lcKeys] (`lc0.cap`, ...) as a
-  /// per-key diff against the last-read snapshot: SET the new/changed ones,
-  /// DEL slot keys the snapshot holds but [lcKeys] doesn't, leave everything
-  /// else — the board half, unknown keys — untouched. All writes go to the
-  /// User folder, where the slots live; the app never writes Factory.
-  ///
-  /// Protocol failures leave the client usable and pending edits with the
-  /// caller. Every confirmed SET/DEL advances [_snapshot], so a retry after a
-  /// partial write still diffs against the device's actual slot keys. SET
-  /// overwrites and DEL absorbs an absent-key rejection, so retries converge.
-  /// Transport, timeout, and frame errors instead end the link through
-  /// [KvsClient.onBrokenLink].
-  ///
-  /// Without a prior read the snapshot is empty, so every key is written and
-  /// nothing is deleted.
+  /// Write the exact load-cell slot keys [lcKeys] (`lc0.cap`, ...) to the
+  /// User folder as a per-key diff against [_snapshot]: SET new/changed keys,
+  /// DEL slot keys absent from [lcKeys], and leave board/unknown keys
+  /// untouched. Confirmed ops advance [_snapshot] incrementally (see [_set],
+  /// [_delete]), so retries after a partial protocol failure converge.
   Future<void> writeSlots(Map<String, String> lcKeys) async {
     for (final key in lcKeys.keys) {
       if (!rigSlotKeys.contains(key)) {

@@ -350,8 +350,6 @@ class BleLinkManager extends ChangeNotifier {
 
   String get activeDeviceId => _link.activeDeviceId;
 
-  /// Every transition affecting this getter notifies this manager. Recording
-  /// is deliberately excluded: widgets watch [RecordingController] directly.
   bool get canStartScan => _link is NoLink || _link.isStreaming;
 
   String get connectedDeviceName => _link.displayName;
@@ -429,8 +427,8 @@ class BleLinkManager extends ChangeNotifier {
   final bool isWeb;
   final DateTime Function() _now;
 
-  /// Pausing the feed or starting a scan mid-recording would silently drop
-  /// samples from a session, so the service layer refuses them.
+  /// True while a recording session is active; blocks scans, feed pauses, and
+  /// OTA.
   final bool Function() _isRecording;
 
   /// Run [body] as an OTA flash session against the live link. A body that
@@ -453,9 +451,6 @@ class BleLinkManager extends ChangeNotifier {
       // the still-live link this session started needs a local close.
       if (identical(_link, link)) {
         _stampAlive(link.platformDeviceId);
-        // This close is part of a successful update, not a user-initiated
-        // disconnect: an uncooperative platform close must not emit a timeout
-        // snackbar after the device accepted the image.
         await _closePlatformLink(Closing(link.transport));
       }
       return result;
@@ -1153,8 +1148,6 @@ class BleLinkManager extends ChangeNotifier {
       if (_isScanning) {
         await UniversalBle.stopScan();
       }
-      // Connecting is not isLinkUp but still owns a platform connect in flight:
-      // release it too, or the old generation leaks a live GATT connection.
       if (transport != null &&
           !transport.isSimulated &&
           (link is Connecting || link.isLinkUp)) {

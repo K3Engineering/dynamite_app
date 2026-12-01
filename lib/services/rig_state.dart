@@ -37,9 +37,8 @@ class RigState extends ChangeNotifier {
   final SharedPreferences _prefs;
   final AppEvents _events;
 
-  /// Slot edits change the live conversion immediately, and a save pauses the
-  /// feed. The session header and calibration freeze at recording start, so
-  /// neither is allowed while [RecordingController.sessionInProgress].
+  /// True while a recording session is active: calibration is frozen at
+  /// session start and saves pause the feed, so mutations are refused.
   final bool Function() _isRecording;
 
   /// The rig's document state (see [_DocState]).
@@ -89,8 +88,6 @@ class RigState extends ChangeNotifier {
   /// diffed against, so a save could write the old document's slots to a
   /// different device.
   void onFlashRead(String deviceId, String deviceName, DeviceFlash flash) {
-    // Delivery is token-gated to a live link upstream, so the document always
-    // carries its device's identity.
     assert(deviceId.isNotEmpty, 'a flash read belongs to an identified device');
 
     final replacedDirty = _doc is _Dirty;

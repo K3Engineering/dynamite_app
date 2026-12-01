@@ -27,8 +27,6 @@ class RigSlotsSection extends StatefulWidget {
   /// section renders without an app-wide provider above it.
   final RigState rig;
 
-  /// Slot edits change live conversions and saves pause the feed, both of which
-  /// are forbidden once a recording has frozen its calibration header.
   final bool recording;
 
   @override
@@ -60,8 +58,7 @@ class _RigSlotsSectionState extends State<RigSlotsSection> {
         'Load cells saved to device.',
       );
     } else if (rig.hasPending) {
-      // On link drop RigState already discarded the edits and emitted its own
-      // notice: this message only covers a failure with edits still pending.
+      // Link drop discards edits and emits [RigEditsDiscarded] instead.
       showErrorSnackBar(
         ScaffoldMessenger.of(context),
         'Could not write to the device — changes kept.',

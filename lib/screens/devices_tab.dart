@@ -320,8 +320,7 @@ int compareStaleRowsByRecency(int? aAliveMs, int? bAliveMs) =>
 /// [inactiveRowVisual]).
 typedef _DeviceRow = ({DiscoveredDevice device, InactiveRowVisual visual});
 
-/// The inactive row's presentation state. A reconnect window is transient;
-/// otherwise staleness determines dimming and grouping, including for failures.
+/// Grouping and dimming state of an inactive row (see [inactiveRowVisual]).
 @visibleForTesting
 enum InactiveRowMood { normal, stale, failed }
 

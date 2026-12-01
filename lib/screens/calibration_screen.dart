@@ -72,8 +72,8 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
     if (!mounted) return;
     setState(() => _reverting = false);
 
-    // A dead link's global connection-loss notice owns this failure. This
-    // route remains mounted, so a build-context liveness check is not enough.
+    // Pushed route stays mounted on link drop; global loss notice owns that
+    // failure.
     if (!ok && !rig.hasDeviceDoc) return;
     final messenger = ScaffoldMessenger.of(context);
     if (ok) {
