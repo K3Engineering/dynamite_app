@@ -227,7 +227,7 @@ END
             value: RecordingStub(),
           ),
         ],
-        child: const MaterialApp(home: CalibrationScreen(deviceId: 'dev1')),
+        child: const MaterialApp(home: CalibrationScreen()),
       ),
     );
     await tester.pumpAndSettle();

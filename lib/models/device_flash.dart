@@ -33,6 +33,18 @@ class KvsSnapshot {
   final Map<String, String> factory;
   final Map<String, String> user;
 
+  /// Record one confirmed User-folder write.
+  @useResult
+  KvsSnapshot withUserEntry(String key, String value) =>
+      KvsSnapshot(factory: factory, user: {...user, key: value});
+
+  /// Record one confirmed User-folder deletion.
+  @useResult
+  KvsSnapshot withoutUserKey(String key) {
+    final updated = Map<String, String>.of(user)..remove(key);
+    return KvsSnapshot(factory: factory, user: updated);
+  }
+
   /// Apply a complete slot-key save to the User folder.
   @useResult
   KvsSnapshot withUserSlots(Map<String, String> lcKeys) {

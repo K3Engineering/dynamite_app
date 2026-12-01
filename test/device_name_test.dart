@@ -160,7 +160,7 @@ void main() {
     });
   });
 
-  test('a name write finishing after disconnect returns false', () {
+  test('a demo name write finishing after disconnect returns false', () {
     fakeAsync((async) {
       final (link, teardown) = wire(async: async);
       unawaited(link.connectToDemoDevice());
@@ -172,6 +172,28 @@ void main() {
       async.flushMicrotasks();
 
       expect(result, false);
+      teardown();
+    });
+  });
+
+  test('a real link dropping during a name write returns false', () {
+    fakeAsync((async) {
+      final (link, teardown) = wire(async: async);
+      unawaited(link.connectToDevice(deviceId));
+      async.elapse(const Duration(seconds: 4));
+      expect(link.isStreaming, isTrue);
+
+      mock.kvsDropCommands = true;
+      Object? result;
+      unawaited(
+        link
+            .setDeviceName('Stale')
+            .then((ok) => result = ok, onError: (Object e) => result = e),
+      );
+      async.elapse(const Duration(seconds: 4));
+
+      expect(result, false);
+      expect(link.isStreaming, isFalse);
       teardown();
     });
   });

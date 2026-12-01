@@ -98,17 +98,20 @@ class KvsFlashTransport {
     return _snapshot = KvsSnapshot(factory: factory, user: user);
   }
 
-  /// SET [key] and throw unless the device accepted it.
+  /// SET [key], throw unless the device accepted it, then record the confirmed
+  /// value so a later failure cannot leave the retry diff stale.
   Future<void> _set(String key, String value) async {
     if (!await _client.set(kvsFolderUser, key, value)) {
       throw StateError('KVS write rejected for $key');
     }
+    _snapshot = _snapshot.withUserEntry(key, value);
   }
 
   /// DEL [key]; a rejection means the key is already gone, which is what the
   /// caller wants. DEL idempotency is the whole retry story: see [writeSlots].
   Future<void> _delete(String key) async {
     await _client.delete(kvsFolderUser, key);
+    _snapshot = _snapshot.withoutUserKey(key);
   }
 
   /// Write the exact load-cell slot keys [lcKeys] (`lc0.cap`, ...) as a
@@ -117,15 +120,12 @@ class KvsFlashTransport {
   /// else — the board half, unknown keys — untouched. All writes go to the
   /// User folder, where the slots live; the app never writes Factory.
   ///
-  /// Ordinary protocol failures (busy, device error, or a rejected SET/DEL)
-  /// leave the client usable: the caller retains pending edits and may retry
-  /// on this link. The whole diff is idempotent (SET overwrites; DEL absorbs
-  /// an absent-key rejection), so a partially applied save converges.
-  ///
-  /// A transport, timeout, or frame error instead spends the client and ends
-  /// the link via [KvsClient.onBrokenLink]: an ambiguous wire command is never
-  /// replayed silently. An ordinary failure leaves [_snapshot] at its last
-  /// confirmed state, so the caller may re-run the idempotent diff.
+  /// Protocol failures leave the client usable and pending edits with the
+  /// caller. Every confirmed SET/DEL advances [_snapshot], so a retry after a
+  /// partial write still diffs against the device's actual slot keys. SET
+  /// overwrites and DEL absorbs an absent-key rejection, so retries converge.
+  /// Transport, timeout, and frame errors instead end the link through
+  /// [KvsClient.onBrokenLink].
   ///
   /// Without a prior read the snapshot is empty, so every key is written and
   /// nothing is deleted.
@@ -147,7 +147,6 @@ class KvsFlashTransport {
       if (!rigSlotKeys.contains(key) || lcKeys.containsKey(key)) continue;
       await _delete(key);
     }
-    _snapshot = _snapshot.withUserSlots(lcKeys);
   }
 
   /// Delete the User-namespace calibration group from the last-read snapshot:
@@ -164,6 +163,5 @@ class KvsFlashTransport {
     for (final key in keys) {
       await _delete(key);
     }
-    _snapshot = _snapshot.withoutUserCalGroup();
   }
 }

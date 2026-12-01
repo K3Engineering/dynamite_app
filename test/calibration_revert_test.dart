@@ -116,7 +116,7 @@ void main() {
             value: recordingState,
           ),
         ],
-        child: const MaterialApp(home: CalibrationScreen(deviceId: '2')),
+        child: const MaterialApp(home: CalibrationScreen()),
       ),
     );
     unawaited(link.connectToDevice('2'));

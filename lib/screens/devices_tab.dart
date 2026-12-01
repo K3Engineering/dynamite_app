@@ -55,11 +55,12 @@ class _DevicesTabState extends State<DevicesTab> {
     // per call.
     final devices = bt.devices;
     final activeId = bt.activeDeviceId;
-    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final nowMs = bt.nowMs;
     final visual = btAdapterScanVisual(
       availability: bt.bluetoothState,
       isScanning: bt.isScanning,
       hasConnectableDevices: devices.isNotEmpty && !bt.linkBusy,
+      isWeb: bt.isWeb,
       status: status,
       colors: scheme,
     );
@@ -197,7 +198,7 @@ class _DevicesTabState extends State<DevicesTab> {
               // Demo devices section.
               const SectionHeader('Demo devices'),
               const SizedBox(height: 8),
-              if (bt.isSimulated && bt.linkState != BtLinkState.idle)
+              if (activeId == demoDeviceId)
                 _ActiveDeviceRow(
                   name: 'Demo Device',
                   icon: Icons.science,

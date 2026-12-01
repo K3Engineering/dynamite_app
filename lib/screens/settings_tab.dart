@@ -248,8 +248,7 @@ class _SettingsTabState extends State<SettingsTab> {
                         ? null
                         : () => Navigator.of(context).push<void>(
                             MaterialPageRoute<void>(
-                              builder: (_) =>
-                                  CalibrationScreen(deviceId: deviceId),
+                              builder: (_) => const CalibrationScreen(),
                             ),
                           ),
                   ),
@@ -410,22 +409,16 @@ class _DeviceNameEditorState extends State<_DeviceNameEditor> {
 
   Future<void> _save() async {
     final link = context.read<BleLinkManager>();
-    final messenger = ScaffoldMessenger.of(context);
     setState(() => _saving = true);
-    String? error;
-    try {
-      if (!await link.setDeviceName(_controller.text)) {
-        error = 'The device rejected the name.';
-      }
-    } catch (e) {
-      error = 'Rename failed: $e';
-    }
+    final ok = await link.setDeviceName(_controller.text);
     if (!mounted) return;
     setState(() => _saving = false);
-    if (error != null && link.isStreaming) {
-      // A dead link already produced its own lost/discard notices; no second
-      // failure toast over a successful disconnect.
-      showErrorSnackBar(messenger, error);
+    if (!ok && link.isStreaming) {
+      // A dead link already produced its own lost/discard notices.
+      showErrorSnackBar(
+        ScaffoldMessenger.of(context),
+        'Could not save the device name.',
+      );
     }
   }
 

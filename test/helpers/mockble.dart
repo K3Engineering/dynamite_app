@@ -76,6 +76,9 @@ class MockBlePlatform extends UniversalBlePlatform {
   /// When true, KVS commands answer 'B' (busy) while the feed is subscribed.
   bool kvsLockWhenStreaming = false;
 
+  /// Exact command answered busy regardless of feed state; null disables it.
+  String? kvsBusyCommand;
+
   /// When true, KVS commands get no answer (exercises the client timeout).
   bool kvsDropCommands = false;
 
@@ -191,6 +194,7 @@ class MockBlePlatform extends UniversalBlePlatform {
     failKvsCommands = false;
     kvsCommandsToFail = 0;
     kvsLockWhenStreaming = false;
+    kvsBusyCommand = null;
     kvsDropCommands = false;
     failFeedSubscribe = false;
     feedSubscribeGate = null;
@@ -519,7 +523,9 @@ class MockBlePlatform extends UniversalBlePlatform {
       kvsCommandLog.add(request);
       gattOpLog.add('kvs:$request');
       // Firmware device lock: while the feed is subscribed, KVS answers busy.
-      final response = (kvsLockWhenStreaming && _adcFeedSubscribed)
+      final response =
+          (kvsLockWhenStreaming && _adcFeedSubscribed) ||
+              kvsBusyCommand == request
           ? 'B$request'
           : _executeKvsCommand(request);
       // The response arrives within the write handler.

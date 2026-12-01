@@ -345,6 +345,39 @@ void main() {
     });
   });
 
+  test('a partial protocol failure keeps confirmed keys in the retry diff', () {
+    fakeAsync((async) {
+      final (transport, _) = wire();
+      read(transport, async);
+      mock.kvsCommandLog.clear();
+
+      final unchanged = fixtureSlots()
+        ..remove('lc0.cap')
+        ..remove('lc0.sens');
+      final firstAttempt = {'lc0.cap': '250', 'lc0.sens': '2', ...unchanged};
+      mock.kvsBusyCommand = 'SETUlc0.sens=2';
+
+      // The first SET is confirmed; the second is an ordinary busy response,
+      // which must leave the same client usable for a retry.
+      expect(
+        writeSlots(transport, firstAttempt, async),
+        isA<KvsBusyException>(),
+      );
+      expect(mock.kvsStore[kvsFolderUser]!['lc0.cap'], '250');
+      expect(mock.kvsCommandLog, ['SETUlc0.cap=250', 'SETUlc0.sens=2']);
+
+      // Revert the confirmed key to its original value and retry the rejected
+      // one. Both must be written; the pre-save snapshot would skip cap.
+      mock.kvsBusyCommand = null;
+      mock.kvsCommandLog.clear();
+      final retry = {'lc0.cap': '200', 'lc0.sens': '2', ...unchanged};
+      expect(writeSlots(transport, retry, async), isNull);
+      expect(mock.kvsCommandLog, ['SETUlc0.cap=200', 'SETUlc0.sens=2']);
+      expect(mock.kvsStore[kvsFolderUser]!['lc0.cap'], '200');
+      expect(mock.kvsStore[kvsFolderUser]!['lc0.sens'], '2');
+    });
+  });
+
   test('read failure throws; write failure throws', () {
     fakeAsync((async) {
       final (transport, _) = wire();

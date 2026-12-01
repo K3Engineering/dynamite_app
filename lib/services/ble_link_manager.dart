@@ -84,8 +84,10 @@ class LinkInfo {
 sealed class Link {
   const new();
 
+  /// Platform handle owned by this phase, including while closing or releasing.
+  /// Unlike [activeDeviceId], this remains non-empty during background cleanup.
   @nonVirtual
-  String get deviceId => transport?.deviceId ?? '';
+  String get platformDeviceId => transport?.deviceId ?? '';
 
   LinkTransport? get transport => null;
   LinkTelemetry? get telemetry => null;
@@ -93,6 +95,9 @@ sealed class Link {
   DeviceInfo? get deviceInfo => null;
   int? get mtu => null;
   AdcConfig? get adcConfig => null;
+
+  /// Device shown as active in the UI; empty for [NoLink] and [Releasing].
+  String get activeDeviceId => platformDeviceId;
 
   /// Null until the backend is brought up.
   @nonVirtual
@@ -111,9 +116,7 @@ sealed class Link {
 
   BtLinkState get state;
 
-  @nonVirtual
   String get displayName {
-    if (this is NoLink || this is Releasing) return '';
     final t = transport;
     if (t == null) return '';
     return storedName ?? (t.displayName.isEmpty ? t.deviceId : t.displayName);
@@ -211,6 +214,12 @@ final class Releasing extends Link {
 
   @override
   final LinkTransport transport;
+
+  @override
+  String get activeDeviceId => '';
+
+  @override
+  String get displayName => '';
 
   @override
   BtLinkState get state => BtLinkState.idle;
@@ -320,14 +329,15 @@ class BleLinkManager extends ChangeNotifier {
   void _stampAlive(String deviceId) {
     if (deviceId.isEmpty) return;
     if (_link.transport?.isSimulated ?? false) return;
-    _lastAliveMs[deviceId] = _now().millisecondsSinceEpoch;
+    _lastAliveMs[deviceId] = nowMs;
   }
+
+  /// Presentation timestamp from the same clock used for device freshness.
+  int get nowMs => _now().millisecondsSinceEpoch;
 
   bool get isStreaming => _link.isStreaming;
 
   bool get isLinkUp => _link.isLinkUp;
-
-  bool get isSimulated => _link.transport?.isSimulated ?? false;
 
   BtLinkState get linkState => _link.state;
 
@@ -336,17 +346,13 @@ class BleLinkManager extends ChangeNotifier {
   /// must use [canConnectTo].
   bool get linkBusy => _link is! NoLink;
 
-  String get connectedDeviceId => _link.isLinkUp ? _link.deviceId : '';
+  String get connectedDeviceId => _link.isLinkUp ? _link.activeDeviceId : '';
 
-  /// The row rendered as active: a background [Releasing] has no active row
-  /// because its attempt already failed (see [_closePlatformLink]).
-  String get activeDeviceId => _link is Releasing ? '' : _link.deviceId;
+  String get activeDeviceId => _link.activeDeviceId;
 
-  /// Scanning while streaming disconnects the active link (see [_startScan]).
-  /// Recording makes that an explicit refusal instead of auto-stopping a
-  /// session behind the user's back.
-  bool get canStartScan =>
-      !_isRecording() && (_link is NoLink || _link.isStreaming);
+  /// Every transition affecting this getter notifies this manager. Recording
+  /// is deliberately excluded: widgets watch [RecordingController] directly.
+  bool get canStartScan => _link is NoLink || _link.isStreaming;
 
   String get connectedDeviceName => _link.displayName;
 
@@ -411,7 +417,8 @@ class BleLinkManager extends ChangeNotifier {
 
   void Function(int sampleRateHz) _onSampleRate;
 
-  bool get linkIsSimulated => isSimulated && isLinkUp;
+  bool get linkIsSimulated =>
+      (_link.transport?.isSimulated ?? false) && isLinkUp;
 
   final AppEvents _events;
 
@@ -445,7 +452,7 @@ class BleLinkManager extends ChangeNotifier {
       // The reboot may already have dropped or begun closing the link; only
       // the still-live link this session started needs a local close.
       if (identical(_link, link)) {
-        _stampAlive(link.deviceId);
+        _stampAlive(link.platformDeviceId);
         // This close is part of a successful update, not a user-initiated
         // disconnect: an uncooperative platform close must not emit a timeout
         // snackbar after the device accepted the image.
@@ -535,7 +542,8 @@ class BleLinkManager extends ChangeNotifier {
   }
 
   /// Input is trimmed; empty (post-trim) CLEARS the name. Returns false when
-  /// the device rejects the write; throws on invalid input or no link.
+  /// the device rejects the write, the transport fails, or the link drops.
+  /// Throws on recording, invalid input, or no ready link.
   @useResult
   Future<bool> setDeviceName(String name) async {
     if (_isRecording()) {
@@ -550,7 +558,12 @@ class BleLinkManager extends ChangeNotifier {
       throw ArgumentError.value(name, 'name', 'invalid device name');
     }
     final stored = trimmed.isEmpty ? null : trimmed;
-    final ok = await link.transport.backend!.storeDeviceName(stored);
+    final bool ok;
+    try {
+      ok = await link.transport.backend!.storeDeviceName(stored);
+    } catch (_) {
+      return false;
+    }
     if (!identical(_link, link)) return false;
     if (ok) {
       link.info.storedName = stored;
@@ -661,6 +674,9 @@ class BleLinkManager extends ChangeNotifier {
   }
 
   Future<void> _startScan() async {
+    if (_isRecording()) {
+      throw StateError('Cannot scan for devices while recording');
+    }
     if (_bluetoothState != BtAvailability.poweredOn) {
       await _requestEnableBluetooth();
       if (_bluetoothState != BtAvailability.poweredOn) {
@@ -716,7 +732,8 @@ class BleLinkManager extends ChangeNotifier {
   /// updateConnectionParameters from its native (pigeon) channel, so web
   /// never emits these.
   void _onConnectionParametersChange(BleConnectionParametersChange update) {
-    if (_link.deviceId.isNotEmpty && _link.deviceId != update.deviceId) {
+    if (_link.platformDeviceId.isNotEmpty &&
+        _link.platformDeviceId != update.deviceId) {
       return;
     }
     debugPrint(
@@ -824,7 +841,7 @@ class BleLinkManager extends ChangeNotifier {
     // complete AFTER we gave up on it (connect timeout, user cancel); release
     // such links so they can't leak.
     final bool isActiveDevice =
-        _link.deviceId.isNotEmpty && _link.deviceId == deviceId;
+        _link.platformDeviceId.isNotEmpty && _link.platformDeviceId == deviceId;
     if (!isActiveDevice ||
         (isConnected && _link is! Connecting && !_link.isLinkUp)) {
       if (isConnected) {
@@ -849,7 +866,7 @@ class BleLinkManager extends ChangeNotifier {
   }
 
   void _acceptDisconnect(Link link, String? err) {
-    final deviceId = link.deviceId;
+    final deviceId = link.platformDeviceId;
     // A disconnect while Connecting is how native stacks report a refused
     // connect: universal_ble also errors the connect() future from that event.
     // Recording the outcome and reaching idle first makes that future error
@@ -1046,7 +1063,7 @@ class BleLinkManager extends ChangeNotifier {
 
     // Stamped here, not in the callback: by the time it runs the state is
     // already `disconnecting`, so its `wasActive` check is false.
-    if (link.isLinkUp) _stampAlive(link.deviceId);
+    if (link.isLinkUp) _stampAlive(link.platformDeviceId);
     final settled = await _closePlatformLink(Closing(link.transport!));
     if (!settled && !(link.transport?.isSimulated ?? true)) {
       _events.emit(BleDisconnectTimeout(link.displayName));
@@ -1072,12 +1089,13 @@ class BleLinkManager extends ChangeNotifier {
   void _onValueChange(BleCharacteristicValue update) {
     final BleCharacteristicValue(:deviceId, :characteristicId, value: data) =
         update;
-    if (deviceId != _link.deviceId) {
+    if (!_link.isLinkUp) return;
+    if (deviceId != _link.platformDeviceId) {
       logTrace(
         () =>
-            'Dropping notification from unexpected device $deviceId, '
+            'Dropping notification outside an active link: $deviceId, '
             'characteristic $characteristicId (${data.length} B); '
-            'active link is ${_link.deviceId.isEmpty ? '(none)' : _link.deviceId}',
+            'platform link is ${_link.platformDeviceId.isEmpty ? '(none)' : _link.platformDeviceId}',
       );
       return;
     }

@@ -905,10 +905,12 @@ void main() {
       final (link, _) = wire(isRecording: () => recording);
       settleStartup(async);
 
-      unawaited(link.toggleScan());
+      final errors = <Object>[];
+      unawaited(link.toggleScan().then<void>((_) {}, onError: errors.add));
       async.flushMicrotasks();
+      expect(errors.single, isA<StateError>());
       expect(link.isScanning, isFalse);
-      expect(link.canStartScan, isFalse);
+      expect(link.canStartScan, isTrue);
 
       recording = false;
       unawaited(link.connectToDevice(deviceId));
@@ -918,7 +920,7 @@ void main() {
       recording = true;
       MockBlePlatform.instance.gattOpLog.clear();
       expect(() => link.runOta((_) async {}), throwsStateError);
-      final errors = <Object>[];
+      errors.clear();
       unawaited(
         link.setDeviceName('Rig 7').then<void>((_) {}, onError: errors.add),
       );
@@ -926,9 +928,11 @@ void main() {
       expect(errors.single, isA<StateError>());
       expect(link.isStreaming, isTrue);
       expect(MockBlePlatform.instance.gattOpLog, isEmpty);
-      expect(link.canStartScan, isFalse);
-      unawaited(link.toggleScan());
+      expect(link.canStartScan, isTrue);
+      errors.clear();
+      unawaited(link.toggleScan().then<void>((_) {}, onError: errors.add));
       async.flushMicrotasks();
+      expect(errors.single, isA<StateError>());
       expect(link.isStreaming, isTrue);
       expect(MockBlePlatform.instance.disconnectCalls, isEmpty);
 
@@ -1422,15 +1426,11 @@ void main() {
       expect(link.isStreaming, isTrue);
 
       MockBlePlatform.instance.kvsDropCommands = true;
-      Object? error;
-      unawaited(
-        link
-            .setDeviceName('Rig 7')
-            .then((_) {}, onError: (Object e) => error = e),
-      );
+      bool? saved;
+      unawaited(link.setDeviceName('Rig 7').then((ok) => saved = ok));
       async.elapse(const Duration(seconds: 4));
 
-      expect(error, isA<TimeoutException>());
+      expect(saved, isFalse);
       expect(link.linkState, BtLinkState.idle);
       expect(link.backend, isNull);
       expect(seen, [isA<BleConnectionLost>()]);
@@ -1447,15 +1447,11 @@ void main() {
 
       MockBlePlatform.instance.kvsDropCommands = true;
       MockBlePlatform.instance.hangDisconnect = true;
-      Object? error;
-      unawaited(
-        link
-            .setDeviceName('Rig 7')
-            .then((_) {}, onError: (Object e) => error = e),
-      );
+      bool? saved;
+      unawaited(link.setDeviceName('Rig 7').then((ok) => saved = ok));
       async.elapse(const Duration(seconds: 4));
 
-      expect(error, isA<TimeoutException>());
+      expect(saved, isFalse);
       expect(link.linkState, BtLinkState.idle);
       expect(link.activeDeviceId, isEmpty);
       expect(link.connectedDeviceName, isEmpty);
@@ -1937,15 +1933,11 @@ void main() {
         expect(link.isStreaming, isTrue);
 
         MockBlePlatform.instance.failFeedUnsubscribe = true;
-        Object? error;
-        unawaited(
-          link
-              .setDeviceName('Rig 7')
-              .then((_) {}, onError: (Object e) => error = e),
-        );
+        bool? saved;
+        unawaited(link.setDeviceName('Rig 7').then((ok) => saved = ok));
         async.elapse(const Duration(seconds: 4));
 
-        expect(error.toString(), contains('unsubscribe failure'));
+        expect(saved, isFalse);
         expect(link.linkState, BtLinkState.idle);
         expect(link.isStreaming, isFalse);
         expect(seen.whereType<BleConnectionLost>(), hasLength(1));

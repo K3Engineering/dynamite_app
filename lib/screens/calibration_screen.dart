@@ -15,9 +15,7 @@ import '../widgets/snackbars.dart';
 /// ([CalibrationView]) plus the export row for the plain-text calibration
 /// report.
 class CalibrationScreen extends StatefulWidget {
-  const new({super.key, required this.deviceId});
-
-  final String deviceId;
+  const new({super.key});
 
   @override
   State<CalibrationScreen> createState() => _CalibrationScreenState();
@@ -114,16 +112,16 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
     ProvisionedBoardCalibration board,
     String deviceName,
   ) {
-    // The report's owner label: the device name at flash-read time, falling
-    // back to the device id.
-    final label = deviceName.isEmpty ? widget.deviceId : deviceName;
-    final report = calibrationReport(board, label);
+    // The report's owner label: the link's stored/advertised name, with its
+    // device id already applied as the fallback while the link was live.
+    final report = calibrationReport(board, deviceName);
 
     /// Build the report artifact and hand it to one delivery path
     /// (download or share), surfacing the outcome as a snackbar.
     void deliver(ExportDelivery delivery) => runExportAction(
       context,
-      () => delivery(calibrationReportArtifact(report, deviceLabel: label)),
+      () =>
+          delivery(calibrationReportArtifact(report, deviceLabel: deviceName)),
       errorTitle: 'Report export',
     );
 
