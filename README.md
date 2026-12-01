@@ -38,3 +38,7 @@ An official F-Droid source-build recipe must pass the same `--build-name` and
 ## Note
 
 flutter does not like dashes in the parent folder name
+
+
+Copyright K3 Engineering
+SPDX-License-Identifier: GPL-3.0-only
