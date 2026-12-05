@@ -39,8 +39,15 @@ export 'graph/tile_cache.dart';
 /// the controls row in `GraphViewControls` can align its right edge with
 /// the painted plot/minimap edge.
 const double _kGraphLeftSpace = 8;
-const double kGraphRightSpace = 56;
+const double kGraphRightSpace = 84;
 const double _kGraphBottomSpace = 24;
+
+/// Full-scale raw tick labels including their suffix fit after the inset at
+/// the 10 px axis font.
+const double _kGutterLabelInset = 4;
+
+@visibleForTesting
+const double kGutterLabelWidth = kGraphRightSpace - _kGutterLabelInset;
 
 /// Extent for clip rects that must cover any plot area plus its stroke/pad
 /// overdraw (the only bounded thing there is the other axis).
@@ -767,7 +774,7 @@ class _LiveButton extends StatelessWidget {
           return const SizedBox.shrink();
         }
         return Positioned(
-          right: 64,
+          right: kGraphRightSpace + 8,
           top: 8,
           child: FilledButton.icon(
             onPressed: () => ctrl.goLive(
@@ -1215,7 +1222,7 @@ class AxisLabelCache {
     }
     final style = ui.TextStyle(
       color: color,
-      fontSize: 13,
+      fontSize: 10,
       fontWeight: bold ? FontWeight.w600 : FontWeight.normal,
     );
     final builder =
@@ -1439,7 +1446,10 @@ void _drawAxis(
         case .y:
           canvas.drawParagraph(
             t.par,
-            Offset(graphSz.width + 4, t.pos - t.par.height / 2),
+            Offset(
+              graphSz.width + _kGutterLabelInset,
+              t.pos - t.par.height / 2,
+            ),
           );
       }
     }
@@ -2258,9 +2268,9 @@ class _ForceGraphPainter extends _TimeSeriesGraphPainter {
 
   /// Limit bars in the right gutter: one column per channel, a rail zone from
   /// the ADC rail to the plot edge and (with a load cell) a capacity zone from
-  /// 100% capacity to the rail. Projected through the unit converter net of
-  /// tare (see [ChannelConverter.diffMap]); clamping to the plot rect
-  /// collapses off-view and empty zones.
+  /// 100% capacity to the rail. [netLimitLevels] keeps these levels in the
+  /// net-of-tare space of the Y axis, independently of the gross utilization
+  /// bars in the channel readout. Clamping collapses off-axis zones.
   @override
   void drawGutterChrome(
     Canvas canvas,
@@ -2272,33 +2282,22 @@ class _ForceGraphPainter extends _TimeSeriesGraphPainter {
     const colW = kGraphRightSpace / kAdcChannelCount;
 
     for (final bound in _channels) {
-      final cell = bound.loadCell;
-      final span = bound.sensitivityCountsPerMvV;
-      // Net display value at 100% cell capacity; null without a cell or the
-      // board sensitivity to size it.
-      final cellNet = cell != null && span != null
-          ? bound.diffMap(cell.sensitivityMvV * span)
-          : null;
+      final limits = netLimitLevels(_data.converterFor(bound.channel), _unit);
       final left = graphSz.width + colW * bound.channel;
 
-      // The two rail bars meet the plot's top and bottom edges respectively;
-      // a zero-height rect (rail off-view) paints nothing.
-      final railTop = valueToY(
-        bound.netMap(ChannelLimits.clipRawPos.toDouble()),
-      ).clamp(0.0, graphSz.height);
-      final railBot = valueToY(
-        bound.netMap(ChannelLimits.clipRawNeg.toDouble()),
-      ).clamp(0.0, graphSz.height);
+      final railTop = valueToY(limits.high).clamp(0.0, graphSz.height);
+      final railBot = valueToY(limits.low).clamp(0.0, graphSz.height);
       canvas.drawRect(Rect.fromLTRB(left, 0, left + colW, railTop), railPaint);
       canvas.drawRect(
         Rect.fromLTRB(left, railBot, left + colW, graphSz.height),
         railPaint,
       );
 
-      if (cellNet == null) continue;
-      // Capacity zones fill the gap between each rail bar and 100% capacity.
-      final cellTop = valueToY(cellNet).clamp(0.0, graphSz.height);
-      final cellBot = valueToY(-cellNet).clamp(0.0, graphSz.height);
+      final capacityHigh = limits.capacityHigh;
+      final capacityLow = limits.capacityLow;
+      if (capacityHigh == null || capacityLow == null) continue;
+      final cellTop = valueToY(capacityHigh).clamp(0.0, graphSz.height);
+      final cellBot = valueToY(capacityLow).clamp(0.0, graphSz.height);
       canvas.drawRect(
         Rect.fromLTRB(left, railTop, left + colW, cellTop),
         cellPaint,

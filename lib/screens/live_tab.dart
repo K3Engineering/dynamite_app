@@ -241,6 +241,7 @@ class _LiveTabState extends State<LiveTab> {
               isRecording: recording.sessionInProgress,
               sessionStartTime: recording.sessionStartTime,
               isPaused: monitorPause.paused,
+              activeChannels: settings.activeChannels,
               onToggleRecord: _onToggleRecord,
               onTogglePause: _onTogglePause,
               onTare: _onTare,
@@ -760,6 +761,9 @@ class ActionButtons extends StatelessWidget {
   /// buffer is frozen (see `MonitorPause`).
   final bool isPaused;
 
+  /// Which channels are part of the current rig/readout; matches [TareSheet].
+  final List<bool> activeChannels;
+
   final VoidCallback onToggleRecord;
   final VoidCallback onTogglePause;
   final VoidCallback onTare;
@@ -775,6 +779,7 @@ class ActionButtons extends StatelessWidget {
     required this.onTogglePause,
     required this.onTare,
     required this.onTareSettings,
+    this.activeChannels = const [true, true, true, true],
     this.sessionStartTime,
   });
 
@@ -783,10 +788,19 @@ class ActionButtons extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final status = Theme.of(context).extension<StatusColors>()!;
     final taring = context.select<DataHub, bool>((h) => h.taring);
+    // Tare remains momentary in both modes, avoiding the muscle-memory trap
+    // of a TARE/UNTARE two-mode button. The options control fills when an
+    // active channel is tared; its sheet owns inspection and reset of those.
+    context.select<DataHub, int>((h) => h.tareVersion);
+    final offsets = context.read<DataHub>().tare;
+    final anyTared = [
+      for (int ch = 0; ch < activeChannels.length; ch++)
+        if (activeChannels[ch] && offsets[ch] != null) ch,
+    ].isNotEmpty;
     final startTime = sessionStartTime;
     // Pause and recording are mutually exclusive: either discards data a
     // session promised to keep. The disabled state (not a snackbar) is the
-    // refusal ΓÇö the loud mode control explains why the row is half-dead.
+    // refusal — the loud mode control explains why the row is half-dead.
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Row(
@@ -845,7 +859,11 @@ class ActionButtons extends StatelessWidget {
                 excludeFromSemantics: true,
                 child: OutlinedButton(
                   onPressed: isRecording || isPaused ? null : onTareSettings,
-                  style: OutlinedButton.styleFrom(shape: _splitRight),
+                  style: OutlinedButton.styleFrom(
+                    shape: _splitRight,
+                    backgroundColor: anyTared ? cs.primaryContainer : null,
+                    foregroundColor: anyTared ? cs.onPrimaryContainer : null,
+                  ),
                   child: const Icon(Icons.tune, semanticLabel: 'Tare options'),
                 ),
               ),

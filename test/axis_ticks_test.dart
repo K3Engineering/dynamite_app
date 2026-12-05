@@ -281,5 +281,12 @@ void main() {
       deriv.beginPass();
       expect(forceEarly.longestLine, greaterThan(0));
     });
+
+    test('gutter fits a full-scale raw tick including its unit suffix', () {
+      final labels = AxisLabelCache()..beginPass();
+      final paragraph = labels.prepare('-8388608 Raw', bold: true);
+      expect(paragraph.longestLine, lessThanOrEqualTo(kGutterLabelWidth));
+      labels.dispose();
+    });
   });
 }
