@@ -23,6 +23,8 @@ class AppSettings extends ChangeNotifier {
       _activeChannels = active.map((s) => s == 'true').toList();
     }
 
+    _liveConfidenceDimming = _prefs.getBool(_keyLiveConfidenceDimming) ?? false;
+
     _wakelockEnabled = _prefs.getBool(_keyWakelock) ?? false;
 
     _showDebugLiveValues = _prefs.getBool(_keyDebugLiveValues) ?? false;
@@ -32,6 +34,7 @@ class AppSettings extends ChangeNotifier {
   static const String _keyActiveChannels = 'active_channels';
   static const String _keyWakelock = 'wakelock_enabled';
   static const String _keyDebugLiveValues = 'debug_live_values';
+  static const String _keyLiveConfidenceDimming = 'live_confidence_dimming';
 
   final SharedPreferences _prefs;
 
@@ -58,6 +61,9 @@ class AppSettings extends ChangeNotifier {
   bool _showDebugLiveValues = false;
   bool get showDebugLiveValues => _showDebugLiveValues;
 
+  bool _liveConfidenceDimming = false;
+  bool get liveConfidenceDimming => _liveConfidenceDimming;
+
   Future<void> setDisplayUnit(DisplayUnit unit) async {
     _displayUnit = unit;
     notifyListeners();
@@ -83,5 +89,11 @@ class AppSettings extends ChangeNotifier {
     _showDebugLiveValues = enabled;
     notifyListeners();
     await _prefs.setBool(_keyDebugLiveValues, enabled);
+  }
+
+  Future<void> setLiveConfidenceDimming(bool enabled) async {
+    _liveConfidenceDimming = enabled;
+    notifyListeners();
+    await _prefs.setBool(_keyLiveConfidenceDimming, enabled);
   }
 }

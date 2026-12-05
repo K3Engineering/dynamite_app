@@ -141,6 +141,18 @@ class _SettingsTabState extends State<SettingsTab> {
               const SizedBox(height: 16),
 
               SwitchListTile(
+                title: const Text('Readout precision'),
+                subtitle: Text(
+                  settings.liveConfidenceDimming
+                      ? 'Dim uncertain digits in the 200 ms mean readout.'
+                      : 'Standard precision for the 200 ms mean readout.',
+                ),
+                value: settings.liveConfidenceDimming,
+                onChanged: settings.setLiveConfidenceDimming,
+                contentPadding: EdgeInsets.zero,
+              ),
+
+              SwitchListTile(
                 title: const Text('Keep screen awake'),
                 subtitle: const Text(
                   'Prevents the screen from turning off while connected to a device.',

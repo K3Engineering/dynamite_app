@@ -9,6 +9,7 @@ class ChannelStatsRow {
   const new({
     required this.label,
     required this.values,
+    this.sigmas,
     this.emphasized = false,
     this.stale = false,
   });
@@ -19,6 +20,9 @@ class ChannelStatsRow {
   /// One value per channel, in [ChannelStatsTable.unit] units; null means the
   /// unit is unavailable (renders '—').
   final List<double?> values;
+
+  /// One standard error per [values] entry, used only for confidence dimming.
+  final List<double?>? sigmas;
 
   /// Primary-reading styling (larger, bold).
   final bool emphasized;
@@ -36,6 +40,7 @@ class ChannelStatsTable extends StatelessWidget {
     required this.onToggleChannel,
     required this.unit,
     required this.rows,
+    this.confidenceDimming = false,
     this.clipped,
   }) : assert(
          _oneValuePerChannel(labels, activeChannels, rows, clipped),
@@ -49,7 +54,11 @@ class ChannelStatsTable extends StatelessWidget {
     List<bool>? clipped,
   ) =>
       activeChannels.length == labels.length &&
-      rows.every((r) => r.values.length == labels.length) &&
+      rows.every(
+        (r) =>
+            r.values.length == labels.length &&
+            (r.sigmas == null || r.sigmas!.length == labels.length),
+      ) &&
       (clipped == null || clipped.length == labels.length);
 
   final List<String> labels;
@@ -65,6 +74,9 @@ class ChannelStatsTable extends StatelessWidget {
 
   /// Stat rows below the channel header.
   final List<ChannelStatsRow> rows;
+
+  /// De-emphasize digits below their measured two-sigma uncertainty.
+  final bool confidenceDimming;
 
   /// Per-channel ADC-rail flag; null = no status display.
   final List<bool>? clipped;
@@ -182,6 +194,8 @@ class ChannelStatsTable extends StatelessWidget {
                       _TableCellValue(
                         channel: i,
                         value: row.values[i],
+                        sigma: row.sigmas?[i],
+                        confidenceDimming: confidenceDimming,
                         unit: unit,
                         isActive: activeChannels[i],
                         isStale: row.stale,
@@ -297,6 +311,8 @@ class _TableCellValue extends StatelessWidget {
   const new({
     required this.channel,
     required this.value,
+    required this.sigma,
+    required this.confidenceDimming,
     required this.unit,
     required this.isActive,
     required this.isStale,
@@ -308,6 +324,8 @@ class _TableCellValue extends StatelessWidget {
 
   /// The value in [unit] units; null when unavailable (rendered '—').
   final double? value;
+  final double? sigma;
+  final bool confidenceDimming;
   final DisplayUnit unit;
   final bool isActive;
   final bool isStale;
@@ -319,12 +337,17 @@ class _TableCellValue extends StatelessWidget {
     final staleColor = Theme.of(context).colorScheme.outline;
     final value = this.value;
 
-    final String displayText = !isActive
+    final reading = !isActive || value == null
+        ? null
+        : unit.reading(value, sigma: sigma, dimConfidence: confidenceDimming);
+    final displayText = !isActive
         ? '--'
-        : (value == null ? '—' : unit.formatValueOnly(value));
+        : (value == null ? '—' : reading!.text);
     final color = !isActive
         ? staleColor.withValues(alpha: 0.4)
         : ((isStale || value == null) ? staleColor : null);
+    final style = textStyle?.copyWith(color: color);
+    final split = displayText.length - (reading?.uncertainDigits ?? 0);
 
     return _TappableChannelCell(
       channel: channel,
@@ -332,10 +355,20 @@ class _TableCellValue extends StatelessWidget {
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 1, horizontal: 1),
-        child: Text(
-          displayText,
+        child: Text.rich(
+          TextSpan(
+            text: displayText.substring(0, split),
+            children: [
+              TextSpan(
+                text: displayText.substring(split),
+                style: textStyle?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
           textAlign: .right,
-          style: textStyle?.copyWith(color: color),
+          style: style,
           maxLines: 1,
           overflow: .visible,
         ),

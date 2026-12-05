@@ -156,8 +156,71 @@ abstract interface class GraphDataSource
   int get dataGeneration;
 }
 
-/// Windowed extremes over a full [GraphDataSource].
+/// Exact mean of a raw window, plus its board-space mean when the bucket sums
+/// carry it. The second is affine through [ChannelConverter.netMeanMvVMap],
+/// avoiding raw-mean error from a nonlinear board calibration.
+typedef RawWindowMean = ({double raw, double? mvV});
+
+/// Windowed statistics over a full [GraphDataSource].
 extension GraphSeriesQueries on GraphDataSource {
+  /// Mean over `[start, end)`, clamped to retention and excluding gaps. Full
+  /// buckets come from their sums; boundary buckets are scanned exactly. A
+  /// gapped window takes the exact scan because the stored gap values repeat
+  /// a real sample while the bucket counts still count every logical sample.
+  RawWindowMean? windowedRawMean(int ch, int start, int end) {
+    final (s, e) = clampToRetained(start, end);
+    if (s >= e) return null;
+
+    if (gaps.rangesIn(s, e).isNotEmpty) {
+      var sum = 0.0;
+      var mvSum = 0.0;
+      var count = 0;
+      for (var j = s; j < e; j++) {
+        final raw = rawValueAt(ch, j);
+        if (raw.isNaN) continue;
+        sum += raw;
+        final mv = calibrationFor(ch).board?.mvVFromRaw(raw);
+        if (mv != null) mvSum += mv;
+        count++;
+      }
+      if (count == 0) return null;
+      // A null board still permits Raw. A board map with no mV/V bucket sums
+      // gets the caller's raw-mean fallback rather than a fabricated zero.
+      return (
+        raw: sum / count,
+        mvV: calibrationFor(ch).board == null ? null : mvSum / count,
+      );
+    }
+
+    final buckets = valueBucketsFor(ch);
+    final sumsMvV = buckets.sumMvV;
+    var sum = 0.0;
+    var mvSum = 0.0;
+    final count = e - s;
+
+    double mvAt(int j) =>
+        calibrationFor(ch).board!.mvVFromRaw(rawAt(ch, j).toDouble());
+
+    foldBucketRange(
+      buckets,
+      s,
+      e,
+      foldBucket: (_, _, from, _) {
+        sum += buckets.sums[from ~/ buckets.bucketSize % buckets.sums.length];
+        if (sumsMvV != null) {
+          mvSum += sumsMvV[from ~/ buckets.bucketSize % sumsMvV.length];
+        }
+      },
+      scanExact: (from, to) {
+        for (var j = from; j < to; j++) {
+          sum += rawAt(ch, j);
+          if (sumsMvV != null) mvSum += mvAt(j);
+        }
+      },
+    );
+    return (raw: sum / count, mvV: sumsMvV == null ? null : mvSum / count);
+  }
+
   /// Exact raw-space (min, max) of channel [ch] over `[start, end)` (clamped to
   /// retention), via the bucket fast path. Null when the window holds no
   /// sample. Gap samples contribute held values (they can't extend the range).

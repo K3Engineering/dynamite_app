@@ -15,11 +15,15 @@ void main() {
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  test('defaults: mV/V unit, all channels active', () async {
-    final s = await newSettings();
-    expect(s.displayUnit, DisplayUnit.mVv);
-    expect(s.activeChannels, everyElement(isTrue));
-  });
+  test(
+    'defaults: mV/V unit, all channels active, standard live readout',
+    () async {
+      final s = await newSettings();
+      expect(s.displayUnit, DisplayUnit.mVv);
+      expect(s.activeChannels, everyElement(isTrue));
+      expect(s.liveConfidenceDimming, isFalse);
+    },
+  );
 
   test('display unit persists across instances', () async {
     final s = await newSettings();
@@ -27,5 +31,12 @@ void main() {
 
     final s2 = await newSettings();
     expect(s2.displayUnit, DisplayUnit.kgf);
+  });
+
+  test('live confidence dimming persists', () async {
+    final s = await newSettings();
+    await s.setLiveConfidenceDimming(true);
+
+    expect((await newSettings()).liveConfidenceDimming, isTrue);
   });
 }
