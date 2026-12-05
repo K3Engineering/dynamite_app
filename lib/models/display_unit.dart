@@ -169,6 +169,24 @@ enum DisplayUnit {
     DisplayUnit.raw,
   ].firstWhere((u) => u.isAvailable(availability));
 
+  /// Select one noise-axis rung for all channels from their largest finite
+  /// absolute magnitude. Empty and all-zero input use the finest rung.
+  AxisRung noiseRungFor(Iterable<double?> magnitudes) {
+    var maxMagnitude = 0.0;
+    for (final magnitude in magnitudes) {
+      if (magnitude != null && magnitude.isFinite) {
+        maxMagnitude = math.max(maxMagnitude, magnitude.abs());
+      }
+    }
+    return axisRung(maxMagnitude);
+  }
+
+  /// Format noise in [rung] units without adding a positive sign.
+  String formatNoiseValue(double value, AxisRung rung) {
+    final scaled = value / rung.factor;
+    return scaled.toStringAsFixed(scaled.abs() < 10 ? 1 : 0);
+  }
+
   /// Format a [value] already in this unit. [sigma] is the standard error in
   /// the same unit; digits below its two-sigma width are marked uncertain.
   DisplayReading reading(

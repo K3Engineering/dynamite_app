@@ -221,12 +221,25 @@ extension GraphSeriesQueries on GraphDataSource {
     return (raw: sum / count, mvV: sumsMvV == null ? null : mvSum / count);
   }
 
-  /// Exact raw-space (min, max) of channel [ch] over `[start, end)` (clamped to
-  /// retention), via the bucket fast path. Null when the window holds no
-  /// sample. Gap samples contribute held values (they can't extend the range).
+  /// Exact raw-space (min, max) of channel [ch] over `[start, end)`, clamped
+  /// to retention. Missing samples are not observations: a fully gapped
+  /// window returns null, and a held value from before a gap cannot import a
+  /// peak that predates the window. Normal windows retain the bucket fast
+  /// path; windows touching gaps scan exact samples.
   (double, double)? windowedRawExtremes(int ch, int start, int end) {
     final (s, e) = clampToRetained(start, end);
     if (s >= e) return null;
+    if (gaps.rangesIn(s, e).isNotEmpty) {
+      var min = double.infinity;
+      var max = double.negativeInfinity;
+      for (var i = s; i < e; i++) {
+        final raw = rawValueAt(ch, i);
+        if (raw.isNaN) continue;
+        if (raw < min) min = raw;
+        if (raw > max) max = raw;
+      }
+      return min.isFinite ? (min, max) : null;
+    }
     return windowedExtremes(
       valueBucketsFor(ch),
       s,

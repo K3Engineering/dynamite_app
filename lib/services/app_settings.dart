@@ -4,6 +4,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/device_profile.dart';
 import '../models/display_unit.dart';
 
+enum LiveReadoutLayout {
+  columns,
+  strips,
+  badges;
+
+  static LiveReadoutLayout fromName(String? name) =>
+      LiveReadoutLayout.values.firstWhere(
+        (layout) => layout.name == name,
+        orElse: () => LiveReadoutLayout.columns,
+      );
+}
+
 /// Application-wide settings, persisted via SharedPreferences.
 ///
 /// Deliberately NOT here: channel labels (gone — row titles come from the
@@ -23,7 +35,11 @@ class AppSettings extends ChangeNotifier {
       _activeChannels = active.map((s) => s == 'true').toList();
     }
 
+    _liveReadoutLayout = LiveReadoutLayout.fromName(
+      _prefs.getString(_keyLiveReadoutLayout),
+    );
     _liveConfidenceDimming = _prefs.getBool(_keyLiveConfidenceDimming) ?? false;
+    _livePeakToPeak = _prefs.getBool(_keyLivePeakToPeak) ?? false;
 
     _wakelockEnabled = _prefs.getBool(_keyWakelock) ?? false;
 
@@ -34,7 +50,9 @@ class AppSettings extends ChangeNotifier {
   static const String _keyActiveChannels = 'active_channels';
   static const String _keyWakelock = 'wakelock_enabled';
   static const String _keyDebugLiveValues = 'debug_live_values';
+  static const String _keyLiveReadoutLayout = 'live_readout_layout';
   static const String _keyLiveConfidenceDimming = 'live_confidence_dimming';
+  static const String _keyLivePeakToPeak = 'live_peak_to_peak';
 
   final SharedPreferences _prefs;
 
@@ -57,12 +75,19 @@ class AppSettings extends ChangeNotifier {
   bool _wakelockEnabled = false;
   bool get wakelockEnabled => _wakelockEnabled;
 
-  /// Whether the live view shows the debug-only "AC RMS" stat row.
+  /// Whether the live view shows the noise statistic (RMS by default).
   bool _showDebugLiveValues = false;
   bool get showDebugLiveValues => _showDebugLiveValues;
 
+  LiveReadoutLayout _liveReadoutLayout = LiveReadoutLayout.columns;
+  LiveReadoutLayout get liveReadoutLayout => _liveReadoutLayout;
+
   bool _liveConfidenceDimming = false;
   bool get liveConfidenceDimming => _liveConfidenceDimming;
+
+  // False selects AC RMS; true selects peak-to-peak.
+  bool _livePeakToPeak = false;
+  bool get livePeakToPeak => _livePeakToPeak;
 
   Future<void> setDisplayUnit(DisplayUnit unit) async {
     _displayUnit = unit;
@@ -91,9 +116,21 @@ class AppSettings extends ChangeNotifier {
     await _prefs.setBool(_keyDebugLiveValues, enabled);
   }
 
+  Future<void> setLiveReadoutLayout(LiveReadoutLayout layout) async {
+    _liveReadoutLayout = layout;
+    notifyListeners();
+    await _prefs.setString(_keyLiveReadoutLayout, layout.name);
+  }
+
   Future<void> setLiveConfidenceDimming(bool enabled) async {
     _liveConfidenceDimming = enabled;
     notifyListeners();
     await _prefs.setBool(_keyLiveConfidenceDimming, enabled);
+  }
+
+  Future<void> setLivePeakToPeak(bool enabled) async {
+    _livePeakToPeak = enabled;
+    notifyListeners();
+    await _prefs.setBool(_keyLivePeakToPeak, enabled);
   }
 }

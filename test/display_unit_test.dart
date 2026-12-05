@@ -118,6 +118,70 @@ void main() {
     });
   });
 
+  group('noise formatting', () {
+    test('all channels share the rung selected by the largest magnitude', () {
+      final rung = DisplayUnit.mV.noiseRungFor([0.0004, null, -0.4, 0.002]);
+      expect(rung.symbol, 'µV');
+      expect(DisplayUnit.mV.formatNoiseValue(-0.4, rung), '-400');
+      expect(DisplayUnit.mV.formatNoiseValue(0.002, rung), '2.0');
+    });
+
+    test('empty, zero, and invalid magnitudes use the finest rung', () {
+      expect(DisplayUnit.mV.noiseRungFor([]).symbol, 'nV');
+      expect(DisplayUnit.mV.noiseRungFor([null, 0, -0.0]).symbol, 'nV');
+      expect(
+        DisplayUnit.mV.noiseRungFor([
+          double.nan,
+          double.infinity,
+          double.negativeInfinity,
+        ]).symbol,
+        'nV',
+      );
+    });
+
+    test(
+      'valid magnitudes still select a rung when invalid ones are present',
+      () {
+        expect(
+          DisplayUnit.mV.noiseRungFor([
+            double.nan,
+            0.4,
+            double.infinity,
+          ]).symbol,
+          'µV',
+        );
+      },
+    );
+
+    test('uses tenths below ten and whole rung units otherwise', () {
+      const rung = (factor: 1e-3, symbol: 'µV');
+      expect(DisplayUnit.mV.formatNoiseValue(0.00494, rung), '4.9');
+      expect(DisplayUnit.mV.formatNoiseValue(0.01, rung), '10');
+      expect(DisplayUnit.mV.formatNoiseValue(0.01496, rung), '15');
+      expect(DisplayUnit.mV.formatNoiseValue(-0.00494, rung), '-4.9');
+    });
+
+    test('keeps the selected precision when rounding rolls over', () {
+      const rung = (factor: 1e-3, symbol: 'µV');
+      expect(DisplayUnit.mV.formatNoiseValue(0.00996, rung), '10.0');
+      expect(DisplayUnit.mV.formatNoiseValue(0.09996, rung), '100');
+      expect(
+        DisplayUnit.raw.formatNoiseValue(
+          9.96,
+          DisplayUnit.raw.axisLadder.single,
+        ),
+        '10.0',
+      );
+      expect(
+        DisplayUnit.raw.formatNoiseValue(
+          1e12,
+          DisplayUnit.raw.axisLadder.single,
+        ),
+        '1000000000000',
+      );
+    });
+  });
+
   group('axisRung', () {
     String sym(DisplayUnit u, double maxMag) => u.axisRung(maxMag).symbol;
 
