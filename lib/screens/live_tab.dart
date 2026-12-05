@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import '../services/app_settings.dart';
 import '../models/board_calibration.dart';
 import '../models/channel_limits.dart';
+import '../models/channel_readout.dart';
 import '../models/display_unit.dart';
 
 import '../models/bt_scan.dart';
@@ -205,6 +206,7 @@ class _LiveTabState extends State<LiveTab> {
                       ctrl: _graphCtrl,
                       unit: unit,
                       showDerivative: showDerivative,
+                      paused: monitorPause.paused,
                       healthListenable: healthListenable,
                     ),
                     Expanded(
@@ -239,6 +241,7 @@ class _LiveTabState extends State<LiveTab> {
               isRecording: recording.sessionInProgress,
               sessionStartTime: recording.sessionStartTime,
               isPaused: monitorPause.paused,
+              activeChannels: settings.activeChannels,
               onToggleRecord: _onToggleRecord,
               onTogglePause: _onTogglePause,
               onTare: _onTare,
@@ -455,17 +458,18 @@ class _ConnectedRssiIndicator extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 @visibleForTesting
-class LiveStats extends StatelessWidget {
+class LiveStats extends StatefulWidget {
   final AppSettings settings;
   final RigState rig;
   final DataHub hub;
 
-  /// The graph viewport; the Peak row reports the max over this window.
+  /// The graph viewport; every parked-window statistic reports this range.
   final GraphController ctrl;
 
   /// The unit the instrument draws in, resolved by [LiveTab].
   final DisplayUnit unit;
   final bool showDerivative;
+  final bool paused;
 
   /// The feed-health classification; when nothing decodable arrives, values
   /// gray out like a gap.
@@ -479,136 +483,179 @@ class LiveStats extends StatelessWidget {
     required this.ctrl,
     required this.unit,
     this.showDerivative = false,
+    this.paused = false,
     required this.healthListenable,
   });
 
   @override
+  State<LiveStats> createState() => _LiveStatsState();
+}
+
+class _LiveStatsState extends State<LiveStats> {
+  static const Duration _period = Duration(milliseconds: 200);
+
+  Timer? _timer;
+  late DateTime _lastUpdate;
+  bool _dirty = false;
+  FeedHealth? _health;
+  ReadoutSnapshot? _readout;
+  List<bool> _clipped = List.filled(kAdcChannelCount, false);
+
+  @override
+  void initState() {
+    super.initState();
+    _health = widget.healthListenable.value;
+    widget.hub.addListener(_invalidate);
+    // Viewport gestures must track their frame, not the next packet tick.
+    widget.ctrl.addListener(_update);
+    widget.healthListenable.addListener(_healthChanged);
+    _lastUpdate = DateTime.now();
+    _update();
+  }
+
+  @override
+  void didUpdateWidget(LiveStats oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.hub != widget.hub) {
+      oldWidget.hub.removeListener(_invalidate);
+      widget.hub.addListener(_invalidate);
+    }
+    if (oldWidget.ctrl != widget.ctrl) {
+      oldWidget.ctrl.removeListener(_update);
+      widget.ctrl.addListener(_update);
+    }
+    if (oldWidget.healthListenable != widget.healthListenable) {
+      oldWidget.healthListenable.removeListener(_healthChanged);
+      widget.healthListenable.addListener(_healthChanged);
+      _health = widget.healthListenable.value;
+    }
+    // Unit, tare/calibration, layout and precision changes are configuration,
+    // not stream traffic: show them without waiting up to one readout period.
+    _update();
+  }
+
+  void _healthChanged() {
+    _health = widget.healthListenable.value;
+    _invalidate();
+  }
+
+  void _invalidate() {
+    _dirty = true;
+    if (_timer != null) return;
+    final wait = _period - DateTime.now().difference(_lastUpdate);
+    if (wait <= Duration.zero) {
+      _update();
+    } else {
+      _timer = Timer(wait, () {
+        _timer = null;
+        if (_dirty) _update();
+      });
+    }
+  }
+
+  void _update() {
+    _timer?.cancel();
+    _timer = null;
+    final hub = widget.hub;
+    final (start, end) = widget.ctrl.effectiveRange(
+      hub.totalSamples,
+      hub.oldestSample,
+      generation: hub.dataGeneration,
+    );
+    _readout = computeReadout(
+      hub,
+      start: start,
+      end: end,
+      followingLiveEdge:
+          !widget.paused && widget.ctrl.isLive && hub.totalSamples > 0,
+      unit: widget.unit,
+      activeChannels: widget.settings.activeChannels,
+      noiseMetric: widget.settings.livePeakToPeak ? .peakToPeak : .rms,
+      includeDerivative: widget.showDerivative,
+    );
+    _clipped = [
+      for (int i = 0; i < kAdcChannelCount; i++) _railHitRecently(hub, i),
+    ];
+    _dirty = false;
+    _lastUpdate = DateTime.now();
+    if (mounted) setState(() {});
+  }
+
+  /// A 5 Hz readout cannot recover a one-packet rail hit by polling only the
+  /// latest sample. Look back over real samples from the last 800 ms instead.
+  bool _railHitRecently(DataHub hub, int ch) {
+    final extras = hub.windowedRawExtremes(
+      ch,
+      hub.totalSamples - (hub.sampleRateHz * 0.8).round(),
+      hub.totalSamples,
+    );
+    return extras != null &&
+        (ChannelLimits.isClipped(extras.$1.toInt()) ||
+            ChannelLimits.isClipped(extras.$2.toInt()));
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    widget.hub.removeListener(_invalidate);
+    widget.ctrl.removeListener(_update);
+    widget.healthListenable.removeListener(_healthChanged);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<FeedHealth?>(
-      valueListenable: healthListenable,
-      builder: (context, health, _) => ListenableBuilder(
-        listenable: Listenable.merge([hub, ctrl]),
-        builder: (context, _) {
-          // A force view shows '—' for an active channel with no cell; point at
-          // the fix once.
-          final anyUnassigned =
-              unit.isForce &&
-              settings.activeChannelIndices.any(
-                (i) => hub.calibrationFor(i).loadCell == null,
-              );
-
-          // A live gap or no data flowing grays values out as stale.
-          final stale = hub.liveEdgeIsGap || (health?.noDataFlowing ?? false);
-
-          final hasData = hub.totalSamples > 0;
-          final clipped = [
-            for (int i = 0; i < kAdcChannelCount; i++)
-              hasData && ChannelLimits.isClipped(hub.currentRawFor(i)),
-          ];
-
-          final (viewStart, viewEnd) = ctrl.effectiveRange(
-            hub.totalSamples,
-            hub.oldestSample,
-            generation: hub.dataGeneration,
-          );
-
-          return Column(
-            children: [
-              ChannelStatsTable(
-                labels: rig.channelTitles,
-                activeChannels: settings.activeChannels,
-                onToggleChannel: (i) =>
-                    settings.setChannelActive(i, !settings.activeChannels[i]),
-                unit: unit,
-                clipped: clipped,
-                rows: [
-                  ChannelStatsRow(
-                    label: 'Live',
-                    values: [
-                      for (int i = 0; i < kAdcChannelCount; i++)
-                        hub.currentValue(i, unit),
-                    ],
-                    emphasized: true,
-                    stale: stale,
-                  ),
-                  ChannelStatsRow(
-                    label: 'Peak',
-                    values: [
-                      for (int i = 0; i < kAdcChannelCount; i++)
-                        hub.peakValue(i, unit, start: viewStart, end: viewEnd),
-                    ],
-                  ),
-                  ChannelStatsRow(
-                    label: 'Tare offset',
-                    values: [
-                      for (int i = 0; i < kAdcChannelCount; i++)
-                        hub.tareOffset(i, unit),
-                    ],
-                  ),
-                  if (settings.showDebugLiveValues) ...[
-                    ChannelStatsRow(
-                      label: 'AC RMS (4 s)',
-                      // Sigma about the trailing 4-second mean, in raw space,
-                      // through the diff map. A real load step in the window
-                      // reads as noise: a wiggle meter, not a spec.
-                      values: [
-                        for (int i = 0; i < kAdcChannelCount; i++)
-                          switch (hub.windowedStdDev(
-                            i,
-                            hub.totalSamples - 4 * hub.sampleRateHz,
-                            hub.totalSamples,
-                          )) {
-                            final sigma? =>
-                              hub.converterFor(i).diffMap(unit)?.call(sigma),
-                            null => null,
-                          },
-                      ],
-                      stale: stale,
-                    ),
-                  ],
-                  if (showDerivative)
-                    ChannelStatsRow(
-                      label: 'dF/dt',
-                      values: [
-                        for (int i = 0; i < kAdcChannelCount; i++)
-                          hub.currentDerivative(i, unit),
-                      ],
-                      stale: stale,
-                    ),
-                ],
-              ),
-              if (anyUnassigned)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 4),
-                  child: Text(
-                    '— no load cell assigned (Settings › Load cells)',
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              // Say why converted units show '—', once.
-              if (switch (hub.boardCalibration) {
-                    UnprovisionedBoardCalibration() =>
-                      'no board data — unit not provisioned',
-                    InvalidBoardCalibration() => 'board data invalid',
-                    _ => null,
-                  }
-                  case final notice?)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 4),
-                  child: Text(
-                    '— $notice — raw counts only',
-                    style: Theme.of(context).textTheme.labelSmall
-                        ?.copyWith(color: Theme.of(context).colorScheme.error),
-                  ),
-                ),
-            ],
-          );
-        },
-      ),
+    final unit = widget.unit;
+    final hub = widget.hub;
+    final settings = widget.settings;
+    final anyUnassigned =
+        unit.isForce &&
+        settings.activeChannelIndices.any(
+          (i) => hub.calibrationFor(i).loadCell == null,
+        );
+    final notice = switch (hub.boardCalibration) {
+      UnprovisionedBoardCalibration() => 'no board data — unit not provisioned',
+      InvalidBoardCalibration() => 'board data invalid',
+      _ => null,
+    };
+    return Column(
+      children: [
+        ChannelStatsTable(
+          labels: widget.rig.channelTitles,
+          activeChannels: settings.activeChannels,
+          onToggleChannel: (i) =>
+              settings.setChannelActive(i, !settings.activeChannels[i]),
+          snapshot: _readout!,
+          layout: settings.liveReadoutLayout,
+          confidenceDimming: settings.liveConfidenceDimming,
+          stale: hub.liveEdgeIsGap || (_health?.noDataFlowing ?? false),
+          showNoise: settings.showDebugLiveValues,
+          onToggleNoise: (metric) =>
+              settings.setLivePeakToPeak(metric == .peakToPeak),
+          clipped: _clipped,
+        ),
+        if (hub.liveEdgeIsGap || (_health?.noDataFlowing ?? false))
+          Text('Waiting for fresh samples', style: _noticeStyle(context)),
+        if (anyUnassigned)
+          Text(
+            '— no load cell assigned (Settings › Load cells)',
+            style: _noticeStyle(context),
+          ),
+        if (notice != null)
+          Text(
+            '— $notice — raw counts only',
+            style: _noticeStyle(context, error: true),
+          ),
+      ],
     );
   }
+
+  TextStyle? _noticeStyle(BuildContext context, {bool error = false}) =>
+      Theme.of(context).textTheme.labelSmall?.copyWith(
+        color: error
+            ? Theme.of(context).colorScheme.error
+            : Theme.of(context).colorScheme.onSurfaceVariant,
+      );
 }
 
 // ---------------------------------------------------------------------------
@@ -714,6 +761,9 @@ class ActionButtons extends StatelessWidget {
   /// buffer is frozen (see `MonitorPause`).
   final bool isPaused;
 
+  /// Which channels are part of the current rig/readout; matches [TareSheet].
+  final List<bool> activeChannels;
+
   final VoidCallback onToggleRecord;
   final VoidCallback onTogglePause;
   final VoidCallback onTare;
@@ -729,6 +779,7 @@ class ActionButtons extends StatelessWidget {
     required this.onTogglePause,
     required this.onTare,
     required this.onTareSettings,
+    this.activeChannels = const [true, true, true, true],
     this.sessionStartTime,
   });
 
@@ -737,6 +788,15 @@ class ActionButtons extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final status = Theme.of(context).extension<StatusColors>()!;
     final taring = context.select<DataHub, bool>((h) => h.taring);
+    // Tare remains momentary in both modes, avoiding the muscle-memory trap
+    // of a TARE/UNTARE two-mode button. The options control fills when an
+    // active channel is tared; its sheet owns inspection and reset of those.
+    context.select<DataHub, int>((h) => h.tareVersion);
+    final offsets = context.read<DataHub>().tare;
+    final anyTared = [
+      for (int ch = 0; ch < activeChannels.length; ch++)
+        if (activeChannels[ch] && offsets[ch] != null) ch,
+    ].isNotEmpty;
     final startTime = sessionStartTime;
     // Pause and recording are mutually exclusive: either discards data a
     // session promised to keep. The disabled state (not a snackbar) is the
@@ -799,7 +859,11 @@ class ActionButtons extends StatelessWidget {
                 excludeFromSemantics: true,
                 child: OutlinedButton(
                   onPressed: isRecording || isPaused ? null : onTareSettings,
-                  style: OutlinedButton.styleFrom(shape: _splitRight),
+                  style: OutlinedButton.styleFrom(
+                    shape: _splitRight,
+                    backgroundColor: anyTared ? cs.primaryContainer : null,
+                    foregroundColor: anyTared ? cs.onPrimaryContainer : null,
+                  ),
                   child: const Icon(Icons.tune, semanticLabel: 'Tare options'),
                 ),
               ),

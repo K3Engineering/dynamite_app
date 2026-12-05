@@ -23,7 +23,7 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     final hub = DataHub();
     // 1000 samples: 900 over the first half, 700 over the second. The live
-    // reading (last sample) is 700; the full-view peak is 900.
+    // reading (trailing mean) is 700; the full-view peak is 900.
     final frame = Int32List(kAdcChannelCount);
     for (int i = 0; i < 1000; i++) {
       frame.fillRange(0, kAdcChannelCount, i < 500 ? 900 : 700);
@@ -78,7 +78,12 @@ void main() {
     );
     await tester.pump();
     expect(ctrl.isLive, isFalse);
-    expect(find.text('+900'), findsNWidgets(kAdcChannelCount));
-    expect(find.text('+700'), findsNWidgets(kAdcChannelCount));
+    // Parked mode shows the visible-window mean as well as its peak; this
+    // first-half-only window contains none of the trailing 700-count samples.
+    expect(find.text('+900'), findsNWidgets(kAdcChannelCount * 2));
+    expect(find.text('+700'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
   });
 }

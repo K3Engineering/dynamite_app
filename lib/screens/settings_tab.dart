@@ -140,6 +140,49 @@ class _SettingsTabState extends State<SettingsTab> {
               ),
               const SizedBox(height: 16),
 
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Live tab stats layout'),
+                subtitle: const Text(
+                  'Channel layout; values update as a 200 ms mean.',
+                ),
+                trailing: SizedBox(
+                  width: 170,
+                  child: DropdownButtonFormField<LiveReadoutLayout>(
+                    initialValue: settings.liveReadoutLayout,
+                    isDense: true,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Live readout layout',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: [
+                      for (final layout in LiveReadoutLayout.values)
+                        DropdownMenuItem(
+                          value: layout,
+                          child: Text(_liveReadoutLayoutLabel(layout)),
+                        ),
+                    ],
+                    onChanged: (layout) {
+                      if (layout == null) return;
+                      unawaited(settings.setLiveReadoutLayout(layout));
+                    },
+                  ),
+                ),
+              ),
+
+              SwitchListTile(
+                title: const Text('Readout precision'),
+                subtitle: Text(
+                  settings.liveConfidenceDimming
+                      ? 'Dim uncertain digits in the 200 ms mean readout.'
+                      : 'Standard precision for the 200 ms mean readout.',
+                ),
+                value: settings.liveConfidenceDimming,
+                onChanged: settings.setLiveConfidenceDimming,
+                contentPadding: EdgeInsets.zero,
+              ),
+
               SwitchListTile(
                 title: const Text('Keep screen awake'),
                 subtitle: const Text(
@@ -153,7 +196,7 @@ class _SettingsTabState extends State<SettingsTab> {
               SwitchListTile(
                 title: const Text('Show debug values in Live view'),
                 subtitle: const Text(
-                  'Adds a per-channel AC RMS row to the live view.',
+                  'Adds a tappable per-channel RMS / peak-to-peak readout.',
                 ),
                 value: settings.showDebugLiveValues,
                 onChanged: settings.setShowDebugLiveValues,
@@ -483,6 +526,12 @@ class _DeviceNameEditorState extends State<_DeviceNameEditor> {
     );
   }
 }
+
+String _liveReadoutLayoutLabel(LiveReadoutLayout layout) => switch (layout) {
+  .columns => 'Columns',
+  .strips => 'Channel strips',
+  .badges => 'Badges',
+};
 
 /// One unit family's row in the display-units picker.
 class _UnitGroup extends StatelessWidget {

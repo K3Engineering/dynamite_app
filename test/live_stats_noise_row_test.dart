@@ -53,7 +53,7 @@ void main() {
     );
     await pumpStats();
 
-    expect(find.text('AC RMS (4 s)'), findsNothing);
+    expect(find.text('RMS (Raw)'), findsNothing);
     expect(find.text('+100'), findsNWidgets(kAdcChannelCount)); // Peak only
 
     // AppSettings has no listener in this harness: re-pump so the row gate
@@ -61,7 +61,12 @@ void main() {
     await settings.setShowDebugLiveValues(true);
     await pumpStats();
 
-    expect(find.text('AC RMS (4 s)'), findsOneWidget);
-    expect(find.text('+100'), findsNWidgets(kAdcChannelCount * 2));
+    expect(find.text('RMS (Raw)'), findsOneWidget);
+    expect(find.text('+100'), findsNWidgets(kAdcChannelCount)); // Peak only
+    // Noise shares one unsigned axis rung across channels (no forced '+').
+    expect(find.text('100'), findsNWidgets(kAdcChannelCount));
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
   });
 }

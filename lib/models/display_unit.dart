@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:meta/meta.dart';
+
 import 'channel_calibration.dart';
 
 /// One rung of a unit's SI-prefix axis ladder: [factor] base units equal one
@@ -12,6 +14,14 @@ typedef AxisRung = ({double factor, String symbol});
 typedef UnitAvailability = ({
   bool boardHasNominals,
   bool anyChannelHasLoadCell,
+});
+
+/// A formatted signed value and the number of trailing fractional digits the
+/// view should de-emphasize.
+@immutable
+class const DisplayReading({
+  required final String text,
+  required final int uncertainDigits,
 });
 
 /// Resolve availability for [calibrations]. Board data is all-or-nothing per
@@ -159,22 +169,53 @@ enum DisplayUnit {
     DisplayUnit.raw,
   ].firstWhere((u) => u.isAvailable(availability));
 
-  /// Format a [value] (already in this unit) with an explicit sign, and a
-  /// trailing [suffix] when given (e.g. the unit symbol).
-  String _formatValue(double value, String suffix) {
+  /// Select one noise-axis rung for all channels from their largest finite
+  /// absolute magnitude. Empty and all-zero input use the finest rung.
+  AxisRung noiseRungFor(Iterable<double?> magnitudes) {
+    var maxMagnitude = 0.0;
+    for (final magnitude in magnitudes) {
+      if (magnitude != null && magnitude.isFinite) {
+        maxMagnitude = math.max(maxMagnitude, magnitude.abs());
+      }
+    }
+    return axisRung(maxMagnitude);
+  }
+
+  /// Format noise in [rung] units without adding a positive sign.
+  String formatNoiseValue(double value, AxisRung rung) {
+    final scaled = value / rung.factor;
+    return scaled.toStringAsFixed(scaled.abs() < 10 ? 1 : 0);
+  }
+
+  /// Format a [value] already in this unit. [sigma] is the standard error in
+  /// the same unit; digits below its two-sigma width are marked uncertain.
+  DisplayReading reading(
+    double value, {
+    double? sigma,
+    bool dimConfidence = true,
+  }) {
     final sign = value < 0 ? '-' : '+';
     final decimals = switch (this) {
       .raw => 0,
       .mV || .mVv => 4,
       _ => 3,
     };
-    final numStr = value.abs().toStringAsFixed(decimals);
-    return suffix.isEmpty ? '$sign$numStr' : '$sign$numStr $suffix';
+    var uncertainDigits = 0;
+    if (dimConfidence && sigma != null && sigma.isFinite && sigma > 0) {
+      final uncertainty = 2 * sigma;
+      for (var place = 1; place <= decimals; place++) {
+        if (math.pow(10, -place) < uncertainty) uncertainDigits++;
+      }
+    }
+    return DisplayReading(
+      text: '$sign${value.abs().toStringAsFixed(decimals)}',
+      uncertainDigits: uncertainDigits,
+    );
   }
 
   /// Like [format], without the unit suffix.
-  String formatValueOnly(double value) => _formatValue(value, '');
+  String formatValueOnly(double value) => reading(value).text;
 
   /// Format [value] (already in this unit) with the unit symbol.
-  String format(double value) => _formatValue(value, symbol);
+  String format(double value) => '${reading(value).text} $symbol';
 }

@@ -29,6 +29,7 @@ void main() {
     bool isRecording = false,
     bool isPaused = false,
     DateTime? sessionStartTime,
+    List<bool> activeChannels = const [true, true, true, true],
     VoidCallback? onToggleRecord,
     VoidCallback? onTogglePause,
     VoidCallback? onTare,
@@ -42,6 +43,7 @@ void main() {
             body: ActionButtons(
               isRecording: isRecording,
               isPaused: isPaused,
+              activeChannels: activeChannels,
               sessionStartTime: sessionStartTime,
               onToggleRecord: onToggleRecord ?? () {},
               onTogglePause: onTogglePause ?? () {},
@@ -157,6 +159,51 @@ void main() {
     );
     expect(find.text('00:00'), findsOneWidget);
     expect(find.text('Recording'), findsNothing);
+  });
+
+  testWidgets('tare options marks an active net offset without changing TARE', (
+    tester,
+  ) async {
+    final hub = DataHub();
+    await pumpButtons(tester, hub: hub);
+    final options = find.byType(OutlinedButton).at(1);
+    expect(
+      tester.widget<OutlinedButton>(options).style?.backgroundColor,
+      isNull,
+    );
+
+    hub.setTareOffset(0, 100);
+    await tester.pump();
+    final cs = Theme.of(tester.element(options)).colorScheme;
+    expect(
+      tester
+          .widget<OutlinedButton>(options)
+          .style
+          ?.backgroundColor
+          ?.resolve({}),
+      cs.primaryContainer,
+    );
+    expect(find.text('TARE'), findsOneWidget);
+    expect(find.text('UNTARE'), findsNothing);
+  });
+
+  testWidgets('a tared hidden channel does not mark tare options', (
+    tester,
+  ) async {
+    final hub = DataHub()..setTareOffset(0, 100);
+    await pumpButtons(
+      tester,
+      hub: hub,
+      activeChannels: const [false, true, true, true],
+    );
+
+    expect(
+      tester
+          .widget<OutlinedButton>(find.byType(OutlinedButton).at(1))
+          .style
+          ?.backgroundColor,
+      isNull,
+    );
   });
 
   testWidgets('the tare options button carries its name on the tappable node', (

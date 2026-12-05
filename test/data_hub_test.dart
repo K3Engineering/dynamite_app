@@ -170,13 +170,13 @@ void main() {
       expect(hub.peakValue(0, DisplayUnit.raw, start: 0, end: 237), 7000);
     });
 
-    test('held values inside a gap count toward the window peak', () {
+    test('held values inside a gap do not count toward the window peak', () {
       final hub = DataHub();
       feed(hub, frameOf(100), 100);
       hub.addDroppedFrames(50); // samples 100..149 held at 100
       feed(hub, frameOf(50), 100);
-      // Same rule as the envelope rendering: gaps hold real stored values.
-      expect(hub.peakValue(0, DisplayUnit.raw, start: 100, end: 150), 100);
+      expect(hub.rawAt(0, 100), 100); // Retained for envelope rendering.
+      expect(hub.peakValue(0, DisplayUnit.raw, start: 100, end: 150), isNull);
       expect(hub.peakValue(0, DisplayUnit.raw, start: 150, end: 250), 50);
     });
 
@@ -235,7 +235,6 @@ void main() {
         expect(hub.gaps.contains(dropStart), isTrue);
         expect(hub.gaps.contains(dropStart + DataHub.maxDataSz - 1), isTrue);
         expect(hub.gaps.contains(dropStart + DataHub.maxDataSz), isFalse);
-        // The retained window is entirely held (gap) time at the held value.
         expect(hub.oldestSample, dropStart);
         expect(
           hub.peakValue(
@@ -244,7 +243,7 @@ void main() {
             start: hub.oldestSample,
             end: hub.totalSamples,
           ),
-          1000000,
+          isNull,
         );
         // Bucket bookkeeping kept pace with the timeline.
         expect(hub.valueBucketsFor(0).samples, hub.totalSamples);

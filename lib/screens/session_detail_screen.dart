@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import '../models/app_meta.dart';
 import '../models/session_catalog.dart';
 import '../services/app_settings.dart';
+import '../models/channel_readout.dart';
 import '../models/display_unit.dart';
 import '../models/session_summary.dart';
 import '../services/csv_export.dart';
@@ -166,56 +167,63 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
         crossAxisAlignment: .stretch,
         children: [
           if (session.interrupted) const _InterruptedBanner(),
-          // Channel header (same tappable table as the live view; toggles
-          // this session's per-session channel visibility).
-          ChannelStatsTable(
-            labels: channelLabels,
-            activeChannels: visibleChannels,
-            onToggleChannel: (index) => unawaited(
-              SessionStore.instance
-                  .toggleVisibleChannel(session.id, index)
-                  .catchError(_showActionError),
-            ),
-            unit: unit,
-            rows: [
-              ChannelStatsRow(
-                label: 'Peak',
-                emphasized: true,
-                values: [
-                  for (int ch = 0; ch < data.channels.length; ch++)
-                    switch (data.channelExtremes(ch)?.$2) {
-                      final max? => data.converterFor(ch).net(unit, max),
-                      null => null,
-                    },
-                ],
-              ),
-              // The amount the session's frozen tare zeroed out (gross at
-              // the tare point; 0 for a channel recorded without a tare).
-              ChannelStatsRow(
-                label: 'Tare offset',
-                values: [
-                  for (int ch = 0; ch < data.channels.length; ch++)
-                    data.converterFor(ch).tareOffset(unit),
-                ],
-              ),
-            ],
-          ),
-
-          SizedBox(
-            height: 332,
-            child: Padding(
-              padding: const EdgeInsets.all(8.0),
-              child: GraphWorkspace(
-                data: data,
-                ctrl: _graphCtrl,
+          // Replay shares live's statistical window and presentation: pan or
+          // zoom the plot and all three readouts summarize exactly that slice.
+          ListenableBuilder(
+            listenable: _graphCtrl,
+            builder: (context, _) {
+              final (start, end) = _graphCtrl.effectiveRange(
+                data.totalSamples,
+                data.oldestSample,
+                generation: data.dataGeneration,
+              );
+              final snapshot = computeReadout(
+                data,
+                start: start,
+                end: end,
+                followingLiveEdge: false,
                 unit: unit,
-                activeChannels: [
-                  for (int i = 0; i < visibleChannels.length; i++)
-                    if (visibleChannels[i]) i,
+                activeChannels: visibleChannels,
+                noiseMetric: settings.livePeakToPeak ? .peakToPeak : .rms,
+                includeDerivative: _showDerivative,
+              );
+              return Column(
+                children: [
+                  ChannelStatsTable(
+                    labels: channelLabels,
+                    activeChannels: visibleChannels,
+                    onToggleChannel: (index) => unawaited(
+                      SessionStore.instance
+                          .toggleVisibleChannel(session.id, index)
+                          .catchError(_showActionError),
+                    ),
+                    snapshot: snapshot,
+                    layout: settings.liveReadoutLayout,
+                    confidenceDimming: settings.liveConfidenceDimming,
+                    stale: false,
+                    showNoise: true,
+                    onToggleNoise: (metric) =>
+                        settings.setLivePeakToPeak(metric == .peakToPeak),
+                  ),
+                  SizedBox(
+                    height: 332,
+                    child: Padding(
+                      padding: const EdgeInsets.all(8.0),
+                      child: GraphWorkspace(
+                        data: data,
+                        ctrl: _graphCtrl,
+                        unit: unit,
+                        activeChannels: [
+                          for (int i = 0; i < visibleChannels.length; i++)
+                            if (visibleChannels[i]) i,
+                        ],
+                        showDerivative: _showDerivative,
+                      ),
+                    ),
+                  ),
                 ],
-                showDerivative: _showDerivative,
-              ),
-            ),
+              );
+            },
           ),
 
           GraphViewControls(
@@ -249,6 +257,13 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
                   value: '${session.sampleRate} Hz',
                 ),
                 _StatRow(label: 'Samples', value: '${data.sampleCount}'),
+                _StatRow(
+                  label: 'Tare offset',
+                  value: [
+                    for (int ch = 0; ch < data.channels.length; ch++)
+                      '${channelLabels[ch]}: ${_formatTare(data, ch, unit)}',
+                  ].join('\n'),
+                ),
               ],
             ),
           ),
@@ -471,6 +486,11 @@ class _InterruptedBanner extends StatelessWidget {
   }
 }
 
+String _formatTare(SessionData data, int ch, DisplayUnit unit) {
+  final offset = data.converterFor(ch).tareOffset(unit);
+  return offset == null ? '—' : unit.format(offset);
+}
+
 // -- Load state --
 
 /// Load state for the session's sample data: still loading, failed, or ready.
@@ -510,7 +530,13 @@ class _StatRow extends StatelessWidget {
         mainAxisAlignment: .spaceBetween,
         children: [
           Text(label, style: Theme.of(context).textTheme.bodyMedium),
-          Text(value, style: const TextStyle(fontWeight: FontWeight.w500)),
+          Expanded(
+            child: Text(
+              value,
+              textAlign: .right,
+              style: const TextStyle(fontWeight: .w500),
+            ),
+          ),
         ],
       ),
     );
