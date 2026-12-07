@@ -106,69 +106,83 @@ class ChannelStatsTable extends StatelessWidget {
                 children: [
                   const SizedBox.shrink(), // Empty top-left corner
                   for (int i = 0; i < channelCount; i++)
-                    Padding(
-                      padding: const EdgeInsets.only(
-                        bottom: 4,
-                        left: 4,
-                        right: 4,
-                      ),
-                      child: Row(
-                        mainAxisAlignment: .end,
-                        children: [
-                          // Fixed-width slot so the label never reflows;
-                          // outside the toggle so a tap shows the tooltip.
-                          SizedBox(
-                            width: 20,
-                            height: 16,
-                            child: _statusIcon(
-                              clipped: clipped?[i] ?? false,
-                              active: activeChannels[i],
-                              channel: i,
-                            ),
-                          ),
-                          Flexible(
-                            child: _TappableChannelCell(
-                              channel: i,
-                              active: activeChannels[i],
-                              onTap: () => onToggleChannel(i),
-                              child: Text(
-                                labels[i],
-                                textAlign: .right,
-                                style: Theme.of(context).textTheme.labelSmall
-                                    ?.copyWith(
-                                      color: activeChannels[i]
-                                          ? getChannelColor(i)
-                                          : staleColor.withValues(alpha: 0.5),
+                    Tooltip(
+                      message:
+                          '${activeChannels[i] ? 'Hide' : 'Show'} ${rigSlotTitle(i)}',
+                      child: _TappableChannelCell(
+                        key: ValueKey('channel-stats-header-$i'),
+                        channel: i,
+                        active: activeChannels[i],
+                        onTap: () => onToggleChannel(i),
+                        child: Column(
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                bottom: 4,
+                                left: 4,
+                                right: 4,
+                              ),
+                              child: Row(
+                                mainAxisAlignment: .end,
+                                children: [
+                                  SizedBox(
+                                    width: 20,
+                                    height: 16,
+                                    child: Icon(
+                                      activeChannels[i]
+                                          ? Icons.visibility_outlined
+                                          : Icons.visibility_off_outlined,
+                                      size: 14,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurfaceVariant,
                                     ),
-                                maxLines: 1,
-                                overflow: .ellipsis,
+                                  ),
+                                  // Fixed-width slot so the label never reflows.
+                                  SizedBox(
+                                    width: 20,
+                                    height: 16,
+                                    child: _statusIcon(
+                                      clipped: clipped?[i] ?? false,
+                                      active: activeChannels[i],
+                                      channel: i,
+                                    ),
+                                  ),
+                                  Flexible(
+                                    child: Text(
+                                      labels[i],
+                                      textAlign: .right,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelSmall
+                                          ?.copyWith(
+                                            color: activeChannels[i]
+                                                ? getChannelColor(i)
+                                                : staleColor.withValues(
+                                                    alpha: 0.5,
+                                                  ),
+                                          ),
+                                      maxLines: 1,
+                                      overflow: .ellipsis,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
-              TableRow(
-                children: [
-                  const SizedBox.shrink(),
-                  for (int i = 0; i < channelCount; i++)
-                    _TappableChannelCell(
-                      channel: i,
-                      active: activeChannels[i],
-                      onTap: () => onToggleChannel(i),
-                      child: Padding(
-                        padding: const EdgeInsets.only(
-                          bottom: 8,
-                          left: 2,
-                          right: 2,
-                        ),
-                        child: Container(
-                          height: 3,
-                          color: activeChannels[i]
-                              ? getChannelColor(i)
-                              : staleColor.withValues(alpha: 0.3),
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                bottom: 8,
+                                left: 2,
+                                right: 2,
+                              ),
+                              child: Container(
+                                height: 3,
+                                color: activeChannels[i]
+                                    ? getChannelColor(i)
+                                    : staleColor.withValues(alpha: 0.3),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -253,7 +267,6 @@ class _ClipStatusIconState extends State<_ClipStatusIcon> {
       child: Tooltip(
         message:
             '${rigSlotTitle(widget.channel)} is at the ADC rail. The reading is clipping.',
-        triggerMode: .tap,
         child: Icon(
           Icons.warning_rounded,
           size: 14,
@@ -268,6 +281,7 @@ class _ClipStatusIconState extends State<_ClipStatusIcon> {
 /// the toggle callback, and screen-reader semantics.
 class _TappableChannelCell extends StatelessWidget {
   const new({
+    super.key,
     required this.channel,
     required this.active,
     required this.onTap,
