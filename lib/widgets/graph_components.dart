@@ -1375,10 +1375,10 @@ _AxisLines _fitTimeLines(
 }
 
 /// Draw one axis's grid lines and tick labels from [lines], enumerated for
-/// the current window (X: seconds since session start, via [_fitTimeLines];
-/// Y: display units, via [_enumAxisLines] at [YAxisRange.tickDelta]). Major
-/// tick lines go to [gridMajor], everything else to [gridMinor]; the caller
-/// paints both paths after both axes are drawn.
+/// current window (X: seconds since session start, via [_fitTimeLines];
+/// Y: precomputed display ticks from [YAxisRange.ticks]). Major lines go to
+/// [gridMajor], others to [gridMinor]; the caller paints both paths after both
+/// axes are drawn.
 void _drawAxis(
   Canvas canvas,
   Path gridMinor,
@@ -1944,8 +1944,7 @@ _GraphLayout? _setupGraphFrame(
 /// window, axes/grid, zero baseline, missing-data hatching, and the
 /// tile-cached envelope rendering. Subclasses define the series being
 /// plotted -- [series] (per-channel [EnvelopeSeries]) and [computeYRange] --
-/// plus layout tweaks and cache-key extras. [perSecond] selects the derivative's
-/// rate suffix in `axis_math.dart`'s Y-axis labels.
+/// plus layout tweaks and cache-key extras.
 abstract class _TimeSeriesGraphPainter extends CustomPainter {
   final GraphDataSource _data;
   final DisplayUnit _unit;
@@ -1991,8 +1990,6 @@ abstract class _TimeSeriesGraphPainter extends CustomPainter {
 
   /// Whether to draw time labels below the X axis.
   bool get showXLabels => true;
-
-  bool get perSecond => false;
 
   /// Offset from [GraphDataSource.oldestSample] of the first sample the
   /// series can be evaluated at (1 for a first difference).
@@ -2151,8 +2148,8 @@ abstract class _TimeSeriesGraphPainter extends CustomPainter {
       ..color = colorScheme.onSurface.withAlpha(45)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 0.2;
-    // Major lines echo the bold labels: same tiers on screen. The zero
-    // baseline ([_drawZeroBaseline], alpha 130 @ 0.8) stays a tier above.
+    // Major grid lines echo major labels. The zero baseline
+    // ([_drawZeroBaseline], alpha 130 @ 0.8) stays a tier above.
     final gridMajorPen = Paint()
       ..color = colorScheme.onSurface.withAlpha(80)
       ..style = PaintingStyle.stroke
@@ -2252,13 +2249,7 @@ class _ForceGraphPainter extends _TimeSeriesGraphPainter {
     final ext = _foldNetExtremes(_data, _channels, foldStart, foldEnd);
     if (ext == null) return null;
 
-    return computeYAxisRange(
-      ext.$1,
-      ext.$2,
-      _unit,
-      graphSz.height,
-      perSecond: perSecond,
-    );
+    return computeYAxisRange(ext.$1, ext.$2, _unit, graphSz.height);
   }
 
   /// Limit bars in the right gutter: one column per channel, a rail zone from
@@ -2337,9 +2328,6 @@ class _DerivativeGraphPainter extends _TimeSeriesGraphPainter {
   @override
   int get firstSampleOffset => 1; // first difference needs sample j-1
 
-  @override
-  bool get perSecond => true;
-
   /// Per-sample first difference in raw counts (gap-edge NaN lives in
   /// [SampleStorageQueries.diffDefinedAt]).
   double Function(int j) _rawDiffAt(int channel) =>
@@ -2412,7 +2400,7 @@ class _DerivativeGraphPainter extends _TimeSeriesGraphPainter {
       dMax ?? 0.0,
       _unit,
       graphSz.height,
-      perSecond: perSecond,
+      perSecond: true,
     );
   }
 

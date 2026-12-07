@@ -48,6 +48,13 @@ void main() {
       }
     });
 
+    test('a snapped lower bound at zero disables offset mode', () {
+      final range = computeYAxisRange(95, 104, DisplayUnit.kgf, 4);
+
+      expectValues(range.ticks.map((t) => t.value), [0, 100, 200]);
+      expect(range.ticks.map((t) => t.label), ['0', '100', 'kgf']);
+    });
+
     test('the activation threshold is inclusive at ten visible spans', () {
       final range = computeYAxisRange(100, 110, DisplayUnit.kgf, 300);
       expect(range.ticks.last.label, 'Δkgf');
@@ -107,6 +114,13 @@ void main() {
       ]);
     });
 
+    test('an exact one-kgf deviation selects kgf without cancellation', () {
+      final range = computeYAxisRange(30.65, 32.35, DisplayUnit.kgf, 300);
+
+      expect(range.ticks.first.label, '-0.8');
+      expect(range.ticks.last.label, 'Δkgf');
+    });
+
     test('the central-band preference picks a low-digit reference', () {
       final range = computeYAxisRange(149.52, 149.72, DisplayUnit.kgf, 300);
 
@@ -119,6 +133,14 @@ void main() {
         149.75,
       ]);
       expect(range.ticks[2].label, '149.6 kgf');
+      expect(range.ticks.map((t) => t.major), [
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+      ]);
       expect(range.ticks.map((t) => t.label), [
         '-100',
         '-50',
@@ -135,6 +157,40 @@ void main() {
       expect(range.ticks[3].value, closeTo(149.6, 1e-12));
       expect(range.ticks[3].label, '149.6 kgf');
       expect(range.ticks.last.label, 'Δgf');
+    });
+
+    test('major lines align with round deviations on both sides', () {
+      final range = computeYAxisRange(149.3, 150.7, DisplayUnit.kgf, 1500);
+
+      expectValues(
+        [
+          for (final tick in range.ticks)
+            if (tick.major) tick.value,
+        ],
+        [149.5, 150, 150.5],
+      );
+    });
+
+    test('major lines count outward from the reference tick', () {
+      final range = computeYAxisRange(149.47, 149.61, DisplayUnit.kgf, 100);
+
+      expect(range.ticks[2].label, '149.55 kgf');
+      expect(range.ticks.map((t) => t.major), [
+        false,
+        false,
+        true,
+        false,
+        false,
+      ]);
+    });
+
+    test('raw jitter within one snapped range leaves labels unchanged', () {
+      final before = computeYAxisRange(149.57, 149.681, DisplayUnit.kgf, 300);
+      final after = computeYAxisRange(149.579, 149.69, DisplayUnit.kgf, 300);
+
+      expect(before.yMin, after.yMin);
+      expect(before.yMax, after.yMax);
+      expect(before.ticks.map((t) => t.label), after.ticks.map((t) => t.label));
     });
 
     test('the offset reference is an interior tick, never the unit slot', () {

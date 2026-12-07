@@ -47,37 +47,33 @@ typedef YAxisRange = ({
 const double _offsetActivationRatio = 10;
 final RegExp _trailingZeros = RegExp(r'\.?0+$');
 
-/// Choose the roundest tick strictly inside the central one-third of the
-/// snapped grid. A tick is [k * tickDelta] where tickDelta = mantissa*10^exp,
-/// so its printed significant digits are determined by the integer k*mantissa:
-/// trailing zeros are a coarser round multiple, then a factor of 5 or 2.
-/// Integer scoring avoids a second coarse-grid rounding step and keeps the
-/// reference on the same tick grid as the data.
-int? _referenceTick({
-  required double lo,
-  required double max,
-  required double tickDelta,
-  required int kMin,
-  required int kMax,
-  required int mantissa,
-}) {
-  if (lo == 0 || max == 0 || lo.isNegative != max.isNegative) return null;
-  final span = max - lo;
-  if (math.min(lo.abs(), max.abs()) < _offsetActivationRatio * span) {
+/// Choose the roundest tick in the central one-third of the snapped grid,
+/// breaking ties by distance to the grid midpoint. A tick is [k * tickDelta]
+/// where tickDelta = mantissa*10^exp, so its printed significant digits are
+/// determined by the integer k*mantissa: trailing zeros are a coarser round
+/// multiple, then a factor of 5 or 2.
+///
+/// Offset mode requires both snapped bounds to be at least ten grid spans from
+/// zero. Using only snapped integers keeps labels fixed while raw data moves
+/// inside one snapped range.
+int? _referenceTick(int kMin, int kMax, double tickDelta) {
+  final intervalCount = kMax - kMin;
+  if (math.min(kMin.abs(), kMax.abs()) <
+      _offsetActivationRatio * intervalCount) {
     return null;
   }
 
-  final intervalCount = kMax - kMin;
   final margin = (intervalCount + 2) ~/ 3;
   final first = kMin + margin;
   final last = kMax - margin;
   // One interval leaves no interior tick to use as a reference.
   if (first > last) return null;
 
-  final midpoint = lo + span / 2;
+  final exponent = (math.log(tickDelta) / math.ln10 + 1e-9).floor();
+  final mantissa = (tickDelta / math.pow(10, exponent)).round();
   int? reference;
   var bestRank = -1;
-  var bestDistance = 0.0;
+  var bestTwiceDist = 0;
   for (var k = first; k <= last; k++) {
     var digits = k.abs() * mantissa;
     var zeros = 0;
@@ -92,11 +88,12 @@ int? _referenceTick({
             : digits.isEven
             ? 1
             : 0);
-    final distance = (k * tickDelta - midpoint).abs();
-    if (rank > bestRank || (rank == bestRank && distance < bestDistance)) {
+    // Twice the distance avoids a floating-point grid-midpoint calculation.
+    final twiceDist = (2 * k - kMin - kMax).abs();
+    if (rank > bestRank || (rank == bestRank && twiceDist < bestTwiceDist)) {
       reference = k;
       bestRank = rank;
-      bestDistance = distance;
+      bestTwiceDist = twiceDist;
     }
   }
   return reference;
@@ -122,23 +119,13 @@ YAxisRange computeYAxisRange(
   final tickDelta = niceStepCeil((max - lo) * _kMinYTickPx / plotHeight);
   final kMin = (lo / tickDelta).floor();
   final kMax = (max / tickDelta).ceil();
-  final exponent = (math.log(tickDelta) / math.ln10).floor();
-  final mantissa = (tickDelta / math.pow(10, exponent)).round();
-  final referenceTick = _referenceTick(
-    lo: lo,
-    max: max,
-    tickDelta: tickDelta,
-    kMin: kMin,
-    kMax: kMax,
-    mantissa: mantissa,
-  );
+  final referenceTick = _referenceTick(kMin, kMax, tickDelta);
+  final originTick = referenceTick ?? 0;
   final reference = referenceTick == null ? null : referenceTick * tickDelta;
-  final origin = reference ?? 0.0;
+  // Subtract tick indices rather than two absolute values: cancellation near a
+  // unit boundary can otherwise round an exact 1 kgf deviation below 1.
   final rung = unit.axisRung(
-    math.max(
-      (kMin * tickDelta - origin).abs(),
-      (kMax * tickDelta - origin).abs(),
-    ),
+    math.max((kMin - originTick).abs(), (kMax - originTick).abs()) * tickDelta,
   );
   final decimals = DisplayUnit.axisDecimalsFor(tickDelta / rung.factor);
   final referenceRung = reference == null
@@ -185,7 +172,7 @@ YAxisRange computeYAxisRange(
               : referenceTick == null
               ? fixed(k * tickDelta / rung.factor, decimals)
               : deviationLabel(k),
-          major: k == referenceTick || (k % period == 0),
+          major: (k - originTick) % period == 0,
           bold: k == kMax || k == referenceTick,
         ),
     ],

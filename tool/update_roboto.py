@@ -93,47 +93,91 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _source_codepoints(source: str) -> set[int]:
-    """Return codepoints in Dart string literals, ignoring comments and code.
+def _comment_end(source: str, index: int) -> int | None:
+    """Return the first index after a comment at [index], or None."""
+    if source.startswith("//", index):
+        end = source.find("\n", index)
+        return len(source) if end < 0 else end + 1
+    if source.startswith("/*", index):
+        end = source.find("*/", index + 2)
+        _require(end >= 0, "unterminated block comment in Dart source")
+        return end + 2
+    return None
 
-    This recognizes single/triple-quoted and raw strings, so URL delimiters in
-    strings are not mistaken for comments and arrows in documentation are not
-    mistaken for required font characters.
+
+def _string_codepoints(source: str, index: int) -> tuple[set[int], int]:
+    """Read the string starting at [index]; return its codepoints and end."""
+    quote = source[index]
+    delimiter = quote * 3 if source.startswith(quote * 3, index) else quote
+    raw = index > 0 and source[index - 1] in "rR"
+    codepoints = set()
+    index += len(delimiter)
+    while index < len(source):
+        if source.startswith(delimiter, index):
+            return codepoints, index + len(delimiter)
+        if not raw and source[index] == "\\":
+            if source.startswith("\\u{", index):
+                end = source.find("}", index + 3)
+                _require(end >= 0, "unterminated Unicode escape in Dart string")
+                codepoints.add(int(source[index + 3 : end], 16))
+                index = end + 1
+            elif source.startswith("\\u", index):
+                codepoints.add(int(source[index + 2 : index + 6], 16))
+                index += 6
+            else:
+                index += 2
+            continue
+        if not raw and source.startswith("${", index):
+            end = _interpolation_end(source, index + 2)
+            codepoints.update(_source_codepoints(source[index + 2 : end]))
+            index = end + 1
+            continue
+        codepoint = ord(source[index])
+        if codepoint > 127:
+            codepoints.add(codepoint)
+        index += 1
+    raise RuntimeError("unterminated string literal in Dart source")
+
+
+def _interpolation_end(source: str, index: int) -> int:
+    """Return the closing-brace index for a ${...} starting at [index]."""
+    depth = 1
+    while index < len(source):
+        comment_end = _comment_end(source, index)
+        if comment_end is not None:
+            index = comment_end
+            continue
+        if source[index] in "'\"":
+            _, index = _string_codepoints(source, index)
+            continue
+        if source[index] == "{":
+            depth += 1
+        elif source[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    raise RuntimeError("unterminated interpolation in Dart string")
+
+
+def _source_codepoints(source: str) -> set[int]:
+    """Return codepoints in Dart string literals, including interpolations.
+
+    The scanner skips comments and code, decodes Unicode escapes, and recurses
+    into ${...} expressions so quotes there do not end the outer string.
     """
     codepoints = set()
     index = 0
     while index < len(source):
-        if source.startswith("//", index):
-            end = source.find("\n", index)
-            if end < 0:
-                break
-            index = end + 1
+        comment_end = _comment_end(source, index)
+        if comment_end is not None:
+            index = comment_end
             continue
-        if source.startswith("/*", index):
-            end = source.find("*/", index + 2)
-            _require(end >= 0, "unterminated block comment in Dart source")
-            index = end + 2
+        if source[index] in "'\"":
+            found, index = _string_codepoints(source, index)
+            codepoints.update(found)
             continue
-        quote = source[index]
-        if quote not in "'\"":
-            index += 1
-            continue
-        delimiter = quote * 3 if source.startswith(quote * 3, index) else quote
-        raw = index > 0 and source[index - 1] in "rR"
-        index += len(delimiter)
-        while index < len(source):
-            if source.startswith(delimiter, index):
-                index += len(delimiter)
-                break
-            if not raw and source[index] == "\\":
-                index += 2
-                continue
-            codepoint = ord(source[index])
-            if codepoint > 127:
-                codepoints.add(codepoint)
-            index += 1
-        else:
-            raise RuntimeError("unterminated string literal in Dart source")
+        index += 1
     return codepoints
 
 
