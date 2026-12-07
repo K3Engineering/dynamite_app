@@ -30,126 +30,167 @@ String formatAxisTick(double sec, int decimals) {
   return '${m ~/ 60}:${(m % 60).toString().padLeft(2, '0')}:$ss';
 }
 
-/// Absolute value represented by zero on an offset axis. [decimals] resolves
-/// [YAxisRange.tickDelta], so a displayed tick's absolute value can be
-/// reconstructed without losing the axis's displayed precision.
-typedef YAxisReference = ({double value, AxisRung rung, int decimals});
+/// A tick in absolute display units, with its label and grid-line tier.
+/// [label] is the text the painter renders at that tick's screen position.
+typedef YAxisTick = ({double value, String label, bool major, bool bold});
 
+/// The Y-axis mapping and the labels to draw on it. [YAxisTick.value] is always in
+/// absolute display units; the painter never has to translate between an
+/// offset tick coordinate and a data coordinate.
 typedef YAxisRange = ({
   double yMin,
   double yMax,
-  double tickDelta,
-  AxisRung rung,
-  int decimals,
-  YAxisReference? reference,
+  List<YAxisTick> ticks,
+  List<double> minorValues,
 });
 
 const double _offsetActivationRatio = 10;
-const double _roundedReferenceMaxCenterDistance = 1 / 6;
+final RegExp _trailingZeros = RegExp(r'\.?0+$');
 
-/// Select an absolute display reference for a small variation on a large
-/// same-signed level. Prefer a round value on a coarser grid than the ticks;
-/// fall back to a tick-aligned midpoint if that round value would lie outside
-/// the central two-thirds of the data span.
-double? _axisReference(double lo, double max, double tickDelta) {
+/// Choose the roundest tick strictly inside the central one-third of the
+/// snapped grid. A tick is [k * tickDelta] where tickDelta = mantissa*10^exp,
+/// so its printed significant digits are determined by the integer k*mantissa:
+/// trailing zeros are a coarser round multiple, then a factor of 5 or 2.
+/// Integer scoring avoids a second coarse-grid rounding step and keeps the
+/// reference on the same tick grid as the data.
+int? _referenceTick({
+  required double lo,
+  required double max,
+  required double tickDelta,
+  required int kMin,
+  required int kMax,
+  required int mantissa,
+}) {
   if (lo == 0 || max == 0 || lo.isNegative != max.isNegative) return null;
   final span = max - lo;
   if (math.min(lo.abs(), max.abs()) < _offsetActivationRatio * span) {
     return null;
   }
+
+  final intervalCount = kMax - kMin;
+  final margin = (intervalCount + 2) ~/ 3;
+  final first = kMin + margin;
+  final last = kMax - margin;
+  // One interval leaves no interior tick to use as a reference.
+  if (first > last) return null;
+
   final midpoint = lo + span / 2;
-  final referenceStep = niceStepCeil(span);
-  final rounded = (midpoint / referenceStep).round() * referenceStep;
-  if ((rounded - midpoint).abs() <= span * _roundedReferenceMaxCenterDistance) {
-    return rounded;
+  int? reference;
+  var bestRank = -1;
+  var bestDistance = 0.0;
+  for (var k = first; k <= last; k++) {
+    var digits = k.abs() * mantissa;
+    var zeros = 0;
+    while (digits != 0 && digits % 10 == 0) {
+      digits ~/= 10;
+      zeros++;
+    }
+    final rank =
+        zeros * 3 +
+        (digits % 5 == 0
+            ? 2
+            : digits.isEven
+            ? 1
+            : 0);
+    final distance = (k * tickDelta - midpoint).abs();
+    if (rank > bestRank || (rank == bestRank && distance < bestDistance)) {
+      reference = k;
+      bestRank = rank;
+      bestDistance = distance;
+    }
   }
-  return (midpoint / tickDelta).round() * tickDelta;
+  return reference;
 }
 
 /// Snap a data range outward to a 1/2/5 tick grid in base display units.
-/// Bounds and [tickDelta] stay unscaled so [rung] flips affect labels only,
-/// never rescaling data or invalidating tiles.
+/// Bounds and [tickDelta] stay unscaled so [DisplayUnit.axisRung] flips affect
+/// labels only, never rescaling data or invalidating tiles.
 ///
-/// A non-null [YAxisRange.reference] shifts the tick origin, not the samples.
-/// Its [YAxisRange.rung] and decimals describe deviations from that reference;
-/// the reference has separate formatting metadata because it may be 150 kgf
-/// while those deviations are labelled in gf.
+/// Offset mode only relabels this same grid: [YAxisTick.value] remains the
+/// absolute sample value while its label is a deviation from the chosen
+/// interior reference tick. On a normal axis the top slot carries the unit;
+/// when only one interval fits, it keeps the upper bound in that label.
 YAxisRange computeYAxisRange(
   double dataMin,
   double dataMax,
   DisplayUnit unit,
-  double plotHeight,
-) {
+  double plotHeight, {
+  bool perSecond = false,
+}) {
   final lo = dataMin;
   final max = dataMax <= lo ? lo + 1.0 : dataMax;
   final tickDelta = niceStepCeil((max - lo) * _kMinYTickPx / plotHeight);
-  final referenceValue = _axisReference(lo, max, tickDelta);
-  final origin = referenceValue ?? 0.0;
-  final yMin = origin + ((lo - origin) / tickDelta).floor() * tickDelta;
-  final yMax = origin + ((max - origin) / tickDelta).ceil() * tickDelta;
+  final kMin = (lo / tickDelta).floor();
+  final kMax = (max / tickDelta).ceil();
+  final exponent = (math.log(tickDelta) / math.ln10).floor();
+  final mantissa = (tickDelta / math.pow(10, exponent)).round();
+  final referenceTick = _referenceTick(
+    lo: lo,
+    max: max,
+    tickDelta: tickDelta,
+    kMin: kMin,
+    kMax: kMax,
+    mantissa: mantissa,
+  );
+  final reference = referenceTick == null ? null : referenceTick * tickDelta;
+  final origin = reference ?? 0.0;
   final rung = unit.axisRung(
-    math.max((yMin - origin).abs(), (yMax - origin).abs()),
+    math.max(
+      (kMin * tickDelta - origin).abs(),
+      (kMax * tickDelta - origin).abs(),
+    ),
   );
   final decimals = DisplayUnit.axisDecimalsFor(tickDelta / rung.factor);
-  final referenceRung = referenceValue == null
+  final referenceRung = reference == null
       ? null
-      : unit.axisRung(referenceValue.abs());
-  return (
-    yMin: yMin,
-    yMax: yMax,
-    tickDelta: tickDelta,
-    rung: rung,
-    decimals: decimals,
-    reference: referenceValue == null
-        ? null
-        : (
-            value: referenceValue,
-            rung: referenceRung!,
-            decimals: DisplayUnit.axisDecimalsFor(
-              tickDelta / referenceRung.factor,
-            ),
-          ),
-  );
-}
-
-String _fixedTickValue(double value, int decimals) =>
-    value.toStringAsFixed(decimals);
-
-/// The common unit heading for an axis. Offset labels describe deviations, so
-/// their unit gets a delta prefix; the zero-deviation tick instead carries the
-/// absolute reference and its unit via [formatYAxisTickLabel].
-String formatYAxisUnitLabel(YAxisRange range, {bool perSecond = false}) {
-  final delta = range.reference == null ? '' : 'Δ';
+      : unit.axisRung(reference.abs());
+  final referenceDecimals = reference == null
+      ? 0
+      : DisplayUnit.axisDecimalsFor(tickDelta / referenceRung!.factor);
+  final period = majorPeriod(tickDelta, niceStepCeil);
   final rate = perSecond ? '/s' : '';
-  return '$delta${range.rung.symbol}$rate';
-}
 
-/// A tick in axis coordinates: absolute when [YAxisRange.reference] is null,
-/// otherwise a deviation from that reference. The reference tick is zero by
-/// construction in [_axisReference]'s shifted grid and shows the absolute
-/// value in place of the deviation.
-String formatYAxisTickLabel(
-  double tick,
-  YAxisRange range, {
-  bool perSecond = false,
-}) {
-  final reference = range.reference;
-  final value = tick / range.rung.factor;
-  if (reference == null) return _fixedTickValue(value, range.decimals);
-  if (tick.abs() >= range.tickDelta * 1e-9) {
-    final number = _fixedTickValue(value.abs(), range.decimals);
-    return tick.isNegative ? '-$number' : '+$number';
+  String fixed(double value, int digits) => value.toStringAsFixed(digits);
+  String deviationLabel(int k) {
+    final deviation = (k - referenceTick!) * tickDelta / rung.factor;
+    final number = fixed(deviation.abs(), decimals);
+    return deviation.isNegative ? '-$number' : '+$number';
   }
-  final decimals = reference.decimals;
-  final fixed = _fixedTickValue(
-    reference.value / reference.rung.factor,
-    decimals,
+
+  String referenceLabel() {
+    final value = fixed(reference! / referenceRung!.factor, referenceDecimals);
+    final compact = value.contains('.')
+        ? value.replaceFirst(_trailingZeros, '')
+        : value;
+    return '$compact ${referenceRung.symbol}$rate';
+  }
+
+  final topValue = (kMax * tickDelta / rung.factor).toStringAsFixed(decimals);
+  final topUnit = '${reference == null ? '' : 'Δ'}${rung.symbol}$rate';
+  final topLabel = reference == null && kMax - kMin == 1
+      ? '$topValue $topUnit'
+      : topUnit;
+
+  return (
+    yMin: kMin * tickDelta,
+    yMax: kMax * tickDelta,
+    ticks: [
+      for (var k = kMin; k <= kMax; k++)
+        (
+          value: k * tickDelta,
+          label: k == kMax
+              ? topLabel
+              : k == referenceTick
+              ? referenceLabel()
+              : referenceTick == null
+              ? fixed(k * tickDelta / rung.factor, decimals)
+              : deviationLabel(k),
+          major: k == referenceTick || (k % period == 0),
+          bold: k == kMax || k == referenceTick,
+        ),
+    ],
+    minorValues: [for (var k = kMin; k < kMax; k++) (k + 0.5) * tickDelta],
   );
-  final compact = fixed.contains('.')
-      ? fixed.replaceFirst(RegExp(r'\.?0+$'), '')
-      : fixed;
-  final rate = perSecond ? '/s' : '';
-  return '$compact ${reference.rung.symbol}$rate';
 }
 
 /// Major cadence for [step]: the next ladder rung at least five times larger.

@@ -1,8 +1,9 @@
-"""Regenerate fonts/Roboto-Variable.woff2 with the app's extra glyphs.
+"""Regenerate fonts/Roboto-Variable.woff2 from one pinned upstream TTF.
 
-The base is the original Google Fonts Latin Roboto variable font. Google's
-`text` subsetting endpoint adds EXTRA_CODEPOINTS while retaining the base
-coverage; FontTools canonicalizes timestamps and recompresses the result.
+The generator fixes Roboto's width at 100%, keeps the Google Fonts Latin subset
+plus EXTRA_CODEPOINTS, and writes WOFF2 locally with fontTools. The upstream
+binary's commit-pinned URL and SHA-256 keep regeneration independent of changes
+to Google's font-serving infrastructure.
 
 Requires network access and the pinned packages in requirements-font.txt:
 
@@ -16,44 +17,71 @@ match byte-for-byte. Both modes are deterministic with those pinned packages.
 import argparse
 import hashlib
 import io
-import os
 from pathlib import Path
-import re
 import tempfile
-from urllib.parse import parse_qs, urlencode, urlparse
-from urllib.request import Request, urlopen
+from urllib.request import urlopen
 
+from fontTools import subset
 from fontTools.ttLib import TTFont
+from fontTools.varLib import instancer
 
 
-_FONT_PATH = Path(__file__).resolve().parents[1] / "fonts/Roboto-Variable.woff2"
-_BASE_URL = (
-    "https://fonts.gstatic.com/s/roboto/v51/"
-    "KFO7CnqEu92Fr1ME7kSn66aGLdTylUAMa3yUBA.woff2"
+_ROOT = Path(__file__).resolve().parents[1]
+_FONT_PATH = _ROOT / "fonts/Roboto-Variable.woff2"
+_SOURCE_URL = (
+    "https://raw.githubusercontent.com/google/fonts/"
+    "6183fc0d26361f6ddfd6f6b7a736e1467c6d8a43/ofl/roboto/"
+    "Roboto%5Bwdth,wght%5D.ttf"
 )
-_BASE_SHA256 = "1404ca348bd75ef836f4dd8b6f2cc719458642d1237c368296b2fc652dca47dc"
+_SOURCE_SHA256 = "d7598e12c5dbef095ff8272cfc55da0250bd07fbdecbac8a530b9b277872a134"
+
+# Preserve the codepoint set of the Google Fonts Latin WOFF2 formerly bundled
+# by the app, including its control-character entries.
+_BASE_CODEPOINTS = {
+    0,
+    2,
+    13,
+    *range(32, 127),
+    *range(160, 256),
+    305,
+    338,
+    339,
+    700,
+    710,
+    730,
+    732,
+    768,
+    769,
+    771,
+    777,
+    803,
+    8194,
+    8201,
+    8203,
+    8211,
+    8212,
+    8216,
+    8217,
+    8218,
+    8220,
+    8221,
+    8222,
+    8226,
+    8230,
+    8242,
+    8243,
+    8249,
+    8250,
+    8260,
+    8364,
+    8482,
+    8722,
+    65279,
+    65533,
+}
 _EXTRA_CODEPOINTS = {
     0x0394,  # Greek capital delta: offset-axis unit prefix.
 }
-_ROBOTO_CSS_VERSION = "v51"
-_USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) "
-    "Chrome/131.0.0.0 Safari/537.36"
-)
-_WOFF2_URL_PATTERN = re.compile(r"src: url\(([^)]+)\) format\('woff2'\)")
-
-
-def _download(url: str) -> bytes:
-    request = Request(url, headers={"User-Agent": _USER_AGENT})
-    with urlopen(request, timeout=60) as response:
-        return response.read()
-
-
-def _load_woff2(data: bytes) -> TTFont:
-    font = TTFont(io.BytesIO(data), recalcTimestamp=False)
-    _require(font.flavor == "woff2", "expected a WOFF2 font")
-    return font
 
 
 def _require(condition: bool, message: str) -> None:
@@ -65,136 +93,102 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _weight_axis(font: TTFont) -> tuple[str, float, float, float]:
-    axes = font["fvar"].axes
-    _require(len(axes) == 1 and axes[0].axisTag == "wght", "unexpected axes")
-    axis = axes[0]
-    return axis.axisTag, axis.minValue, axis.defaultValue, axis.maxValue
+def _source_codepoints(source: str) -> set[int]:
+    """Return codepoints in Dart string literals, ignoring comments and code.
 
-
-def _custom_subset_url(codepoints: set[int]) -> str:
-    # Include controls in the base cmap too: dropping them would make the new
-    # asset differ from the original beyond the explicitly requested additions.
-    text = "".join(chr(codepoint) for codepoint in sorted(codepoints))
-    query = urlencode(
-        {
-            "family": "Roboto:wght@100..900",
-            "text": text,
-            "display": "swap",
-        }
-    )
-    css = _download(f"https://fonts.googleapis.com/css2?{query}").decode("utf-8")
-    urls = _WOFF2_URL_PATTERN.findall(css)
-    _require(len(urls) == 1, f"expected one font in Google CSS, got {len(urls)}")
-    version = parse_qs(urlparse(urls[0]).query).get("v")
-    _require(
-        version == [_ROBOTO_CSS_VERSION],
-        f"Google served Roboto {version}, expected {_ROBOTO_CSS_VERSION}",
-    )
-    return urls[0]
-
-
-def _glyph_description(glyf: object, glyph_name: str) -> tuple:
-    glyph = glyf[glyph_name]
-    if glyph.isComposite():
-        # Adding a glyph renumbers component references, including Google's
-        # generated `glyphNNNNN` names. Compare resolved shapes and transforms,
-        # not table-local identities.
-        return "composite", tuple(
-            (
-                tuple(
-                    sorted(
-                        (key, value)
-                        for key, value in vars(component).items()
-                        if key != "glyphName"
-                    )
-                ),
-                _glyph_description(glyf, component.glyphName),
-            )
-            for component in glyph.components
-        )
-    if glyph.numberOfContours == 0:
-        return ("empty",)
-    return (
-        "simple",
-        tuple(glyph.coordinates),
-        tuple(glyph.flags),
-        tuple(glyph.endPtsOfContours),
-    )
-
-
-def _validate(base: TTFont, generated: TTFont, required: set[int]) -> None:
-    base_cmap = base.getBestCmap()
-    generated_cmap = generated.getBestCmap()
-    _require(
-        set(generated_cmap) == required,
-        "generated cmap differs from base plus EXTRA_CODEPOINTS: "
-        f"added={sorted(set(generated_cmap) - required)}, "
-        f"removed={sorted(required - set(generated_cmap))}",
-    )
-    _require(
-        len(generated.getGlyphOrder())
-        == len(base.getGlyphOrder()) + len(_EXTRA_CODEPOINTS),
-        "unexpected generated glyph count",
-    )
-    _require(
-        _weight_axis(generated) == ("wght", 100.0, 400.0, 900.0),
-        "generated weight axis differs",
-    )
-    _require(
-        generated["head"].unitsPerEm == base["head"].unitsPerEm,
-        "generated units/em differs",
-    )
-
-    # Cmap identity alone would not catch an upstream substitution that keeps
-    # character coverage but changes existing shapes or advances.
-    for codepoint, base_glyph in base_cmap.items():
-        generated_glyph = generated_cmap[codepoint]
-        _require(
-            base["hmtx"][base_glyph] == generated["hmtx"][generated_glyph],
-            f"metrics changed for U+{codepoint:04X}",
-        )
-        _require(
-            _glyph_description(base["glyf"], base_glyph)
-            == _glyph_description(generated["glyf"], generated_glyph),
-            f"outline changed for U+{codepoint:04X}",
-        )
+    This recognizes single/triple-quoted and raw strings, so URL delimiters in
+    strings are not mistaken for comments and arrows in documentation are not
+    mistaken for required font characters.
+    """
+    codepoints = set()
+    index = 0
+    while index < len(source):
+        if source.startswith("//", index):
+            end = source.find("\n", index)
+            if end < 0:
+                break
+            index = end + 1
+            continue
+        if source.startswith("/*", index):
+            end = source.find("*/", index + 2)
+            _require(end >= 0, "unterminated block comment in Dart source")
+            index = end + 2
+            continue
+        quote = source[index]
+        if quote not in "'\"":
+            index += 1
+            continue
+        delimiter = quote * 3 if source.startswith(quote * 3, index) else quote
+        raw = index > 0 and source[index - 1] in "rR"
+        index += len(delimiter)
+        while index < len(source):
+            if source.startswith(delimiter, index):
+                index += len(delimiter)
+                break
+            if not raw and source[index] == "\\":
+                index += 2
+                continue
+            codepoint = ord(source[index])
+            if codepoint > 127:
+                codepoints.add(codepoint)
+            index += 1
+        else:
+            raise RuntimeError("unterminated string literal in Dart source")
+    return codepoints
 
 
 def _generate() -> bytes:
-    base_data = _download(_BASE_URL)
-    _require(
-        _sha256(base_data) == _BASE_SHA256,
-        "base font hash mismatch; review the upstream font and update the pin",
-    )
-    base = _load_woff2(base_data)
-    required = set(base.getBestCmap()) | _EXTRA_CODEPOINTS
-    generated = _load_woff2(_download(_custom_subset_url(required)))
-    _validate(base, generated, required)
+    with urlopen(_SOURCE_URL, timeout=60) as response:
+        data = response.read()
+    _require(_sha256(data) == _SOURCE_SHA256, "upstream Roboto SHA-256 mismatch")
 
-    # Google's custom-subsetting service can stamp each generation separately.
-    # These timestamps have no typographic meaning; inheriting the base values
-    # makes repeated output byte-identical.
-    generated["head"].created = base["head"].created
-    generated["head"].modified = base["head"].modified
-    generated.flavor = "woff2"
+    font = TTFont(io.BytesIO(data), recalcTimestamp=False)
+    # The source font's width range is 75..100%; Google's Latin WOFF2 is at 100%.
+    font = instancer.instantiateVariableFont(
+        font, {"wdth": 100}, updateFontNames=True
+    )
+    # Round-trip after instancing: fontTools 4.68 retains a dangling gvar
+    # lookup for Roboto's replacement glyph, which subsetting otherwise trips.
+    compiled = io.BytesIO()
+    font.save(compiled)
+    font = TTFont(io.BytesIO(compiled.getvalue()), recalcTimestamp=False)
+
+    subsetter = subset.Subsetter()
+    subsetter.populate(unicodes=sorted(_BASE_CODEPOINTS | _EXTRA_CODEPOINTS))
+    subsetter.subset(font)
+
+    cmap = font.getBestCmap()
+    required = _BASE_CODEPOINTS | _EXTRA_CODEPOINTS
+    _require(set(cmap) == required, "local Roboto subset has unexpected coverage")
+    for path in sorted((_ROOT / "lib").rglob("*.dart")):
+        used = _source_codepoints(path.read_text(encoding="utf-8"))
+        missing = used - set(cmap)
+        _require(
+            not missing,
+            f"{path.relative_to(_ROOT)} uses glyphs missing from Roboto: "
+            f"{', '.join(f'U+{cp:04X}' for cp in sorted(missing))}",
+        )
+    axes = font["fvar"].axes
+    _require(
+        len(axes) == 1 and axes[0].axisTag == "wght"
+        and (axes[0].minValue, axes[0].defaultValue, axes[0].maxValue)
+        == (100.0, 400.0, 900.0),
+        "unexpected Roboto font axes",
+    )
+
+    font.flavor = "woff2"
     output = io.BytesIO()
-    generated.save(output)
+    font.save(output)
     return output.getvalue()
 
 
 def _write_atomic(data: bytes) -> None:
-    temporary_name = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            dir=_FONT_PATH.parent, prefix="Roboto-", suffix=".tmp", delete=False
-        ) as temporary:
-            temporary.write(data)
-            temporary_name = temporary.name
-        os.replace(temporary_name, _FONT_PATH)
-    finally:
-        if temporary_name is not None and os.path.exists(temporary_name):
-            os.unlink(temporary_name)
+    with tempfile.NamedTemporaryFile(
+        dir=_FONT_PATH.parent, prefix="Roboto-", suffix=".tmp", delete=False
+    ) as temporary:
+        temporary.write(data)
+        temporary_path = Path(temporary.name)
+    temporary_path.replace(_FONT_PATH)
 
 
 def main() -> None:
@@ -209,9 +203,8 @@ def main() -> None:
     generated = _generate()
     summary = f"{len(generated)} bytes, sha256 {_sha256(generated)}"
     if args.check:
-        actual = _FONT_PATH.read_bytes()
         _require(
-            actual == generated,
+            _FONT_PATH.read_bytes() == generated,
             f"{_FONT_PATH} is stale; run `python tool/update_roboto.py` "
             f"(generated {summary})",
         )
