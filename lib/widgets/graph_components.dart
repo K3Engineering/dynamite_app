@@ -1289,7 +1289,9 @@ class _AxisLines {
 }
 
 /// [_AxisLines] for one axis at [step]: the pure grid above with a label
-/// paragraph prepared for each tick.
+/// paragraph prepared for each tick. [endLabel] replaces and bolds the last
+/// tick's text without changing its grid line; Y uses that top slot for its
+/// common unit heading.
 _AxisLines _enumAxisLines(
   double windowStart,
   double windowEnd, {
@@ -1300,21 +1302,27 @@ _AxisLines _enumAxisLines(
   required double Function(double value) posOf,
   required AxisLabelCache labels,
   required Color textColor,
+  String? endLabel,
 }) {
+  final ticks = axisTicks(
+    windowStart,
+    windowEnd,
+    step: step,
+    stepCeil: stepCeil,
+    enumSlack: enumSlack,
+    posOf: posOf,
+  ).toList();
   return _AxisLines(
     [
-      for (final t in axisTicks(
-        windowStart,
-        windowEnd,
-        step: step,
-        stepCeil: stepCeil,
-        enumSlack: enumSlack,
-        posOf: posOf,
-      ))
+      for (final t in ticks)
         _AxisTick(
           t.value,
           t.pos,
-          labels.prepare(labelFor(t.value), color: textColor, bold: t.major),
+          labels.prepare(
+            t == ticks.last && endLabel != null ? endLabel : labelFor(t.value),
+            color: textColor,
+            bold: t.major || (t == ticks.last && endLabel != null),
+          ),
           t.major,
         ),
     ],
@@ -1944,8 +1952,9 @@ _GraphLayout? _setupGraphFrame(
 /// Handles the pipeline common to both: frame setup, Y-range for the visible
 /// window, axes/grid, zero baseline, missing-data hatching, and the
 /// tile-cached envelope rendering. Subclasses define the series being
-/// plotted -- [series] (per-channel [EnvelopeSeries]), [computeYRange],
-/// [yTickLabel] -- plus layout tweaks and cache-key extras.
+/// plotted -- [series] (per-channel [EnvelopeSeries]) and [computeYRange] --
+/// plus layout tweaks and cache-key extras. Axis labels come from the shared
+/// formatter in `axis_math.dart`; [perSecond] adds the derivative's rate suffix.
 abstract class _TimeSeriesGraphPainter extends CustomPainter {
   final GraphDataSource _data;
   final DisplayUnit _unit;
@@ -1992,6 +2001,8 @@ abstract class _TimeSeriesGraphPainter extends CustomPainter {
   /// Whether to draw time labels below the X axis.
   bool get showXLabels => true;
 
+  bool get perSecond => false;
+
   /// Offset from [GraphDataSource.oldestSample] of the first sample the
   /// series can be evaluated at (1 for a first difference).
   int get firstSampleOffset => 0;
@@ -2008,8 +2019,6 @@ abstract class _TimeSeriesGraphPainter extends CustomPainter {
   /// active channel is plottable in the window: the graph paints blank.
   /// [graphSz] sizes the block grid and tick density.
   YAxisRange? computeYRange(double viewStart, double viewEnd, Size graphSz);
-
-  String yTickLabel(double tick, YAxisRange yRange);
 
   /// Whether this series depends on tares. First differences cancel them.
   bool get includeTares => false;
@@ -2129,6 +2138,7 @@ abstract class _TimeSeriesGraphPainter extends CustomPainter {
       lines: xLines,
       showLabels: showXLabels,
     );
+    final yOrigin = yRange.reference?.value ?? 0.0;
     _drawAxis(
       canvas,
       gridMinor,
@@ -2136,15 +2146,17 @@ abstract class _TimeSeriesGraphPainter extends CustomPainter {
       graphSz,
       orientation: .y,
       lines: _enumAxisLines(
-        yRange.yMin,
-        yRange.yMax,
+        yRange.yMin - yOrigin,
+        yRange.yMax - yOrigin,
         step: yRange.tickDelta,
         stepCeil: niceStepCeil,
         enumSlack: 0.0,
-        labelFor: (tick) => yTickLabel(tick, yRange),
-        posOf: valueToY,
+        labelFor: (tick) =>
+            formatYAxisTickLabel(tick, yRange, perSecond: perSecond),
+        posOf: (tick) => valueToY(tick + yOrigin),
         labels: labels,
         textColor: colorScheme.onSurface,
+        endLabel: formatYAxisUnitLabel(yRange, perSecond: perSecond),
       ),
       showLabels: true,
     );
@@ -2309,13 +2321,6 @@ class _ForceGraphPainter extends _TimeSeriesGraphPainter {
       );
     }
   }
-
-  @override
-  String yTickLabel(double tick, YAxisRange yRange) => _formatTickLabel(
-    tick / yRange.rung.factor,
-    yRange.rung.symbol,
-    yRange.decimals,
-  );
 }
 
 /// Derivative graph: the first difference of each channel, scaled to display
@@ -2338,6 +2343,9 @@ class _DerivativeGraphPainter extends _TimeSeriesGraphPainter {
 
   @override
   int get firstSampleOffset => 1; // first difference needs sample j-1
+
+  @override
+  bool get perSecond => true;
 
   /// Per-sample first difference in raw counts (gap-edge NaN lives in
   /// [SampleStorageQueries.diffDefinedAt]).
@@ -2410,10 +2418,6 @@ class _DerivativeGraphPainter extends _TimeSeriesGraphPainter {
   }
 
   @override
-  String yTickLabel(double tick, YAxisRange yRange) =>
-      '${_formatTickValue(tick / yRange.rung.factor, yRange.decimals)}/s';
-
-  @override
   void drawOverlay(
     Canvas canvas,
     Size graphSz,
@@ -2423,22 +2427,9 @@ class _DerivativeGraphPainter extends _TimeSeriesGraphPainter {
     double viewEnd,
   ) {
     final dLabel = labels.prepare(
-      'dF/dt (${yRange.rung.symbol}/s)',
+      'dF/dt',
       color: colorScheme.onSurface.withAlpha(150),
     );
     canvas.drawParagraph(dLabel, const Offset(4, 2));
   }
 }
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-String _formatTickLabel(double value, String unitSymbol, int decimals) =>
-    '${_formatTickValue(value, decimals)} $unitSymbol';
-
-/// Tick label digits, fixed at [decimals] (derived from the tick step by
-/// [DisplayUnit.axisDecimalsFor]): every label on one axis shares a width,
-/// and ticks always resolve their step.
-String _formatTickValue(double value, int decimals) =>
-    value.toStringAsFixed(decimals);
