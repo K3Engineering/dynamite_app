@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/load_cell.dart';
 import '../services/rig_state.dart';
 import '../utils/format.dart';
+import 'channel_palette.dart';
 import 'snackbars.dart';
 
 /// Quick-pick values for the slot editor: the common nameplate numbers,
@@ -289,33 +290,34 @@ class _ChannelGutter extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Container(
+    return SizedBox(
       width: _kGutterWidth,
       height: _kRowHeight * 4,
-      decoration: BoxDecoration(
-        border: Border(
-          right: BorderSide(color: theme.colorScheme.primary, width: 3),
-        ),
-      ),
       child: Column(
-        children: [
-          for (int i = 0; i < 4; ++i)
-            SizedBox(
-              height: _kRowHeight,
-              child: Center(
-                child: RotatedBox(
-                  quarterTurns: 3,
-                  child: Text(
-                    rigSlotTitle(i),
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.primary,
-                      fontWeight: .bold,
-                    ),
-                  ),
-                ),
-              ),
+        children: [for (int i = 0; i < 4; ++i) _channelSegment(theme, i)],
+      ),
+    );
+  }
+
+  Widget _channelSegment(ThemeData theme, int channel) {
+    final color = getChannelColor(channel);
+    return Container(
+      key: Key('channel-gutter-$channel'),
+      height: _kRowHeight,
+      decoration: BoxDecoration(
+        border: Border(right: BorderSide(color: color, width: 3)),
+      ),
+      child: Center(
+        child: RotatedBox(
+          quarterTurns: 3,
+          child: Text(
+            rigSlotTitle(channel),
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: color,
+              fontWeight: .bold,
             ),
-        ],
+          ),
+        ),
       ),
     );
   }
