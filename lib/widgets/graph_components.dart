@@ -16,7 +16,6 @@ import '../models/display_unit.dart';
 import '../models/gap_list.dart';
 import '../models/graph_data_source.dart';
 import '../models/load_cell.dart';
-import '../utils/nice_step.dart';
 import 'channel_palette.dart';
 import 'graph/axis_math.dart';
 import 'graph/block_reduction_cache.dart';
@@ -1376,10 +1375,10 @@ _AxisLines _fitTimeLines(
 }
 
 /// Draw one axis's grid lines and tick labels from [lines], enumerated for
-/// the current window (X: seconds since session start, via [_fitTimeLines];
-/// Y: display units, via [_enumAxisLines] at [YAxisRange.tickDelta]). Major
-/// tick lines go to [gridMajor], everything else to [gridMinor]; the caller
-/// paints both paths after both axes are drawn.
+/// current window (X: seconds since session start, via [_fitTimeLines];
+/// Y: precomputed display ticks from [YAxisRange.ticks]). Major lines go to
+/// [gridMajor], others to [gridMinor]; the caller paints both paths after both
+/// axes are drawn.
 void _drawAxis(
   Canvas canvas,
   Path gridMinor,
@@ -1944,8 +1943,8 @@ _GraphLayout? _setupGraphFrame(
 /// Handles the pipeline common to both: frame setup, Y-range for the visible
 /// window, axes/grid, zero baseline, missing-data hatching, and the
 /// tile-cached envelope rendering. Subclasses define the series being
-/// plotted -- [series] (per-channel [EnvelopeSeries]), [computeYRange],
-/// [yTickLabel] -- plus layout tweaks and cache-key extras.
+/// plotted -- [series] (per-channel [EnvelopeSeries]) and [computeYRange] --
+/// plus layout tweaks and cache-key extras.
 abstract class _TimeSeriesGraphPainter extends CustomPainter {
   final GraphDataSource _data;
   final DisplayUnit _unit;
@@ -2009,22 +2008,11 @@ abstract class _TimeSeriesGraphPainter extends CustomPainter {
   /// [graphSz] sizes the block grid and tick density.
   YAxisRange? computeYRange(double viewStart, double viewEnd, Size graphSz);
 
-  String yTickLabel(double tick, YAxisRange yRange);
-
   /// Whether this series depends on tares. First differences cancel them.
   bool get includeTares => false;
 
-  /// Optional chrome drawn after the axes, before the data lines. [yRange]
-  /// and [valueToY] are this paint pass's axis mapping, [viewStart]/
-  /// [viewEnd] the visible sample window.
-  void drawOverlay(
-    Canvas canvas,
-    Size graphSz,
-    YAxisRange yRange,
-    double Function(double value) valueToY,
-    double viewStart,
-    double viewEnd,
-  ) {}
+  /// Optional chrome drawn after the axes, before the data lines.
+  void drawOverlay(Canvas canvas) {}
 
   /// Optional chrome drawn in the right gutter, before the Y-axis labels, so
   /// the labels sit on top of it.
@@ -2044,6 +2032,8 @@ abstract class _TimeSeriesGraphPainter extends CustomPainter {
       _data,
       geometry.value,
       topSpace: topSpace,
+      // TODO: Y labels centered on the top/bottom border overhang the pane;
+      // reserve their half-height and enough space at the Force/dF/dt seam.
       bottomSpace: showXLabels ? _kGraphBottomSpace : 4,
       minSamples: 1 + firstSampleOffset,
       frameColor: colorScheme.primary.withAlpha(150),
@@ -2135,16 +2125,22 @@ abstract class _TimeSeriesGraphPainter extends CustomPainter {
       gridMajor,
       graphSz,
       orientation: .y,
-      lines: _enumAxisLines(
-        yRange.yMin,
-        yRange.yMax,
-        step: yRange.tickDelta,
-        stepCeil: niceStepCeil,
-        enumSlack: 0.0,
-        labelFor: (tick) => yTickLabel(tick, yRange),
-        posOf: valueToY,
-        labels: labels,
-        textColor: colorScheme.onSurface,
+      lines: _AxisLines(
+        [
+          for (final t in yRange.ticks)
+            _AxisTick(
+              t.value,
+              valueToY(t.value),
+              labels.prepare(
+                t.label,
+                color: colorScheme.onSurface,
+                bold: t.bold,
+              ),
+              t.major,
+            ),
+        ],
+        yRange.minorValues.map(valueToY),
+        clipLabels: false,
       ),
       showLabels: true,
     );
@@ -2152,8 +2148,8 @@ abstract class _TimeSeriesGraphPainter extends CustomPainter {
       ..color = colorScheme.onSurface.withAlpha(45)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 0.2;
-    // Major lines echo the bold labels: same tiers on screen. The zero
-    // baseline ([_drawZeroBaseline], alpha 130 @ 0.8) stays a tier above.
+    // Major grid lines echo major labels. The zero baseline
+    // ([_drawZeroBaseline], alpha 130 @ 0.8) stays a tier above.
     final gridMajorPen = Paint()
       ..color = colorScheme.onSurface.withAlpha(80)
       ..style = PaintingStyle.stroke
@@ -2184,7 +2180,7 @@ abstract class _TimeSeriesGraphPainter extends CustomPainter {
       color: colorScheme.error,
     );
 
-    drawOverlay(canvas, graphSz, yRange, valueToY, viewStart, viewEnd);
+    drawOverlay(canvas);
 
     // -- Data lines (tile-cached envelope) --
     final workRemains = _paintEnvelopeDataLayer(
@@ -2309,13 +2305,6 @@ class _ForceGraphPainter extends _TimeSeriesGraphPainter {
       );
     }
   }
-
-  @override
-  String yTickLabel(double tick, YAxisRange yRange) => _formatTickLabel(
-    tick / yRange.rung.factor,
-    yRange.rung.symbol,
-    yRange.decimals,
-  );
 }
 
 /// Derivative graph: the first difference of each channel, scaled to display
@@ -2406,39 +2395,21 @@ class _DerivativeGraphPainter extends _TimeSeriesGraphPainter {
       }
     }
     // No channel data: degenerate 0..1 axis via [computeYAxisRange]'s guard.
-    return computeYAxisRange(dMin ?? 0.0, dMax ?? 0.0, _unit, graphSz.height);
+    return computeYAxisRange(
+      dMin ?? 0.0,
+      dMax ?? 0.0,
+      _unit,
+      graphSz.height,
+      perSecond: true,
+    );
   }
 
   @override
-  String yTickLabel(double tick, YAxisRange yRange) =>
-      '${_formatTickValue(tick / yRange.rung.factor, yRange.decimals)}/s';
-
-  @override
-  void drawOverlay(
-    Canvas canvas,
-    Size graphSz,
-    YAxisRange yRange,
-    double Function(double value) valueToY,
-    double viewStart,
-    double viewEnd,
-  ) {
+  void drawOverlay(Canvas canvas) {
     final dLabel = labels.prepare(
-      'dF/dt (${yRange.rung.symbol}/s)',
+      'dF/dt',
       color: colorScheme.onSurface.withAlpha(150),
     );
     canvas.drawParagraph(dLabel, const Offset(4, 2));
   }
 }
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-String _formatTickLabel(double value, String unitSymbol, int decimals) =>
-    '${_formatTickValue(value, decimals)} $unitSymbol';
-
-/// Tick label digits, fixed at [decimals] (derived from the tick step by
-/// [DisplayUnit.axisDecimalsFor]): every label on one axis shares a width,
-/// and ticks always resolve their step.
-String _formatTickValue(double value, int decimals) =>
-    value.toStringAsFixed(decimals);
