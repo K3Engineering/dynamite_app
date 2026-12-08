@@ -270,9 +270,14 @@ class BleLinkManager extends ChangeNotifier {
   static const Duration reconnectSettleDelay = Duration(seconds: 5);
 
   /// Per-device "do not reconnect before" embargo, stamped in [_teardownLink].
-  /// Scanning and picker results deliberately do not clear it: the platform's
-  /// cancellation reservation is keyed by the same device id.
+  /// A fresh picker result ends an ordinary live-link embargo, but not the
+  /// platform reservation in [_webConnectCancellationNotBefore].
   final Map<String, DateTime> _reconnectNotBefore = {};
+
+  /// universal_ble_web reserves a device for 5 s when [disconnect] cancels its
+  /// pending connect. A picker result does not cancel that reservation, unlike
+  /// the ordinary live-link teardown tracked above.
+  final Map<String, DateTime> _webConnectCancellationNotBefore = {};
 
   bool reconnectPendingFor(String deviceId) {
     final notBefore = _reconnectNotBefore[deviceId];
@@ -699,6 +704,9 @@ class BleLinkManager extends ChangeNotifier {
           ),
         ),
       );
+      // On web the future represents the one-shot Chrome picker, not an ongoing
+      // native scan. A rejected auto-connect must not leave its UI spinning.
+      if (isWeb) _isScanning = false;
     } catch (e) {
       // Plain catch: the web picker errors are Errors, not Exceptions.
       _isScanning = false;
@@ -1001,6 +1009,11 @@ class BleLinkManager extends ChangeNotifier {
       // Already torn down by a cancel, a newer attempt, or a refusal that
       // arrived via [_onConnectionChange] first.
       if (!identical(_link, connecting)) return;
+      if (isWeb) {
+        _webConnectCancellationNotBefore[transport.deviceId] = _now().add(
+          reconnectSettleDelay,
+        );
+      }
       _outcomes[transport.deviceId] = ConnectRefused(
         e is TimeoutException
             ? ConnectFailureKind.timeout
@@ -1045,6 +1058,12 @@ class BleLinkManager extends ChangeNotifier {
   }
 
   Future<void> _connectPickedWebDevice(DiscoveredDevice device) async {
+    final cancelledUntil = _webConnectCancellationNotBefore[device.deviceId];
+    if (cancelledUntil == null || !cancelledUntil.isAfter(_now())) {
+      // Showing the device in Chrome's fresh picker is the live-link settle
+      // signal. It cannot settle a separately cancelled platform connect.
+      _reconnectNotBefore.remove(device.deviceId);
+    }
     try {
       await connectToDevice(device.deviceId);
     } catch (e) {
@@ -1059,6 +1078,11 @@ class BleLinkManager extends ChangeNotifier {
     // Stamped here, not in the callback: by the time it runs the state is
     // already `disconnecting`, so its `wasActive` check is false.
     if (link.isLinkUp) _stampAlive(link.platformDeviceId);
+    if (isWeb && link is Connecting) {
+      _webConnectCancellationNotBefore[link.platformDeviceId] = _now().add(
+        reconnectSettleDelay,
+      );
+    }
     final settled = await _closePlatformLink(Closing(link.transport!));
     if (!settled && !(link.transport?.isSimulated ?? true)) {
       _events.emit(BleDisconnectTimeout(link.displayName));

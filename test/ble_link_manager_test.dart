@@ -1794,6 +1794,40 @@ void main() {
       },
     );
 
+    test('an early web picker result reconnects after a clean disconnect', () {
+      fakeAsync((async) {
+        final (link, _) = wire(
+          isWeb: true,
+          now: () =>
+              DateTime.fromMillisecondsSinceEpoch(async.elapsed.inMilliseconds),
+        );
+        unawaited(link.connectToDevice(deviceId));
+        async.elapse(const Duration(seconds: 4));
+        expect(link.isStreaming, isTrue);
+
+        // Scan closes the live link, then opens Chrome's picker. The mock's
+        // first periodic advert has not fired when the explicit pick arrives.
+        unawaited(link.toggleScan());
+        async.elapse(const Duration(milliseconds: 300));
+        expect(link.linkState, BtLinkState.idle);
+        expect(link.reconnectPendingFor(deviceId), isTrue);
+
+        MockBlePlatform.instance.updateScanResult(
+          BleDevice(
+            deviceId: deviceId,
+            name: 'Repicked',
+            services: [btServiceId],
+          ),
+        );
+        async.elapse(const Duration(seconds: 4));
+
+        expect(link.isStreaming, isTrue);
+        expect(link.reconnectPendingFor(deviceId), isFalse);
+        expect(link.isScanning, isFalse);
+        teardownLink(async, link);
+      });
+    });
+
     test(
       'hot-restart shutdown invalidates post-connect setup synchronously',
       () {
@@ -1924,8 +1958,11 @@ void main() {
         async.flushMicrotasks();
         expect(link.linkState, BtLinkState.idle);
 
-        // universal_ble_web keys its cancellation reservation by device id, so
-        // a picker result must not bypass the app's embargo either.
+        // Unlike a live-link close, a fresh pick must not clear the cancelled
+        // connect's reservation. Closing the one-shot picker still ends the
+        // app-level scan indication.
+        unawaited(link.toggleScan());
+        async.elapse(const Duration(milliseconds: 300));
         MockBlePlatform.instance.updateScanResult(
           BleDevice(
             deviceId: deviceId,
@@ -1936,6 +1973,7 @@ void main() {
         async.flushMicrotasks();
         expect(link.reconnectPendingFor(deviceId), isTrue);
         expect(link.linkState, BtLinkState.idle);
+        expect(link.isScanning, isFalse);
 
         async.elapse(const Duration(seconds: 4));
         expect(link.reconnectPendingFor(deviceId), isTrue);
