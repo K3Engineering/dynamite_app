@@ -14,7 +14,7 @@ import '../widgets/wide_layout.dart';
 
 /// Push the OTA update screen; [onDone] is the shell jump it runs after a
 /// flash completes. Every entry point (the Live and Devices update notices, the
-/// Settings firmware card) goes through here, so there is one push to change.
+/// device-details firmware card) goes through here, so there is one push to change.
 void openFirmwareUpdate(BuildContext context, {required VoidCallback onDone}) {
   Navigator.of(context).push<void>(
     MaterialPageRoute<void>(
@@ -63,7 +63,7 @@ final class _Failed extends _Stage {
   final String error;
 }
 
-/// The OTA update flow, pushed from the Settings firmware card or an
+/// The OTA update flow, pushed from the device-details firmware card or an
 /// update-available notice.
 ///
 /// Offer rule (see `firmware_release.dart`): the device should run the

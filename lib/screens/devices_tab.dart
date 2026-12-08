@@ -8,25 +8,26 @@ import '../services/ble_link_manager.dart';
 import '../services/demo_device.dart';
 import '../services/feed_health_tracker.dart';
 import '../services/recording_controller.dart';
+import '../services/rig_state.dart';
 import '../utils/format.dart';
 import '../widgets/bt_icon.dart';
+import '../widgets/device_name_dialog.dart';
 import '../widgets/empty_placeholder.dart';
 import '../widgets/feed_health_indicator.dart';
 import '../widgets/firmware_update_notice.dart';
 import '../widgets/middle_click_autoscroll.dart';
+import '../widgets/rig_slots_section.dart';
 import '../widgets/rssi_indicator.dart';
 import '../widgets/section_header.dart';
 import '../widgets/snackbars.dart';
 import '../status_colors.dart';
 import '../widgets/wide_layout.dart';
+import 'device_details_screen.dart';
 import 'firmware_update_screen.dart';
 import 'load_cell_wiring_screen.dart';
 
 class DevicesTab extends StatefulWidget {
-  const new({super.key, required this.onGoToSettings});
-
-  /// The active row's gear action; the app shell owns the tab index.
-  final VoidCallback onGoToSettings;
+  const new({super.key});
 
   @override
   State<DevicesTab> createState() => _DevicesTabState();
@@ -174,12 +175,11 @@ class _DevicesTabState extends State<DevicesTab> {
               for (final row in [...freshRows, ...staleRows])
                 row.device.deviceId == activeId
                     ? _ActiveDeviceRow(
-                        name: row.device.name ?? 'Unknown device',
+                        name: bt.connectedDeviceName,
                         model: bt.connectedDeviceInfo?.model,
                         linkState: bt.linkState,
                         connectedRssi: bt.connectedRssi,
                         onDisconnect: bt.disconnectSelectedDevice,
-                        onGoToSettings: widget.onGoToSettings,
                         // Already on Devices, the tab a completed flash lands
                         // on, so "Done" has nowhere to jump.
                         onReviewUpdate: () =>
@@ -201,13 +201,12 @@ class _DevicesTabState extends State<DevicesTab> {
               const SizedBox(height: 8),
               if (activeId == demoDeviceId)
                 _ActiveDeviceRow(
-                  name: 'Demo Device',
+                  name: bt.connectedDeviceName,
                   icon: Icons.science,
                   model: bt.connectedDeviceInfo?.model,
                   linkState: bt.linkState,
                   connectedRssi: null,
                   onDisconnect: bt.disconnectSelectedDevice,
-                  onGoToSettings: widget.onGoToSettings,
                   onReviewUpdate: () =>
                       openFirmwareUpdate(context, onDone: () {}),
                 )
@@ -230,6 +229,16 @@ class _DevicesTabState extends State<DevicesTab> {
                   ),
                 ),
               const SizedBox(height: 16),
+
+              if (bt.linkState == BtLinkState.streaming) ...[
+                const SectionHeader('Load cells'),
+                const SizedBox(height: 8),
+                RigSlotsSection(
+                  rig: context.read<RigState>(),
+                  recording: recording,
+                ),
+                const SizedBox(height: 16),
+              ],
 
               const SectionHeader('Hardware'),
               const SizedBox(height: 8),
@@ -361,7 +370,7 @@ typedef InactiveRowVisual = ({
 const double deviceActionButtonWidth = 136;
 
 /// Card width below which the active row moves its buttons onto their own row.
-/// Approximate: the tile's fixed chrome (edge padding, leading + gaps, the gear
+/// Approximate: the tile's fixed chrome (edge padding, leading + gaps, the info
 /// and the fixed-width Disconnect) sums to ~260px, leaving ~220px for the name.
 const double _activeRowSingleRowWidth = 480;
 
@@ -547,7 +556,6 @@ class _ActiveDeviceRow extends StatelessWidget {
     required this.linkState,
     required this.connectedRssi,
     required this.onDisconnect,
-    required this.onGoToSettings,
     required this.onReviewUpdate,
   });
 
@@ -566,9 +574,6 @@ class _ActiveDeviceRow extends StatelessWidget {
 
   final VoidCallback onDisconnect;
 
-  /// The gear button's action.
-  final VoidCallback onGoToSettings;
-
   /// Opens the firmware update screen from the notice line.
   final VoidCallback onReviewUpdate;
 
@@ -579,15 +584,19 @@ class _ActiveDeviceRow extends StatelessWidget {
     final onContainer = status.onStateContainer;
     final isConnecting = linkState == BtLinkState.connecting;
     final isDisconnecting = linkState == BtLinkState.disconnecting;
+    final isStreaming = linkState == BtLinkState.streaming;
 
     final actions = Row(
       mainAxisSize: .min,
       children: [
         IconButton(
-          icon: const Icon(Icons.settings_outlined),
-          tooltip: 'Device settings',
+          key: const Key('device_details'),
+          icon: const Icon(Icons.info_outline),
+          tooltip: 'Device details',
           visualDensity: .compact,
-          onPressed: onGoToSettings,
+          color: onContainer,
+          disabledColor: onContainer.withValues(alpha: 0.5),
+          onPressed: isStreaming ? () => openDeviceDetails(context) : null,
         ),
         SizedBox(
           width: deviceActionButtonWidth,
@@ -636,7 +645,28 @@ class _ActiveDeviceRow extends StatelessWidget {
                     ),
                 ],
               ),
-              title: Text(name),
+              title: Row(
+                children: [
+                  Flexible(child: Text(name, overflow: TextOverflow.ellipsis)),
+                  IconButton(
+                    key: const Key('edit_device_name'),
+                    icon: const Icon(Icons.edit_outlined),
+                    iconSize: 18,
+                    tooltip: 'Edit device name',
+                    visualDensity: .compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 36,
+                      height: 36,
+                    ),
+                    color: onContainer,
+                    disabledColor: onContainer.withValues(alpha: 0.5),
+                    onPressed: isStreaming
+                        ? () => showDeviceNameEditor(context)
+                        : null,
+                  ),
+                ],
+              ),
               // One Text.rich so the label wraps at word boundaries; a Row would
               // squeeze it to near-zero width on a phone.
               subtitle: Column(

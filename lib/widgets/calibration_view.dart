@@ -12,7 +12,7 @@ class CalibrationView extends StatelessWidget {
   const new({super.key, required this.board});
 
   /// The board calibration to render; null when the document is absent —
-  /// reachable only if the link drops while this page is open (the Settings
+  /// reachable only if the link drops while this page is open (the device-details
   /// row that opens it is tappable only with a document in hand).
   final BoardCalibration? board;
 

@@ -1,23 +1,32 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:universal_ble/universal_ble.dart';
 
 import 'package:dynamite_app/app_theme.dart';
 import 'package:dynamite_app/models/device_info.dart';
+import 'package:dynamite_app/screens/device_details_screen.dart';
 import 'package:dynamite_app/screens/devices_tab.dart';
 import 'package:dynamite_app/screens/load_cell_wiring_screen.dart';
 import 'package:dynamite_app/services/app_events.dart';
 import 'package:dynamite_app/services/ble_link_manager.dart';
 import 'package:dynamite_app/services/data_hub.dart';
 import 'package:dynamite_app/services/demo_device.dart';
+import 'package:dynamite_app/services/feed_health_tracker.dart';
+import 'package:dynamite_app/services/firmware_catalog.dart';
+import 'package:dynamite_app/services/firmware_update_service.dart';
 import 'package:dynamite_app/services/recording_controller.dart';
+import 'package:dynamite_app/services/rig_link_guard.dart';
+import 'package:dynamite_app/services/rig_state.dart';
 import 'package:dynamite_app/services/session_metadata.dart';
+import 'package:dynamite_app/widgets/rig_slots_section.dart';
 
 import 'helpers/mockble.dart';
 
 void main() {
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
     UniversalBle.setInstance(MockBlePlatform.instance);
     MockBlePlatform.instance.resetKnobs();
   });
@@ -69,7 +78,7 @@ void main() {
         ],
         child: MaterialApp(
           theme: AppTheme.light,
-          home: Scaffold(body: DevicesTab(onGoToSettings: () {})),
+          home: const Scaffold(body: DevicesTab()),
         ),
       ),
     );
@@ -81,6 +90,49 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(LoadCellWiringScreen), findsOneWidget);
+  });
+
+  testWidgets('connected device info opens the device-details page', (
+    tester,
+  ) async {
+    final fixture = await _DevicesFixture.create();
+    addTearDown(fixture.dispose);
+    await fixture.link.connectToDemoDevice();
+    await tester.pumpWidget(fixture.wrap(const DevicesTab()));
+    await tester.pump();
+
+    expect(find.byType(RigSlotsSection), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('device_details')));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(DeviceDetailsScreen), findsOneWidget);
+    expect(find.text('Device info'), findsOneWidget);
+    expect(find.text('Connection info'), findsOneWidget);
+    expect(find.text('Board calibration'), findsOneWidget);
+    expect(find.widgetWithText(ListTile, 'Firmware'), findsOneWidget);
+  });
+
+  testWidgets('connected device name can be edited from its row', (
+    tester,
+  ) async {
+    final fixture = await _DevicesFixture.create();
+    addTearDown(fixture.dispose);
+    await fixture.link.connectToDemoDevice();
+    await tester.pumpWidget(fixture.wrap(const DevicesTab()));
+    await tester.pump();
+
+    await tester.tap(find.byKey(const Key('edit_device_name')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Bench 2');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('device_name_save')));
+    await tester.pumpAndSettle();
+
+    expect(fixture.link.connectedStoredDeviceName, 'Bench 2');
+    expect(fixture.link.connectedDeviceName, 'Bench 2');
+    expect(find.text('Bench 2'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
   });
 
   testWidgets(
@@ -110,4 +162,100 @@ void main() {
       await tester.binding.setSurfaceSize(null);
     },
   );
+}
+
+class _DevicesFixture {
+  new _(this.prefs) {
+    streaming = ValueNotifier(false);
+    recording = RecordingController(
+      dataHub: hub,
+      streamingChanges: streaming,
+      streamingNow: () => streaming.value,
+      deviceMetadataSnapshot: () => toSessionDeviceMetadata(
+        name: link.connectedDeviceName,
+        info: link.connectedDeviceInfo!,
+      ),
+      deviceKvsSnapshot: () => rig.kvsSnapshot,
+      onSessionBoundary: () {},
+      events: events,
+    );
+    link = BleLinkManager(
+      events: events,
+      demo: demo,
+      onDeviceFlash: (flash) => rig.onFlashRead(
+        link.connectedDeviceId,
+        link.connectedDeviceName,
+        flash,
+      ),
+      onAdcData: (_) {},
+      onSampleRate: hub.setSampleRate,
+      isRecording: () => recording.sessionInProgress,
+    );
+    rig = RigState(
+      backend: () => link.backend,
+      connectedDeviceName: () => link.connectedDeviceName,
+      prefs: prefs,
+      events: events,
+      isRecording: () => recording.sessionInProgress,
+    );
+    guard = RigLinkGuard(
+      rig: rig,
+      linkChanges: link,
+      linkUpNow: () => link.isLinkUp,
+    );
+    feedHealth = FeedHealthTracker(
+      hub: hub,
+      streamingChanges: link,
+      streamingNow: () => link.isStreaming,
+    );
+    firmware = FirmwareUpdateService(
+      prefs: prefs,
+      link: link,
+      events: events,
+      catalog: GithubReleaseCatalog(),
+    );
+  }
+
+  static Future<_DevicesFixture> create() async =>
+      _DevicesFixture._(await SharedPreferences.getInstance());
+
+  final events = AppEvents();
+  final hub = DataHub();
+  final demo = DemoDevice();
+  final SharedPreferences prefs;
+  late final ValueNotifier<bool> streaming;
+  late final RecordingController recording;
+  late final BleLinkManager link;
+  late final RigState rig;
+  late final RigLinkGuard guard;
+  late final FeedHealthTracker feedHealth;
+  late final FirmwareUpdateService firmware;
+
+  Widget wrap(Widget child) => MultiProvider(
+    providers: [
+      Provider.value(value: feedHealth),
+      ChangeNotifierProvider.value(value: hub),
+      ChangeNotifierProvider.value(value: link),
+      ChangeNotifierProvider.value(value: rig),
+      ChangeNotifierProvider.value(value: recording),
+      ChangeNotifierProvider.value(value: firmware),
+    ],
+    child: MaterialApp(
+      theme: AppTheme.light,
+      home: Scaffold(body: child),
+    ),
+  );
+
+  Future<void> dispose() async {
+    await link.disconnectSelectedDevice();
+    feedHealth.dispose();
+    guard.dispose();
+    firmware.dispose();
+    rig.dispose();
+    recording.dispose();
+    streaming.dispose();
+    link.dispose();
+    demo.dispose();
+    hub.dispose();
+  }
 }
