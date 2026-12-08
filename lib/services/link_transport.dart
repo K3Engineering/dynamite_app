@@ -34,7 +34,8 @@ abstract interface class LinkTransport {
   /// throws on failure.
   Future<void> connect();
 
-  /// Release the platform link. Best-effort — never throws.
+  /// Unsubscribe the ADC feed, then release the platform link. Best-effort —
+  /// never throws; a failed unsubscribe does not prevent platform release.
   Future<void> disconnect();
 
   /// Negotiate the ATT MTU, or null when the platform/link doesn't (web, demo).
@@ -134,6 +135,7 @@ class BleLinkTransport implements LinkTransport {
   GattLinkBackend? _backend;
   int? _mtu;
   OtaClient? _otaClient;
+  bool _feedSubscribed = false;
   bool _disposed = false;
   bool _otaActive = false;
 
@@ -161,7 +163,15 @@ class BleLinkTransport implements LinkTransport {
   }
 
   @override
-  Future<void> disconnect() => releaseOrphanGatt(deviceId, disconnectTimeout);
+  Future<void> disconnect() async {
+    // Firmware releases its KVS lock when the ADC CCCD is disabled. Do that
+    // while the link is known to be alive instead of racing reconnect against
+    // the disconnect callback's cleanup. A failed stop must not leak the link.
+    try {
+      await unsubscribeFromAdcFeed();
+    } catch (_) {}
+    await releaseOrphanGatt(deviceId, disconnectTimeout);
+  }
 
   /// Best-effort release of a real platform link, also used for an orphaned
   /// GATT connection with no live transport object.
@@ -282,14 +292,19 @@ class BleLinkTransport implements LinkTransport {
       service.uuid,
       characteristic,
     );
+    _feedSubscribed = true;
   }
 
   @override
   Future<void> unsubscribeFromAdcFeed() async {
+    if (!_feedSubscribed) return;
     final service = _feedService;
     final characteristic = _feedCharacteristic;
-    if (service == null || characteristic == null) return;
+    if (service == null || characteristic == null) {
+      throw StateError('Subscribed ADC feed has no GATT characteristic');
+    }
     await UniversalBle.unsubscribe(deviceId, service.uuid, characteristic);
+    _feedSubscribed = false;
   }
 
   @override

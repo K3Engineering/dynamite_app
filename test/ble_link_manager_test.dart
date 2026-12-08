@@ -1490,7 +1490,10 @@ void main() {
         // radio: the pause unwound without a resubscribe, the platform side
         // was released, and no connection-lost notice fired.
         expect(link.linkState, BtLinkState.idle);
-        expect(MockBlePlatform.instance.gattOpLog, ['adc:unsub']);
+        expect(MockBlePlatform.instance.gattOpLog, [
+          'adc:unsub',
+          'link:disconnect',
+        ]);
         expect(MockBlePlatform.instance.disconnectCalls, [deviceId]);
         expect(seen, isEmpty);
         expect(link.linkBusy, isFalse);
@@ -1643,7 +1646,10 @@ void main() {
         expect(MockBlePlatform.instance.otaControlSubscriptionLog, [
           BleInputProperty.notification,
         ]);
-        expect(MockBlePlatform.instance.gattOpLog, ['adc:unsub']);
+        expect(MockBlePlatform.instance.gattOpLog, [
+          'adc:unsub',
+          'link:disconnect',
+        ]);
         expect(MockBlePlatform.instance.disconnectCalls, [deviceId]);
         expect(link.linkState, BtLinkState.idle);
         expect(seen, isEmpty);
@@ -1723,20 +1729,24 @@ void main() {
       });
     });
 
-    test('reconnecting after a clean disconnect reaches streaming again', () {
+    test('reconnecting after a clean disconnect releases the KVS lock', () {
       fakeAsync((async) {
+        final mock = MockBlePlatform.instance;
+        mock.kvsLockWhenStreaming = true;
         final (link, seen) = wire();
 
         unawaited(link.connectToDevice(deviceId));
         async.elapse(const Duration(seconds: 4));
         expect(link.isStreaming, isTrue);
 
+        mock.gattOpLog.clear();
         unawaited(link.disconnectSelectedDevice());
         async.elapse(const Duration(seconds: 4));
         expect(link.linkState, BtLinkState.idle);
+        expect(mock.gattOpLog, ['adc:unsub', 'link:disconnect']);
 
-        // The web reconnect-settle wait does not apply on native: an immediate
-        // reconnect proceeds without delay.
+        // The CCCD write must release the firmware lock before the platform
+        // disconnect completes; native has no reconnect-settle delay.
         unawaited(link.connectToDevice(deviceId));
         async.elapse(const Duration(seconds: 4));
 

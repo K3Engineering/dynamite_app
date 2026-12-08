@@ -114,7 +114,7 @@ class MockBlePlatform extends UniversalBlePlatform {
   final List<String> kvsCommandLog = [];
 
   /// Test spy: GATT ops in device-observed order (`adc:sub`/`adc:unsub`,
-  /// `kvs:<request>`).
+  /// `kvs:<request>`, `link:disconnect`).
   final List<String> gattOpLog = [];
 
   /// (Re)populate [kvsStore] from [snapshot], its folders written verbatim.
@@ -366,6 +366,7 @@ class MockBlePlatform extends UniversalBlePlatform {
   @override
   Future<void> disconnect(String deviceId, {String? error}) async {
     disconnectCalls.add(deviceId);
+    gattOpLog.add('link:disconnect');
     if (hangDisconnect) {
       // No callback: the client's disconnect-timeout reconciliation tears it
       // down.

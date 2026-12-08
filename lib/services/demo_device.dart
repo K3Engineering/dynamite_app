@@ -65,7 +65,7 @@ class DemoDevice implements LinkTransport, LinkBackend {
   Future<void> connect() async {}
 
   @override
-  Future<void> disconnect() async {}
+  Future<void> disconnect() => unsubscribeFromAdcFeed();
 
   @override
   Future<int?> negotiateMtu() async => null;
