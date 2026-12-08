@@ -11,6 +11,7 @@ import 'package:dynamite_app/models/load_cell.dart';
 import 'package:dynamite_app/models/display_unit.dart';
 import 'package:dynamite_app/models/device_profile.dart';
 import 'package:dynamite_app/models/session_catalog.dart';
+import 'package:dynamite_app/models/storage_capacity.dart';
 import 'package:dynamite_app/services/data_hub.dart';
 import 'package:dynamite_app/services/live_session_writer.dart';
 import 'package:dynamite_app/services/session_data.dart';
@@ -26,6 +27,56 @@ import 'helpers/session_data_fixture.dart';
 /// the file store's listing/damage/edit verdicts. Every test runs against
 /// the real dart:io backend pointed at a temp sessions root.
 void main() {
+  group('StorageCapacity', () {
+    test('runway applies the safety factor and clamps negative free space', () {
+      const gb = 1024 * 1024 * 1024;
+      const enough = StorageCapacity(usedBytes: 0, availableBytes: gb);
+      expect(
+        enough.recordingRunway.inSeconds,
+        (gb * 0.9 / kRecordingBytesPerSecond).floor(),
+      );
+      const none = StorageCapacity(usedBytes: 1024, availableBytes: 0);
+      expect(none.recordingRunway, Duration.zero);
+    });
+
+    test('usedFraction handles empty and stale capacity reports', () {
+      const empty = StorageCapacity(usedBytes: 0, availableBytes: 0);
+      expect(empty.usedFraction, 0);
+      const stale = StorageCapacity(usedBytes: 200, availableBytes: 0);
+      expect(stale.usedFraction, 1.0);
+      const normal = StorageCapacity(usedBytes: 1, availableBytes: 3);
+      expect(normal.usedFraction, 0.25);
+    });
+
+    test('browser detection warns for WebKit, not Chromium or Firefox', () {
+      const chrome =
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+          '(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+      const edge = '$chrome Edg/126.0.0.0';
+      const firefox =
+          'Mozilla/5.0 (X11; Linux x86_64; rv:127.0) Gecko/20100101 '
+          'Firefox/127.0';
+      for (final agent in [chrome, edge, firefox]) {
+        expect(userAgentMayAutoDelete(agent), isFalse, reason: agent);
+      }
+
+      const safari =
+          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
+          'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 '
+          'Safari/605.1.15';
+      const webView =
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) '
+          'AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
+      const iosChrome =
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) '
+          'AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/126.0.0.0 '
+          'Mobile/15E148 Safari/604.1';
+      for (final agent in [safari, webView, iosChrome]) {
+        expect(userAgentMayAutoDelete(agent), isTrue, reason: agent);
+      }
+    });
+  });
+
   const int channels = kAdcChannelCount;
 
   late Directory tmp;
