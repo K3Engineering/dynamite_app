@@ -78,7 +78,7 @@ const _redWire = (
 const List<_PinSpec> _pins = [
   (
     number: 1,
-    wireLabel: 'Black & clear',
+    wireLabel: 'Black & Clear',
     signal: 'EXC- / GND / SHIELD',
     swatches: [_blackWire, _clearWire],
   ),
@@ -329,9 +329,7 @@ class _MatingCard extends StatelessWidget {
             Text(
               'Standard 2.54 mm (0.1") pin header connectors also fit the '
               'socket.',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
+              style: theme.textTheme.bodyMedium,
             ),
           ],
         ),
