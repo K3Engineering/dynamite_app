@@ -240,6 +240,8 @@ bool isWebPickerDismissal(Object e) {
       (s.startsWith('BrowserError') && !s.contains('SecurityError'));
 }
 
+typedef _WebEmbargo = ({DateTime until, bool pickerClears});
+
 /// The BLE link state machine: adapter availability, scanning, connect /
 /// post-connect setup / disconnect, the web reconnect-settle embargo
 /// ([reconnectSettleDelay]), and live RSSI polling.
@@ -266,22 +268,18 @@ class BleLinkManager extends ChangeNotifier {
   /// of a pending connect. universal_ble_web reserves a cancelled device for
   /// 5 s, so a retry in that window is rejected even if the picker supplies a
   /// fresh-looking result. The app uses the same conservative wall-clock
-  /// embargo after every non-simulated web close; native needs neither wait.
+  /// embargo after live-link teardown and connect cancellation; native needs
+  /// neither wait.
   static const Duration reconnectSettleDelay = Duration(seconds: 5);
 
-  /// Per-device "do not reconnect before" embargo, stamped in [_teardownLink].
-  /// A fresh picker result ends an ordinary live-link embargo, but not the
-  /// platform reservation in [_webConnectCancellationNotBefore].
-  final Map<String, DateTime> _reconnectNotBefore = {};
-
-  /// universal_ble_web reserves a device for 5 s when [disconnect] cancels its
-  /// pending connect. A picker result does not cancel that reservation, unlike
-  /// the ordinary live-link teardown tracked above.
-  final Map<String, DateTime> _webConnectCancellationNotBefore = {};
+  /// Per-device "do not reconnect before" embargo. universal_ble_web reserves
+  /// a cancelled pending connect for 5 s; that reservation survives a picker
+  /// result, while the settling period after a live-link teardown does not.
+  final Map<String, _WebEmbargo> _webEmbargo = {};
 
   bool reconnectPendingFor(String deviceId) {
-    final notBefore = _reconnectNotBefore[deviceId];
-    return notBefore != null && notBefore.isAfter(_now());
+    final embargo = _webEmbargo[deviceId];
+    return embargo != null && embargo.until.isAfter(_now());
   }
 
   /// Whether [deviceId] can be connected right now: no link in flight and no
@@ -634,7 +632,9 @@ class BleLinkManager extends ChangeNotifier {
     await _updateBluetoothState();
   }
 
-  void _onScanResult(BleDevice result) {
+  void _onScanResult(BleDevice result) => _recordScanResult(result);
+
+  DiscoveredDevice _recordScanResult(BleDevice result) {
     // Plain ADV packets often omit the name (it may only ride in the
     // SCAN_RSP) and some stacks deliver each PDU as a separate callback, so a
     // nameless re-advertisement must not blank the row title.
@@ -651,11 +651,7 @@ class BleLinkManager extends ChangeNotifier {
       _outcomes.remove(mapped.deviceId);
     }
     notifyListeners();
-    // Web: the "scan" is Chrome's requestDevice() picker; the one result is
-    // the device the user just picked.
-    if (isWeb) {
-      unawaited(_connectPickedWebDevice(mapped));
-    }
+    return mapped;
   }
 
   void _onBluetoothAvailabilityChanged(AvailabilityState state) {
@@ -685,28 +681,36 @@ class BleLinkManager extends ChangeNotifier {
     }
     if (!canStartScan) return;
     await disconnectSelectedDevice();
-    // On web startScan is the requestDevice() picker and yields exactly one
-    // result; previously picked devices stay connectable (their handles live
-    // in universal_ble's device map for the page session), so they are kept.
+    // Web picker results stay connectable for the page session, so unlike a
+    // native advertisement scan a new picker does not clear earlier rows.
     final previousDevices = Map<String, DiscoveredDevice>.of(_devices);
     if (!isWeb) {
       _devices.clear();
     }
     _isScanning = true;
+    notifyListeners();
     try {
-      await UniversalBle.startScan(
-        scanFilter: ScanFilter(withServices: [btServiceId]),
-        platformConfig: PlatformConfig(
-          // Web Bluetooth gates GATT access per service: anything touched
-          // over GATT beyond the picker-filter service must be declared here.
-          web: WebOptions(
-            optionalServices: [btServiceId, btSvcDeviceInfo, otaServiceId],
+      if (isWeb) {
+        final result = await UniversalBle.requestDevice(
+          scanFilter: ScanFilter(withServices: [btServiceId]),
+          platformConfig: PickerPlatformConfig(
+            // Web Bluetooth gates GATT access per service: anything touched
+            // over GATT beyond the picker-filter service must be declared here.
+            web: WebOptions(
+              optionalServices: [btServiceId, btSvcDeviceInfo, otaServiceId],
+            ),
           ),
-        ),
-      );
-      // On web the future represents the one-shot Chrome picker, not an ongoing
-      // native scan. A rejected auto-connect must not leave its UI spinning.
-      if (isWeb) _isScanning = false;
+        );
+        // A picker is not a scan session. End it before connecting so the
+        // native-only "stop scanning before connect" path below stays native.
+        _isScanning = false;
+        final device = _recordScanResult(result);
+        unawaited(_connectPickedWebDevice(device));
+      } else {
+        await UniversalBle.startScan(
+          scanFilter: ScanFilter(withServices: [btServiceId]),
+        );
+      }
     } catch (e) {
       // Plain catch: the web picker errors are Errors, not Exceptions.
       _isScanning = false;
@@ -715,10 +719,12 @@ class BleLinkManager extends ChangeNotifier {
         ..addAll(previousDevices);
       notifyListeners();
       if (isWeb && isWebPickerDismissal(e)) {
-        debugPrint('Web scan picker closed without a selection: $e');
+        debugPrint('Device picker closed without a selection: $e');
         return;
       }
       rethrow;
+    } finally {
+      if (isWeb) _isScanning = false;
     }
     notifyListeners();
   }
@@ -782,24 +788,26 @@ class BleLinkManager extends ChangeNotifier {
     _rssiPollTimer = null;
   }
 
+  void _stampWebEmbargo(LinkTransport transport, {required bool pickerClears}) {
+    if (!isWeb || transport.isSimulated) return;
+    _webEmbargo[transport.deviceId] = (
+      until: _now().add(reconnectSettleDelay),
+      pickerClears: pickerClears,
+    );
+    _reconnectPoke?.cancel();
+    _reconnectPoke = Timer(reconnectSettleDelay, () {
+      _reconnectPoke = null;
+      notifyListeners();
+    });
+  }
+
   /// Local state reset once the platform has dropped (or been abandoned). Does
-  /// not call [notifyListeners]. Every non-simulated web close gets the embargo
-  /// because universal_ble_web also reserves a device whose connect was
-  /// cancelled before GATT came up.
+  /// not call [notifyListeners]. Reconnect embargoes are stamped where their
+  /// causes are known; Closing/Releasing no longer retains enough information
+  /// to distinguish a live link from an independently failed connect.
   void _teardownLink(LinkTransport transport) {
     transport.dispose();
     _stopRssiPolling();
-
-    if (isWeb && !transport.isSimulated) {
-      _reconnectNotBefore[transport.deviceId] = _now().add(
-        reconnectSettleDelay,
-      );
-      _reconnectPoke?.cancel();
-      _reconnectPoke = Timer(reconnectSettleDelay, () {
-        _reconnectPoke = null;
-        notifyListeners();
-      });
-    }
     _link = const NoLink();
   }
 
@@ -812,6 +820,9 @@ class BleLinkManager extends ChangeNotifier {
   /// Returns whether the platform settled.
   Future<bool> _closePlatformLink(Link closing) async {
     final transport = closing.transport!;
+    if (_link.isLinkUp) {
+      _stampWebEmbargo(transport, pickerClears: true);
+    }
     _link = closing;
     transport.dispose();
     _stopRssiPolling();
@@ -891,6 +902,7 @@ class BleLinkManager extends ChangeNotifier {
         wasActive && !(link.transport?.isOtaActive ?? false);
     if (wasActive) {
       _stampAlive(deviceId);
+      _stampWebEmbargo(link.transport!, pickerClears: true);
       if (reportConnectionLost) {
         if (err != null && err.isNotEmpty) {
           _outcomes[deviceId] = Disconnected(err);
@@ -1009,10 +1021,8 @@ class BleLinkManager extends ChangeNotifier {
       // Already torn down by a cancel, a newer attempt, or a refusal that
       // arrived via [_onConnectionChange] first.
       if (!identical(_link, connecting)) return;
-      if (isWeb) {
-        _webConnectCancellationNotBefore[transport.deviceId] = _now().add(
-          reconnectSettleDelay,
-        );
+      if (e is TimeoutException) {
+        _stampWebEmbargo(transport, pickerClears: false);
       }
       _outcomes[transport.deviceId] = ConnectRefused(
         e is TimeoutException
@@ -1058,11 +1068,10 @@ class BleLinkManager extends ChangeNotifier {
   }
 
   Future<void> _connectPickedWebDevice(DiscoveredDevice device) async {
-    final cancelledUntil = _webConnectCancellationNotBefore[device.deviceId];
-    if (cancelledUntil == null || !cancelledUntil.isAfter(_now())) {
-      // Showing the device in Chrome's fresh picker is the live-link settle
-      // signal. It cannot settle a separately cancelled platform connect.
-      _reconnectNotBefore.remove(device.deviceId);
+    // Re-selecting a device proves its old live-link GATT teardown settled.
+    // A cancelled connect instead retains universal_ble_web's own reservation.
+    if (_webEmbargo[device.deviceId]?.pickerClears ?? false) {
+      _webEmbargo.remove(device.deviceId);
     }
     try {
       await connectToDevice(device.deviceId);
@@ -1078,10 +1087,8 @@ class BleLinkManager extends ChangeNotifier {
     // Stamped here, not in the callback: by the time it runs the state is
     // already `disconnecting`, so its `wasActive` check is false.
     if (link.isLinkUp) _stampAlive(link.platformDeviceId);
-    if (isWeb && link is Connecting) {
-      _webConnectCancellationNotBefore[link.platformDeviceId] = _now().add(
-        reconnectSettleDelay,
-      );
+    if (link is Connecting) {
+      _stampWebEmbargo(link.transport, pickerClears: false);
     }
     final settled = await _closePlatformLink(Closing(link.transport!));
     if (!settled && !(link.transport?.isSimulated ?? true)) {

@@ -286,6 +286,29 @@ void main() {
       });
     });
 
+    test('a wedged ADC unsubscribe cannot block platform disconnect', () {
+      fakeAsync((async) {
+        final mock = MockBlePlatform.instance;
+        final (link, seen) = wire();
+        unawaited(link.connectToDevice(deviceId));
+        async.elapse(const Duration(seconds: 4));
+        expect(link.isStreaming, isTrue);
+
+        final unsubscribeGate = Completer<void>();
+        mock.feedUnsubscribeGate = unsubscribeGate;
+        unawaited(link.disconnectSelectedDevice());
+        async.elapse(const Duration(seconds: 4));
+
+        expect(link.linkState, BtLinkState.idle);
+        expect(mock.disconnectCalls, [deviceId]);
+        expect(mock.feedUnsubscribeCalls, 1);
+        expect(seen, isEmpty);
+
+        unsubscribeGate.complete();
+        async.flushMicrotasks();
+      });
+    });
+
     test('disconnecting mid post-connect setup tears down silently', () {
       fakeAsync((async) {
         final (link, seen) = wire();
@@ -307,6 +330,36 @@ void main() {
         teardownLink(async, link);
       });
     });
+
+    test(
+      'disconnecting during ADC subscribe still requests its unsubscribe',
+      () {
+        fakeAsync((async) {
+          final mock = MockBlePlatform.instance;
+          final subscribeGate = Completer<void>();
+          mock.feedSubscribeGate = subscribeGate;
+          final (link, seen) = wire();
+          unawaited(link.connectToDevice(deviceId));
+          async.elapse(const Duration(seconds: 4));
+          expect(link.linkState, BtLinkState.subscribing);
+
+          mock.gattOpLog.clear();
+          unawaited(link.disconnectSelectedDevice());
+          async.elapse(const Duration(seconds: 4));
+
+          expect(link.linkState, BtLinkState.idle);
+          expect(mock.feedUnsubscribeCalls, 1);
+          expect(mock.gattOpLog, ['adc:unsub', 'link:disconnect']);
+          expect(seen, isEmpty);
+
+          // Drain the abandoned platform operation and its notification timer.
+          subscribeGate.complete();
+          async.flushMicrotasks();
+          unawaited(mock.disconnect(deviceId));
+          async.flushMicrotasks();
+        });
+      },
+    );
 
     test('disconnecting mid stream-start tears down silently', () {
       fakeAsync((async) {
@@ -1004,6 +1057,25 @@ void main() {
       });
     });
 
+    test('listeners are notified while a scan is starting', () {
+      fakeAsync((async) {
+        final (link, _) = wire();
+        settleStartup(async);
+        var observedScanning = false;
+        link.addListener(() {
+          if (link.isScanning) observedScanning = true;
+        });
+
+        unawaited(link.toggleScan());
+        async.flushMicrotasks();
+        expect(observedScanning, isTrue);
+        expect(link.isScanning, isTrue);
+
+        unawaited(link.toggleScan());
+        async.flushMicrotasks();
+      });
+    });
+
     test(
       'a failing scan start rolls back state and restores the device list',
       () {
@@ -1642,10 +1714,12 @@ void main() {
         expect(secondError, isA<StateError>());
         expect(secondBodyCalls, 0);
         expect(MockBlePlatform.instance.otaDataBytes, 600);
-        // OTA cleanup skipped GATT after the accepted flash disposed the link.
+        // Accepted-flash disconnect also disables the OTA Control subscription.
         expect(MockBlePlatform.instance.otaControlSubscriptionLog, [
           BleInputProperty.notification,
+          BleInputProperty.disabled,
         ]);
+        expect(MockBlePlatform.instance.activeSubscriptions, isEmpty);
         expect(MockBlePlatform.instance.gattOpLog, [
           'adc:unsub',
           'link:disconnect',
@@ -1738,12 +1812,17 @@ void main() {
         unawaited(link.connectToDevice(deviceId));
         async.elapse(const Duration(seconds: 4));
         expect(link.isStreaming, isTrue);
+        expect(mock.activeSubscriptions, {
+          (btServiceId, btChrKvs),
+          (btServiceId, btChrAdcFeedId),
+        });
 
         mock.gattOpLog.clear();
         unawaited(link.disconnectSelectedDevice());
         async.elapse(const Duration(seconds: 4));
         expect(link.linkState, BtLinkState.idle);
         expect(mock.gattOpLog, ['adc:unsub', 'link:disconnect']);
+        expect(mock.activeSubscriptions, isEmpty);
 
         // The CCCD write must release the firmware lock before the platform
         // disconnect completes; native has no reconnect-settle delay.
@@ -1805,25 +1884,18 @@ void main() {
         async.elapse(const Duration(seconds: 4));
         expect(link.isStreaming, isTrue);
 
-        // Scan closes the live link, then opens Chrome's picker. The mock's
-        // first periodic advert has not fired when the explicit pick arrives.
         unawaited(link.toggleScan());
         async.elapse(const Duration(milliseconds: 300));
-        expect(link.linkState, BtLinkState.idle);
-        expect(link.reconnectPendingFor(deviceId), isTrue);
+        expect(link.linkState, BtLinkState.connecting);
+        expect(link.reconnectPendingFor(deviceId), isFalse);
+        expect(MockBlePlatform.instance.isScanActive, isFalse);
 
-        MockBlePlatform.instance.updateScanResult(
-          BleDevice(
-            deviceId: deviceId,
-            name: 'Repicked',
-            services: [btServiceId],
-          ),
-        );
         async.elapse(const Duration(seconds: 4));
 
         expect(link.isStreaming, isTrue);
         expect(link.reconnectPendingFor(deviceId), isFalse);
         expect(link.isScanning, isFalse);
+        expect(MockBlePlatform.instance.isScanActive, isFalse);
         teardownLink(async, link);
       });
     });
@@ -1892,6 +1964,7 @@ void main() {
           expect(saved, isFalse);
           expect(link.linkState, BtLinkState.idle);
           expect(link.isStreaming, isFalse);
+          expect(MockBlePlatform.instance.feedUnsubscribeCalls, 1);
           expect(seen.whereType<BleConnectionLost>(), hasLength(1));
         });
       },
@@ -1920,7 +1993,11 @@ void main() {
     test('a wrapped platform connectionTimeout records a timeout on web', () {
       fakeAsync((async) {
         MockBlePlatform.instance.failConnectWithConnectionTimeout = true;
-        final (link, _) = wire(isWeb: true);
+        final (link, _) = wire(
+          isWeb: true,
+          now: () =>
+              DateTime.fromMillisecondsSinceEpoch(async.elapsed.inMilliseconds),
+        );
         final errors = <Object>[];
         unawaited(link.connectToDevice(deviceId).catchError(errors.add));
         async.elapse(const Duration(seconds: 4));
@@ -1932,6 +2009,34 @@ void main() {
           ConnectFailureKind.timeout,
         );
         expect(link.linkState, BtLinkState.idle);
+        expect(link.reconnectPendingFor(deviceId), isTrue);
+        async.elapse(BleLinkManager.reconnectSettleDelay);
+        expect(link.reconnectPendingFor(deviceId), isFalse);
+      });
+    });
+
+    test('a fast web connect failure allows an immediate picker retry', () {
+      fakeAsync((async) {
+        final mock = MockBlePlatform.instance;
+        mock.failConnect = true;
+        final (link, seen) = wire(isWeb: true);
+        final errors = <Object>[];
+        unawaited(link.connectToDevice(deviceId).catchError(errors.add));
+        async.elapse(const Duration(seconds: 2));
+
+        expect(errors, hasLength(1));
+        expect(link.linkState, BtLinkState.idle);
+        expect(link.reconnectPendingFor(deviceId), isFalse);
+
+        mock.failConnect = false;
+        unawaited(link.toggleScan());
+        async.elapse(const Duration(seconds: 4));
+
+        expect(link.isStreaming, isTrue);
+        expect(link.isScanning, isFalse);
+        expect(mock.isScanActive, isFalse);
+        expect(seen, isEmpty);
+        teardownLink(async, link);
       });
     });
 
@@ -1959,21 +2064,13 @@ void main() {
         expect(link.linkState, BtLinkState.idle);
 
         // Unlike a live-link close, a fresh pick must not clear the cancelled
-        // connect's reservation. Closing the one-shot picker still ends the
-        // app-level scan indication.
+        // connect's reservation. The picker also starts no native scan session.
         unawaited(link.toggleScan());
         async.elapse(const Duration(milliseconds: 300));
-        MockBlePlatform.instance.updateScanResult(
-          BleDevice(
-            deviceId: deviceId,
-            name: 'Repicked',
-            services: [btServiceId],
-          ),
-        );
-        async.flushMicrotasks();
         expect(link.reconnectPendingFor(deviceId), isTrue);
         expect(link.linkState, BtLinkState.idle);
         expect(link.isScanning, isFalse);
+        expect(MockBlePlatform.instance.isScanActive, isFalse);
 
         async.elapse(const Duration(seconds: 4));
         expect(link.reconnectPendingFor(deviceId), isTrue);
