@@ -13,6 +13,7 @@ class TestFilePickerPlatform extends FilePickerPlatform {
 
   @override
   Future<Uri?> saveFile({
+    List<String>? allowedExtensions,
     required String fileName,
     required Uint8List bytes,
     required String mimeType,
