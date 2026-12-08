@@ -28,17 +28,4 @@ void main() {
     final s2 = await newSettings();
     expect(s2.displayUnit, DisplayUnit.kgf);
   });
-
-  test('unassigned-channel display options persist', () async {
-    final s = await newSettings();
-    expect(s.showMissingLoadCellHint, isTrue);
-    expect(s.hatchMissingLoadCells, isTrue);
-
-    await s.setShowMissingLoadCellHint(false);
-    await s.setHatchMissingLoadCells(false);
-
-    final s2 = await newSettings();
-    expect(s2.showMissingLoadCellHint, isFalse);
-    expect(s2.hatchMissingLoadCells, isFalse);
-  });
 }

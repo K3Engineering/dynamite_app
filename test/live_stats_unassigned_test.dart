@@ -61,8 +61,6 @@ void main() {
     );
 
     expect(find.text('CH 3'), findsOneWidget);
-    expect(find.text('No cell'), findsOneWidget);
-    expect(find.text('Settings ›'), findsOneWidget);
-    expect(find.text('Load cells'), findsOneWidget);
+    expect(find.text('No cell\nspecs'), findsOneWidget);
   });
 }

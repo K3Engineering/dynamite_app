@@ -91,8 +91,6 @@ void main() {
                 labels: const ['Golden', 'CH 1', 'CH 2', 'CH 3'],
                 activeChannels: active,
                 unassignedChannels: const [false, true, true, true],
-                showLoadCellSettingsHint: true,
-                hatchUnassignedChannels: true,
                 onToggleChannel: (i) => setState(() {
                   active[i] = !active[i];
                   toggledChannel = i;
@@ -116,9 +114,7 @@ void main() {
         ),
       );
 
-      expect(find.text('No cell'), findsNWidgets(3));
-      expect(find.text('Settings ›'), findsNWidgets(3));
-      expect(find.text('Load cells'), findsNWidgets(3));
+      expect(find.text('No cell\nspecs'), findsNWidgets(3));
       expect(tester.takeException(), isNull);
 
       // The label and larger Live value remain centered in their shared row.
@@ -127,10 +123,10 @@ void main() {
         closeTo(tester.getCenter(find.text('+1.000')).dy, 0.1),
       );
 
-      await tester.tap(find.text('No cell').first);
+      await tester.tap(find.text('No cell\nspecs').first);
       await tester.pump();
       expect(toggledChannel, 1);
-      expect(find.text('No cell'), findsNWidgets(2));
+      expect(find.text('No cell\nspecs'), findsNWidgets(2));
       expect(find.text('--'), findsNWidgets(3));
     },
   );

@@ -26,17 +26,12 @@ class AppSettings extends ChangeNotifier {
     _wakelockEnabled = _prefs.getBool(_keyWakelock) ?? false;
 
     _showDebugLiveValues = _prefs.getBool(_keyDebugLiveValues) ?? false;
-
-    _showMissingLoadCellHint = _prefs.getBool(_keyMissingLoadCellHint) ?? true;
-    _hatchMissingLoadCells = _prefs.getBool(_keyHatchMissingLoadCells) ?? true;
   }
 
   static const String _keyUnit = 'display_unit';
   static const String _keyActiveChannels = 'active_channels';
   static const String _keyWakelock = 'wakelock_enabled';
   static const String _keyDebugLiveValues = 'debug_live_values';
-  static const String _keyMissingLoadCellHint = 'missing_load_cell_hint';
-  static const String _keyHatchMissingLoadCells = 'hatch_missing_load_cells';
 
   final SharedPreferences _prefs;
 
@@ -63,13 +58,6 @@ class AppSettings extends ChangeNotifier {
   bool _showDebugLiveValues = false;
   bool get showDebugLiveValues => _showDebugLiveValues;
 
-  /// Visual comparison options for the unassigned-channel stats panel.
-  bool _showMissingLoadCellHint = true;
-  bool get showMissingLoadCellHint => _showMissingLoadCellHint;
-
-  bool _hatchMissingLoadCells = true;
-  bool get hatchMissingLoadCells => _hatchMissingLoadCells;
-
   Future<void> setDisplayUnit(DisplayUnit unit) async {
     _displayUnit = unit;
     notifyListeners();
@@ -95,17 +83,5 @@ class AppSettings extends ChangeNotifier {
     _showDebugLiveValues = enabled;
     notifyListeners();
     await _prefs.setBool(_keyDebugLiveValues, enabled);
-  }
-
-  Future<void> setShowMissingLoadCellHint(bool enabled) async {
-    _showMissingLoadCellHint = enabled;
-    notifyListeners();
-    await _prefs.setBool(_keyMissingLoadCellHint, enabled);
-  }
-
-  Future<void> setHatchMissingLoadCells(bool enabled) async {
-    _hatchMissingLoadCells = enabled;
-    notifyListeners();
-    await _prefs.setBool(_keyHatchMissingLoadCells, enabled);
   }
 }

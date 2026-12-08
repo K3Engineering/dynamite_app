@@ -159,26 +159,6 @@ class _SettingsTabState extends State<SettingsTab> {
                 onChanged: settings.setShowDebugLiveValues,
                 contentPadding: EdgeInsets.zero,
               ),
-
-              SwitchListTile(
-                title: const Text('Show load cell settings hint'),
-                subtitle: const Text(
-                  'Adds “Settings › Load cells” to unassigned channels in '
-                  'Live stats.',
-                ),
-                value: settings.showMissingLoadCellHint,
-                onChanged: settings.setShowMissingLoadCellHint,
-                contentPadding: EdgeInsets.zero,
-              ),
-              SwitchListTile(
-                title: const Text('Hatch channels without load cells'),
-                subtitle: const Text(
-                  'Adds diagonal hatching to their stats area.',
-                ),
-                value: settings.hatchMissingLoadCells,
-                onChanged: settings.setHatchMissingLoadCells,
-                contentPadding: EdgeInsets.zero,
-              ),
               const SizedBox(height: 24),
 
               const SectionHeader('Device settings'),

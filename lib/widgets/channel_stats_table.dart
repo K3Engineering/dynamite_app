@@ -39,8 +39,6 @@ class ChannelStatsTable extends StatelessWidget {
     required this.unit,
     required this.rows,
     this.clipped,
-    this.showLoadCellSettingsHint = false,
-    this.hatchUnassignedChannels = false,
   }) : assert(
          _oneValuePerChannel(
            labels,
@@ -85,13 +83,6 @@ class ChannelStatsTable extends StatelessWidget {
 
   /// Per-channel ADC-rail flag; null = no status display.
   final List<bool>? clipped;
-
-  /// Include the route to the fix under "No cell". Live stats only; a recorded
-  /// session describes an old rig, for which the route is not an instruction.
-  final bool showLoadCellSettingsHint;
-
-  /// Draw diagonal hatching inside each active unassigned channel's panel.
-  final bool hatchUnassignedChannels;
 
   // The icon/text row is 16, followed by 4 padding, a 3-high bar and 8 padding.
   // The label gutter reserves this height so its first stat aligns with Live.
@@ -244,14 +235,9 @@ class ChannelStatsTable extends StatelessWidget {
                               channel: i,
                               active: true,
                               onTap: () => onToggleChannel(i),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 2,
-                                ),
-                                child: _UnassignedChannelPanel(
-                                  showSettingsHint: showLoadCellSettingsHint,
-                                  hatched: hatchUnassignedChannels,
-                                ),
+                              child: const Padding(
+                                padding: EdgeInsets.symmetric(horizontal: 2),
+                                child: _UnassignedChannelPanel(),
                               ),
                             ),
                           )
@@ -334,89 +320,30 @@ class _DashedBarPainter extends CustomPainter {
       oldDelegate.color != color;
 }
 
-/// The stats substitute for an active channel with no load cell. It extends
-/// through the whole value area while preserving the normal row heights.
+/// The stats substitute for an active channel with no load cell. Bare text on
+/// the scaffold background: a 1-cell rig in force units leaves three columns
+/// in this state permanently, so any fill/border here reads louder than the
+/// live numbers beside it. "No cell specs" names the missing configuration
+/// (capacity / sensitivity) rather than claiming nothing is wired in — the
+/// device cannot detect whether a cell is plugged in.
 class _UnassignedChannelPanel extends StatelessWidget {
-  const new({required this.showSettingsHint, required this.hatched});
-
-  final bool showSettingsHint;
-  final bool hatched;
+  const new();
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final textStyle = Theme.of(context).textTheme.labelSmall
-        ?.copyWith(height: 1.2, color: scheme.onSurfaceVariant);
-    const radius = BorderRadius.all(Radius.circular(4));
-    return ClipRRect(
-      borderRadius: radius,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: scheme.surfaceContainerHighest,
-          border: Border.all(color: scheme.outlineVariant),
-          borderRadius: radius,
-        ),
-        child: CustomPaint(
-          // Behind the labels, over the tonal fill.
-          painter: hatched
-              ? _HatchPainter(scheme.outline.withValues(alpha: 0.10))
-              : null,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
-            child: Center(
-              child: Column(
-                mainAxisSize: .min,
-                children: [
-                  Text(
-                    'No cell',
-                    textAlign: .center,
-                    style: textStyle?.copyWith(fontWeight: .w600),
-                  ),
-                  if (showSettingsHint) ...[
-                    // Fixed lines keep the chevron attached to Settings when
-                    // a narrow column is combined with larger system text.
-                    Text(
-                      'Settings ›',
-                      textAlign: .center,
-                      style: textStyle?.copyWith(color: scheme.outline),
-                    ),
-                    Text(
-                      'Load cells',
-                      textAlign: .center,
-                      style: textStyle?.copyWith(color: scheme.outline),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
+    return Center(
+      child: Text(
+        // Two lines: the longest word fits a narrow phone column, and the
+        // extra height fits inside even a two-row session stats table.
+        'No cell\nspecs',
+        textAlign: .center,
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          height: 1.2,
+          color: Theme.of(context).colorScheme.outline,
         ),
       ),
     );
   }
-}
-
-class _HatchPainter extends CustomPainter {
-  const new(this.color);
-
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..strokeWidth = 1;
-    for (var x = -size.height; x < size.width; x += 6) {
-      canvas.drawLine(
-        Offset(x, size.height),
-        Offset(x + size.height, 0),
-        paint,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_HatchPainter oldDelegate) => oldDelegate.color != color;
 }
 
 /// ADC-rail warning icon: snaps on at the first clipped sample and fades out

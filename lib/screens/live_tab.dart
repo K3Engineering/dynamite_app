@@ -517,8 +517,6 @@ class LiveStats extends StatelessWidget {
                     settings.setChannelActive(i, !settings.activeChannels[i]),
                 unit: unit,
                 clipped: clipped,
-                showLoadCellSettingsHint: settings.showMissingLoadCellHint,
-                hatchUnassignedChannels: settings.hatchMissingLoadCells,
                 rows: [
                   ChannelStatsRow(
                     label: 'Live',

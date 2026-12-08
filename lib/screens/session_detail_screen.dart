@@ -175,7 +175,6 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
               for (final calibration in data.calibrations)
                 unit.isForce && calibration.loadCell == null,
             ],
-            hatchUnassignedChannels: settings.hatchMissingLoadCells,
             onToggleChannel: (index) => unawaited(
               SessionStore.instance
                   .toggleVisibleChannel(session.id, index)
