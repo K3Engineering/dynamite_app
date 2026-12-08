@@ -489,14 +489,6 @@ class LiveStats extends StatelessWidget {
       builder: (context, health, _) => ListenableBuilder(
         listenable: Listenable.merge([hub, ctrl]),
         builder: (context, _) {
-          // A force view shows '—' for an active channel with no cell; point at
-          // the fix once.
-          final anyUnassigned =
-              unit.isForce &&
-              settings.activeChannelIndices.any(
-                (i) => hub.calibrationFor(i).loadCell == null,
-              );
-
           // A live gap or no data flowing grays values out as stale.
           final stale = hub.liveEdgeIsGap || (health?.noDataFlowing ?? false);
 
@@ -517,10 +509,16 @@ class LiveStats extends StatelessWidget {
               ChannelStatsTable(
                 labels: rig.channelTitles,
                 activeChannels: settings.activeChannels,
+                unassignedChannels: [
+                  for (int i = 0; i < kAdcChannelCount; i++)
+                    unit.isForce && hub.calibrationFor(i).loadCell == null,
+                ],
                 onToggleChannel: (i) =>
                     settings.setChannelActive(i, !settings.activeChannels[i]),
                 unit: unit,
                 clipped: clipped,
+                showLoadCellSettingsHint: settings.showMissingLoadCellHint,
+                hatchUnassignedChannels: settings.hatchMissingLoadCells,
                 rows: [
                   ChannelStatsRow(
                     label: 'Live',
@@ -577,16 +575,6 @@ class LiveStats extends StatelessWidget {
                     ),
                 ],
               ),
-              if (anyUnassigned)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 4),
-                  child: Text(
-                    '— no load cell assigned (Settings › Load cells)',
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
               // Say why converted units show '—', once.
               if (switch (hub.boardCalibration) {
                     UnprovisionedBoardCalibration() =>
