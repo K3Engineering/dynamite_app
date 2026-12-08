@@ -115,7 +115,7 @@ class _PinoutCard extends StatelessWidget {
         ),
         const SizedBox(height: 4),
         Text(
-          'Screw side facing you, plug end up',
+          'Screws facing you, wires at the bottom',
           style: theme.textTheme.bodySmall?.copyWith(
             color: scheme.onSurfaceVariant,
           ),
@@ -163,6 +163,12 @@ class _PinoutCard extends StatelessWidget {
                   ],
                 );
               },
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Tighten all four screws firmly onto the stripped wire — loose '
+              'clamps can cause intermittent contact or lost signal.',
+              style: theme.textTheme.bodyMedium,
             ),
           ],
         ),
@@ -284,18 +290,16 @@ class _MatingCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: .start,
           children: [
-            Text(
-              'Plugging into the sampler',
-              style: theme.textTheme.titleSmall,
-            ),
+            Text('Pluggable terminal block', style: theme.textTheme.titleSmall),
             const SizedBox(height: 12),
             Center(
               child: Semantics(
                 image: true,
                 label:
                     'Side view showing the terminal block plug oriented with '
-                    'screws facing up, inserting horizontally into the '
-                    'shrouded socket on the sampler board',
+                    'screws facing up, unplugging from and inserting '
+                    'horizontally into the shrouded socket on the sampler '
+                    'board',
                 child: FittedBox(
                   fit: .scaleDown,
                   child: SizedBox(
@@ -315,20 +319,22 @@ class _MatingCard extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             Text(
-              'Insert with the screws facing up. The plug is keyed and only '
-              'fits one way.',
+              'The green terminal block ships seated in the sampler. It can '
+              'pull straight out for easier wiring or to swap load cells, '
+              'and reinserts with the screws facing up (keyed — fits one '
+              'way).',
               style: theme.textTheme.bodyMedium,
             ),
             const SizedBox(height: 8),
             Text(
-              'The friction fit is very stiff — seating and unplugging require '
-              'firm force.',
+              'The friction fit is very stiff — unplugging and seating both '
+              'require firm force.',
               style: theme.textTheme.bodyMedium,
             ),
             const SizedBox(height: 8),
             Text(
-              'Standard 2.54 mm (0.1") pin header connectors also fit the '
-              'socket.',
+              'Standard 2.54 mm (0.1") female header connectors '
+              'also fit the socket when the terminal block is unplugged',
               style: theme.textTheme.bodyMedium,
             ),
           ],
@@ -548,7 +554,7 @@ class _PlugFrontPainter extends CustomPainter {
 }
 
 /// Side cross-section of the 13.15 × 10.50 mm plug (left, screws up) mating
-/// into the right-angle 10.10 × 8.10 mm shrouded PCB header with its 0.80 mm
+/// with the right-angle 10.10 × 8.10 mm shrouded PCB header and its 0.80 mm
 /// square post (right).
 class _PlugMatingPainter extends CustomPainter {
   const new({
@@ -634,13 +640,21 @@ class _PlugMatingPainter extends CustomPainter {
       ..color = arrowColor
       ..strokeWidth = 2
       ..strokeCap = .round
+      ..strokeJoin = .round
       ..style = .stroke;
-    canvas.drawLine(const Offset(152, 58), const Offset(176, 58), arrowPaint);
-    final head = Path()
-      ..moveTo(170, 52)
-      ..lineTo(177, 58)
-      ..lineTo(170, 64);
-    canvas.drawPath(head, arrowPaint);
+    canvas.drawLine(
+      const Offset(151.5, 58),
+      const Offset(178.5, 58),
+      arrowPaint,
+    );
+    final heads = Path()
+      ..moveTo(157, 52.5)
+      ..lineTo(151, 58)
+      ..lineTo(157, 63.5)
+      ..moveTo(173, 52.5)
+      ..lineTo(179, 58)
+      ..lineTo(173, 63.5);
+    canvas.drawPath(heads, arrowPaint);
 
     final wallPaint = Paint()
       ..color = wallColor
