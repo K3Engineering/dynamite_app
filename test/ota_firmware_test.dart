@@ -924,6 +924,7 @@ void main() {
           );
           expect(selectedTrigger.stdout, contains('publish=true'));
         },
+        tags: 'slow',
       );
 
       test('does not inherit an ancestor release tag', () async {
@@ -934,7 +935,7 @@ void main() {
         final result = await resolve();
         expect(result.exitCode, isNonZero);
         expect(result.stderr, contains('No valid'));
-      });
+      }, tags: 'slow');
 
       test('rejects a dirty release checkout', () async {
         await commit('tagged');
@@ -945,7 +946,7 @@ void main() {
         final result = await resolve('v2.1.0-b10');
         expect(result.exitCode, isNonZero);
         expect(result.stderr, contains('clean working tree'));
-      });
+      }, tags: 'slow');
 
       test('rejects an invalid triggering tag', () async {
         await commit('tagged');
@@ -954,7 +955,7 @@ void main() {
         final result = await resolve('v2.1.1-b10');
         expect(result.exitCode, isNonZero);
         expect(result.stderr, contains('Invalid release tag'));
-      });
+      }, tags: 'slow');
 
       test('rejects a triggering tag which does not point at HEAD', () async {
         await commit('tagged');
@@ -963,14 +964,14 @@ void main() {
         final result = await resolve('v2.1.0-b11');
         expect(result.exitCode, isNonZero);
         expect(result.stderr, contains('no longer points at HEAD'));
-      });
+      }, tags: 'slow');
 
       test('rejects extra command-line arguments before reading Git', () async {
         final result = await runScript(['v2.1.0-b10', 'extra']);
 
         expect(result.exitCode, isNonZero);
         expect(result.stderr, contains('Usage:'));
-      });
+      }, tags: 'slow');
     });
   });
 }

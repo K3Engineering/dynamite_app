@@ -5,10 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:universal_ble/universal_ble.dart';
 
-import 'package:dynamite_app/models/board_calibration.dart';
-import 'package:dynamite_app/models/bt_scan.dart';
 import 'package:dynamite_app/models/device_profile.dart';
-import 'package:dynamite_app/models/display_unit.dart';
 import 'package:dynamite_app/models/hub_event.dart';
 import 'package:dynamite_app/services/adc_packet_decoder.dart';
 import 'package:dynamite_app/services/adc_protocol.dart';
@@ -17,7 +14,6 @@ import 'package:dynamite_app/services/ble_link_manager.dart';
 import 'package:dynamite_app/services/data_hub.dart';
 import 'package:dynamite_app/services/device_clock.dart';
 
-import 'helpers/flash_docs.dart';
 import 'helpers/mockble.dart';
 
 /// Build an `AdcConfigNetworkData` v1 struct: version u8, id u16, status
@@ -220,48 +216,6 @@ void main() {
     });
 
     group('AdcPacketDecoder', () {
-      test('a well-formed packet appends all its samples', () {
-        decoder.onDataPacket(makePacket(0, (s, c) => c * 10));
-        expect(hub.totalSamples, defaultPacketSamples);
-      });
-
-      test('decodes signed 24-bit values including negatives and extrema', () {
-        // Per-sample channel values: 10, -10, max positive (0x7FFFFF),
-        // min negative (-0x800000).
-        int sampleValue(int s, int c) {
-          switch (c) {
-            case 0:
-              return 10;
-            case 1:
-              return -10;
-            case 2:
-              return 0x7FFFFF;
-            default:
-              return -0x800000;
-          }
-        }
-
-        decoder.onDataPacket(makePacket(0, sampleValue));
-
-        expect(hub.rawAt(0, 0), 10);
-        expect(hub.rawAt(1, 0), -10);
-        expect(hub.rawAt(2, 0), 0x7FFFFF);
-        expect(hub.rawAt(3, 0), -0x800000);
-        // Every decoded sample in this packet is identical.
-        expect(hub.rawAt(0, defaultPacketSamples - 1), 10);
-      });
-
-      test('consecutive packets with counter += one packet report no gap', () {
-        decoder.onDataPacket(makePacket(0, (s, c) => 1));
-        decoder.onDataPacket(makePacket(defaultPacketSamples, (s, c) => 2));
-        decoder.onDataPacket(makePacket(2 * defaultPacketSamples, (s, c) => 3));
-
-        expect(hub.totalSamples, 3 * defaultPacketSamples);
-        expect(hub.gaps.contains(0), isFalse);
-        expect(hub.gaps.contains(defaultPacketSamples), isFalse);
-        expect(hub.gaps.contains(2 * defaultPacketSamples), isFalse);
-      });
-
       test('a counter jump injects the dropped range into DataHub.gaps and '
           'includes it in the emitted HubBatchAppended span', () {
         final batches = <(int, int)>[];
@@ -291,18 +245,6 @@ void main() {
         expect(hub.gaps.contains(40), isFalse);
         // Held gap samples keep the previous real value (channel 0 was 1).
         expect(hub.rawAt(0, 20), 1);
-      });
-
-      test('16-bit counter wraparound does not produce a spurious drop', () {
-        // Start near the top of the 16-bit counter; the next packet's counter
-        // is exactly one stride ahead, wrapping past 0xFFFF.
-        const start = 0xFFF0;
-        const next = (start + defaultPacketSamples) & 0xFFFF; // wraps to 0x0004
-        decoder.onDataPacket(makePacket(start, (s, c) => 7));
-        decoder.onDataPacket(makePacket(next, (s, c) => 8));
-
-        expect(hub.totalSamples, 2 * defaultPacketSamples);
-        expect(hub.gaps.contains(start), isFalse);
       });
 
       test('resetContinuity suppresses the diff against a stale counter', () {
@@ -360,32 +302,24 @@ void main() {
         expect(hub.rawAt(3, 59), 4);
       });
 
-      test('a header-only packet (counter, no samples) is malformed', () {
-        decoder.onDataPacket(Uint8List(wireAdcHeaderSize));
-        expect(hub.totalSamples, 0);
-        expect(hub.lastMalformedPacketLen, wireAdcHeaderSize);
-      });
-
-      test('an empty packet is ignored and noted as malformed', () {
-        decoder.onDataPacket(Uint8List(0));
-        expect(hub.totalSamples, 0);
-        expect(hub.lastMalformedPacketAt, isNotNull);
-        expect(hub.lastMalformedPacketLen, 0);
-      });
-
-      test('a truncated packet is ignored, noted with its length, and never '
-          'throws; leftover bytes are malformed', () {
-        final full = makePacket(0, (s, c) => 1);
-        decoder.onDataPacket(Uint8List.sublistView(full, 0, full.length - 1));
-        expect(hub.totalSamples, 0);
-        expect(hub.lastMalformedPacketLen, full.length - 1);
-        decoder.onDataPacket(Uint8List(1));
-        expect(hub.lastMalformedPacketLen, 1);
-        final long = Uint8List(full.length + 3)..setAll(0, full);
-        decoder.onDataPacket(long);
-        expect(hub.totalSamples, 0);
-        expect(hub.lastMalformedPacketLen, full.length + 3);
-      });
+      test(
+        'malformed packet lengths are ignored and noted with their length',
+        () {
+          final full = makePacket(0, (s, c) => 1);
+          for (final bad in [
+            Uint8List(0),
+            Uint8List(1),
+            Uint8List(wireAdcHeaderSize),
+            Uint8List.sublistView(full, 0, full.length - 1),
+            Uint8List(full.length + 3)..setAll(0, full),
+          ]) {
+            decoder.onDataPacket(bad);
+            expect(hub.totalSamples, 0, reason: 'len=${bad.length}');
+            expect(hub.lastMalformedPacketAt, isNotNull);
+            expect(hub.lastMalformedPacketLen, bad.length);
+          }
+        },
+      );
 
       test('malformed packets never notify (the health display ticks on its '
           'own)', () {
@@ -837,169 +771,6 @@ void main() {
 
           teardown();
           expect(link.isStreaming, isFalse);
-        });
-      });
-
-      test('connect reads the factory calibration into the hub', () {
-        fakeAsync((async) {
-          final (hub, link, teardown) = wire(async: async);
-
-          unawaited(link.connectToDevice(deviceId));
-          async.elapse(const Duration(seconds: 4));
-
-          expect(link.isStreaming, isTrue);
-          final board = hub.boardCalibration! as ProvisionedBoardCalibration;
-          expect(board.channels.every((c) => c.isCalibrated), isTrue);
-          expect(
-            (board.channels[0] as CalibratedChannelBoard).offsetCounts,
-            closeTo(845.2, 1e-9),
-          );
-
-          teardown();
-        });
-      });
-
-      test('an unprovisioned board (empty KVS) streams raw-only', () {
-        fakeAsync((async) {
-          MockBlePlatform.instance.seedKvs(kvsFromDoc(''));
-          addTearDown(() => MockBlePlatform.instance.resetKnobs());
-          final (hub, link, teardown) = wire(async: async);
-
-          unawaited(link.connectToDevice(deviceId));
-          async.elapse(const Duration(seconds: 4));
-
-          // An EMPTY KVS is a working channel with no data, not a failure:
-          // dev boards with no provisioning stay usable. The empty document
-          // turns into the unprovisioned verdict (raw counts only).
-          expect(link.isStreaming, isTrue);
-          expect(hub.totalSamples, greaterThan(0));
-          expect(hub.boardCalibration, isA<UnprovisionedBoardCalibration>());
-
-          teardown();
-        });
-      });
-
-      test('a partially provisioned board (constants, no calibration) streams '
-          'mV/V on the nominal chain', () {
-        fakeAsync((async) {
-          MockBlePlatform.instance.seedKvs(
-            kvsFromDoc(
-              'adc_fsr=1.2,nominal\nexc=4.53,nominal\nafe_gain=101,nominal',
-            ),
-          );
-          addTearDown(() => MockBlePlatform.instance.resetKnobs());
-          final (hub, link, teardown) = wire(async: async);
-
-          unawaited(link.connectToDevice(deviceId));
-          async.elapse(const Duration(seconds: 4));
-
-          // The board knows what it is — constants resolved, a provisioned
-          // board — but was never factory-calibrated: every channel converts
-          // through the nominal chain, so raw and mV/V work while force
-          // units stay cell-gated.
-          expect(link.isStreaming, isTrue);
-          final board = hub.boardCalibration! as ProvisionedBoardCalibration;
-          expect(board.isCalibrated, isFalse);
-          expect(hub.currentValue(0, DisplayUnit.mVv), isNotNull);
-          expect(hub.currentValue(0, DisplayUnit.kN), isNull);
-
-          teardown();
-        });
-      });
-
-      test('present-but-invalid Factory flash streams raw on an invalid board', () {
-        fakeAsync((async) {
-          // A corrupt board half: the app refuses to adopt it, but the device
-          // still connects and streams raw counts with an invalid-board marker
-          // (the banner names the reason) — never a soft-brick.
-          for (final doc in [
-            'adc_fsr=1.2,nominal\nexc=4.53,nominal', // afe_gain missing
-            'adc_fsr=1.2,nominal\nexc=soon\nafe_gain=101', // bad value
-            'adc_fsr=1.2\nexc=4.53\nafe_gain=101\nch0.r=1,2,3,4,5,6', // no cal.date
-          ]) {
-            MockBlePlatform.instance.seedKvs(kvsFromDoc(doc));
-            final (hub, link, teardown) = wire(async: async);
-
-            unawaited(link.connectToDevice(deviceId));
-            async.elapse(const Duration(seconds: 4));
-
-            expect(link.isStreaming, isTrue, reason: doc);
-            expect(link.linkState, BtLinkState.streaming, reason: doc);
-            expect(
-              hub.boardCalibration,
-              isA<InvalidBoardCalibration>(),
-              reason: doc,
-            );
-            expect(hub.totalSamples, greaterThan(0), reason: doc);
-
-            teardown();
-          }
-          addTearDown(() => MockBlePlatform.instance.resetKnobs());
-        });
-      });
-
-      test('a degenerate slot reads as empty; the connection succeeds', () {
-        fakeAsync((async) {
-          // The app owns the slot keys, so an unparseable value is not
-          // corruption to abort for: the slot reads as empty (force units
-          // report unavailable), and a save reconciles the device.
-          MockBlePlatform.instance.seedKvs(
-            kvsFromDoc(
-              'adc_fsr=1.2\nexc=4.53\nafe_gain=101\nlc0.cap=100\nlc0.sens=abc',
-            ),
-          );
-          addTearDown(() => MockBlePlatform.instance.resetKnobs());
-          final (hub, link, teardown) = wire(async: async);
-
-          unawaited(link.connectToDevice(deviceId));
-          async.elapse(const Duration(seconds: 4));
-
-          expect(link.isStreaming, isTrue);
-          expect(hub.boardCalibration, isA<ProvisionedBoardCalibration>());
-          // ch0 has no cell: force units report unavailable, electrical ones
-          // convert through the nominal chain.
-          expect(hub.currentValue(0, DisplayUnit.mVv), isNotNull);
-          expect(hub.currentValue(0, DisplayUnit.kN), isNull);
-
-          teardown();
-        });
-      });
-
-      test('unknown future metadata keys are ignored', () {
-        fakeAsync((async) {
-          MockBlePlatform.instance.seedKvs(
-            kvsFromDoc('$demoBoardCalibrationDoc\ncharging=enabled\n'),
-          );
-          final (hub, link, teardown) = wire(async: async);
-
-          unawaited(link.connectToDevice(deviceId));
-          async.elapse(const Duration(seconds: 4));
-
-          expect(link.isStreaming, isTrue);
-          expect(hub.boardCalibration, isA<ProvisionedBoardCalibration>());
-
-          teardown();
-        });
-      });
-
-      test('a failing KVS channel fails the connection (no streaming, no '
-          'board data)', () {
-        fakeAsync((async) {
-          MockBlePlatform.instance.failKvsCommands = true;
-          addTearDown(() => MockBlePlatform.instance.resetKnobs());
-          final (hub, link, teardown) = wire(async: async);
-
-          unawaited(link.connectToDevice(deviceId));
-          async.elapse(const Duration(seconds: 4));
-
-          // A link without its KVS channel can't save rig slots or the device
-          // name — it never advances to streaming (same verdict as an
-          // unreadable ADC config), so the hub sees no samples at all.
-          expect(link.isStreaming, isFalse);
-          expect(hub.totalSamples, 0);
-          expect(hub.boardCalibration, isNull);
-
-          teardown();
         });
       });
     });

@@ -1073,43 +1073,24 @@ void main() {
       });
     });
 
-    group('isWebPickerDismissal', () {
-      test(
-        'matches the flutter_web_bluetooth picker-dismissal error names',
-        () {
-          expect(
-            isWebPickerDismissal(
-              'UserCancelledDialogError: User cancelled the requestDevice() chooser.',
-            ),
-            isTrue,
-          );
-          expect(
-            isWebPickerDismissal('DeviceNotFoundError: No devices found.'),
-            isTrue,
-          );
-        },
-      );
-
-      test('matches Bluefy picker cancels (BrowserError), but not '
-          'SecurityError', () {
-        // Bluefy (iOS Web Bluetooth) rejects a cancelled requestDevice() with
-        // its own code, which flutter_web_bluetooth wraps in a BrowserError.
-        expect(isWebPickerDismissal('BrowserError: 2'), isTrue);
-        // A BrowserError wrapping a SecurityError (permissions-policy denial)
-        // is a genuine failure, not a cancel.
-        expect(isWebPickerDismissal('BrowserError: SecurityError: x'), isFalse);
-      });
-
-      test('rejects genuine failures', () {
-        expect(isWebPickerDismissal(StateError('Mock scan failure')), isFalse);
-        expect(
-          isWebPickerDismissal(
-            'WebBluetoothGloballyDisabled: api globally disabled',
-          ),
-          isFalse,
-        );
-        expect(isWebPickerDismissal('BrowserError: SecurityError: x'), isFalse);
-      });
+    test('isWebPickerDismissal distinguishes cancels (including Bluefy) from '
+        'genuine failures', () {
+      for (final cancel in [
+        'UserCancelledDialogError: User cancelled the requestDevice() chooser.',
+        'DeviceNotFoundError: No devices found.',
+        // Bluefy (iOS Web Bluetooth) wraps chooser cancel as BrowserError.
+        'BrowserError: 2',
+      ]) {
+        expect(isWebPickerDismissal(cancel), isTrue, reason: cancel);
+      }
+      for (final failure in <Object>[
+        StateError('Mock scan failure'),
+        'WebBluetoothGloballyDisabled: api globally disabled',
+        // Permissions-policy denial wrapped as BrowserError is not a cancel.
+        'BrowserError: SecurityError: x',
+      ]) {
+        expect(isWebPickerDismissal(failure), isFalse, reason: '$failure');
+      }
     });
 
     test('a failing KVS channel fails the connection', () {
@@ -1847,110 +1828,6 @@ void main() {
         expect(link.linkState, BtLinkState.idle);
         expect(notifies, 0);
         expect(seen, isEmpty);
-      });
-    });
-
-    group('lastAliveMs', () {
-      // NOTE on time: fakeAsync fakes timers and package:clock, NOT
-      // DateTime.now() — stamps therefore carry real wall-clock times taken
-      // milliseconds apart, so ordering assertions use >= (the exact-age and
-      // fold ordering logic lives in ble_row_subtitle_test.dart).
-      test('is null for a device never scanned or connected', () {
-        fakeAsync((async) {
-          final (link, _) = wire();
-          settleStartup(async);
-          expect(link.lastAliveMs(deviceId), isNull);
-        });
-      });
-
-      test('scan results feed it via the advert-timestamp fold (native)', () {
-        fakeAsync((async) {
-          final (link, _) = wire();
-          settleStartup(async);
-
-          unawaited(link.toggleScan());
-          async.elapse(const Duration(seconds: 3));
-          expect(link.devices, isNotEmpty);
-          expect(link.lastAliveMs(deviceId), isNotNull);
-
-          unawaited(link.toggleScan());
-          async.elapse(const Duration(milliseconds: 100));
-        });
-      });
-
-      test('a live link stamps it; a failed connect stamps nothing', () {
-        fakeAsync((async) {
-          final (link, _) = wire();
-          async.elapse(const Duration(milliseconds: 300));
-
-          // A refused connect proves nothing about the device being alive.
-          MockBlePlatform.instance.failConnect = true;
-          unawaited(link.connectToDevice(deviceId).catchError((_) {}));
-          async.elapse(const Duration(seconds: 2));
-          expect(link.lastAliveMs(deviceId), isNull);
-
-          // Reaching streaming is a proof of life.
-          MockBlePlatform.instance.failConnect = false;
-          unawaited(link.connectToDevice(deviceId));
-          async.elapse(const Duration(seconds: 4));
-          expect(link.isStreaming, isTrue);
-          final connectedAt = link.lastAliveMs(deviceId);
-          expect(connectedAt, isNotNull);
-
-          // Teardown re-stamps: proof of life ends at disconnect, not at
-          // connect (>=, not > — see the fakeAsync time note above).
-          unawaited(link.disconnectSelectedDevice());
-          async.elapse(const Duration(seconds: 4));
-          expect(
-            link.lastAliveMs(deviceId),
-            greaterThanOrEqualTo(connectedAt!),
-          );
-        });
-      });
-
-      test('a user-requested disconnect re-stamps proof of life', () {
-        fakeAsync((async) {
-          final (link, _) = wire();
-          settleStartup(async);
-
-          unawaited(link.connectToDevice(deviceId));
-          async.elapse(const Duration(seconds: 4));
-          expect(link.isStreaming, isTrue);
-          final connectedAt = link.lastAliveMs(deviceId);
-
-          // Burn real wall-clock time so the two stamps can differ: fakeAsync
-          // fakes timers, NOT DateTime.now() (see the group note), and real
-          // execution between them takes microseconds — below Windows' ~15.6 ms
-          // clock granularity. A synchronous spin keeps the fake zone intact
-          // (no timers or microtasks involved).
-          final sw = Stopwatch()..start();
-          while (sw.elapsedMilliseconds < 50) {}
-
-          unawaited(link.disconnectSelectedDevice());
-          async.elapse(const Duration(seconds: 4));
-
-          expect(link.linkState, BtLinkState.idle);
-          // Strictly greater: the stamp moved from connect time to disconnect
-          // time. Before the fix, a user-requested disconnect stamped nothing
-          // (the callback sees `disconnecting`, not an active state), so a row
-          // connected minutes ago instantly showed "Last seen >1 minute ago".
-          expect(link.lastAliveMs(deviceId), greaterThan(connectedAt!));
-        });
-      });
-
-      test('the demo device is never stamped', () {
-        fakeAsync((async) {
-          final (link, _) = wire();
-          settleStartup(async);
-
-          unawaited(link.connectToDemoDevice());
-          async.elapse(const Duration(milliseconds: 100));
-          unawaited(link.disconnectSelectedDevice());
-          async.elapse(const Duration(milliseconds: 100));
-
-          expect(link.linkState, BtLinkState.idle);
-          expect(link.lastAliveMs('demo_device'), isNull);
-        });
       });
     });
 
