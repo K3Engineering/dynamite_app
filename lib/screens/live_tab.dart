@@ -534,13 +534,6 @@ class LiveStats extends StatelessWidget {
                         hub.peakValue(i, unit, start: viewStart, end: viewEnd),
                     ],
                   ),
-                  ChannelStatsRow(
-                    label: 'Tare offset',
-                    values: [
-                      for (int i = 0; i < kAdcChannelCount; i++)
-                        hub.tareOffset(i, unit),
-                    ],
-                  ),
                   if (settings.showDebugLiveValues) ...[
                     ChannelStatsRow(
                       label: 'AC RMS (4 s)',
