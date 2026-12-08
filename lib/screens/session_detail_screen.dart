@@ -171,6 +171,10 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
           ChannelStatsTable(
             labels: channelLabels,
             activeChannels: visibleChannels,
+            unassignedChannels: [
+              for (final calibration in data.calibrations)
+                unit.isForce && calibration.loadCell == null,
+            ],
             onToggleChannel: (index) => unawaited(
               SessionStore.instance
                   .toggleVisibleChannel(session.id, index)
