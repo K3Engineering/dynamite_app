@@ -377,8 +377,8 @@ const Color _kHousingStroke = Color(0xFF216B41);
 const Color _kMetalFill = Color(0xFFCFD8DC);
 const Color _kMetalStroke = Color(0xFF546E7A);
 
-/// Front face of the 4-pole 2.54 mm plug (10.76 × 13.15 mm: 5.85 mm keyed
-/// nose over 7.30 mm M1.6 screw body) at ~11 px/mm.
+/// Front face of the 4-pole 2.54 mm plug (C2927485, 10.76 × 13.15 mm:
+/// 5.85 mm keyed nose over 7.30 mm M1.6 screw body) at ~11 px/mm.
 class _PlugFrontPainter extends CustomPainter {
   const new();
 
@@ -392,6 +392,10 @@ class _PlugFrontPainter extends CustomPainter {
       ..style = .stroke
       ..color = _kHousingStroke
       ..strokeWidth = 1.5;
+    final detailStroke = Paint()
+      ..style = .stroke
+      ..color = _kHousingStroke
+      ..strokeWidth = 1.1;
 
     _paintConductor(canvas, 49.5, 48.5);
     _paintConductor(canvas, 55.5, 56.5);
@@ -414,26 +418,14 @@ class _PlugFrontPainter extends CustomPainter {
     canvas.drawRRect(nose, fill);
     canvas.drawRRect(nose, stroke);
 
-    fill.color = _kHousingRecess;
-    for (int i = 0; i < 4; ++i) {
-      final bayLeft = 38.0 + i * 28.0;
-      canvas.drawRect(Rect.fromLTWH(bayLeft + 4.5, 11, 17, 21), fill);
-    }
-    final ribStroke = Paint()
-      ..style = .stroke
-      ..color = _kHousingStroke
-      ..strokeWidth = 1;
     fill.color = _kHousingLight;
-    const ribs = <Rect>[
-      Rect.fromLTWH(38, 8, 4.5, 24),
-      Rect.fromLTWH(59.5, 8, 6, 24),
-      Rect.fromLTWH(87.5, 8, 6, 24),
-      Rect.fromLTWH(115.5, 8, 6, 24),
-      Rect.fromLTWH(143.5, 8, 6.5, 24),
-    ];
-    for (final rib in ribs) {
-      canvas.drawRect(rib, fill);
-      canvas.drawRect(rib, ribStroke);
+    for (final cx in _poleCenters) {
+      final lug = RRect.fromRectAndRadius(
+        Rect.fromLTWH(cx - 4.25, 12, 8.5, 20),
+        const Radius.circular(0.75),
+      );
+      canvas.drawRRect(lug, fill);
+      canvas.drawRRect(lug, detailStroke);
     }
 
     const pinTextStyle = TextStyle(
@@ -455,14 +447,42 @@ class _PlugFrontPainter extends CustomPainter {
     );
     fill.color = _kHousingMid;
     canvas.drawRRect(body, fill);
+
+    // Concentric R=16 arches around each screw well (cy=85) step back above
+    // the proud cylindrical screw bosses; adjacent poles meet at y=77.25.
+    final scallopLine = Path()
+      ..moveTo(34, 77.25)
+      ..lineTo(38, 77.25);
+    for (int i = 0; i < _poleCenters.length; ++i) {
+      scallopLine.arcToPoint(
+        Offset(66.0 + i * 28.0, 77.25),
+        radius: const Radius.circular(16),
+      );
+    }
+    scallopLine.lineTo(154, 77.25);
+
+    final shoulderRecess = Path.from(scallopLine)
+      ..lineTo(154, 64.5)
+      ..lineTo(34, 64.5)
+      ..close();
+    fill.color = _kHousingNose;
+    canvas.drawPath(shoulderRecess, fill);
+
     fill.color = _kHousingLight;
-    canvas.drawRect(const Rect.fromLTWH(34.75, 60.75, 118.5, 7), fill);
+    canvas.drawRect(const Rect.fromLTWH(34.75, 60.75, 118.5, 3.75), fill);
     canvas.drawLine(
-      const Offset(34, 68),
-      const Offset(154, 68),
-      stroke..strokeWidth = 1.2,
+      const Offset(34, 64.5),
+      const Offset(154, 64.5),
+      detailStroke,
     );
-    stroke.strokeWidth = 1.5;
+    canvas.drawPath(
+      scallopLine,
+      Paint()
+        ..style = .stroke
+        ..color = _kHousingStroke
+        ..strokeWidth = 1.2
+        ..strokeJoin = .round,
+    );
     canvas.drawRRect(body, stroke);
 
     final slotPaint = Paint()
@@ -472,6 +492,10 @@ class _PlugFrontPainter extends CustomPainter {
     final metalBorder = Paint()
       ..style = .stroke
       ..color = _kMetalStroke
+      ..strokeWidth = 1;
+    final winStroke = Paint()
+      ..style = .stroke
+      ..color = _kHousingStroke
       ..strokeWidth = 1;
 
     for (int i = 0; i < _poleCenters.length; ++i) {
@@ -497,7 +521,7 @@ class _PlugFrontPainter extends CustomPainter {
       );
       fill.color = _kHousingRecess;
       canvas.drawRRect(win, fill);
-      canvas.drawRRect(win, ribStroke);
+      canvas.drawRRect(win, winStroke);
       fill.color = _kMetalFill.withValues(alpha: 0.75);
       canvas.drawRect(Rect.fromLTWH(cx - 4, 108, 8, 4), fill);
     }
@@ -553,9 +577,9 @@ class _PlugFrontPainter extends CustomPainter {
   bool shouldRepaint(_PlugFrontPainter oldDelegate) => false;
 }
 
-/// Side cross-section of the 13.15 × 10.50 mm plug (left, screws up) mating
-/// with the right-angle 10.10 × 8.10 mm shrouded PCB header and its 0.80 mm
-/// square post (right).
+/// Side view of the 13.15 × 10.50 mm plug (C2927485, left, screws up, with
+/// cutaway screw well) mating with the right-angle 10.10 × 8.10 mm shrouded
+/// PCB header and its 0.80 mm square post (right), at ~6.7 px/mm.
 class _PlugMatingPainter extends CustomPainter {
   const new({
     required this.wallColor,
@@ -575,11 +599,12 @@ class _PlugMatingPainter extends CustomPainter {
     final housingStroke = Paint()
       ..style = .stroke
       ..color = _kHousingStroke
-      ..strokeWidth = 1.5;
+      ..strokeWidth = 1.5
+      ..strokeJoin = .round;
 
     const wireColors = [_redWire, _greenWire, _whiteWire, _blackWire];
     for (int i = 0; i < wireColors.length; ++i) {
-      final y = 66.0 + i * 5.5;
+      final y = 53.5 + i * 5.5;
       final border = Paint()
         ..color = wireColors[i].border
         ..strokeWidth = 4.6
@@ -588,53 +613,103 @@ class _PlugMatingPainter extends CustomPainter {
         ..color = wireColors[i].fill
         ..strokeWidth = 3.0
         ..strokeCap = .round;
-      canvas.drawLine(Offset(14, y), Offset(56, y), border);
-      canvas.drawLine(Offset(14, y), Offset(56, y), core);
+      canvas.drawLine(Offset(14, y), Offset(60, y), border);
+      canvas.drawLine(Offset(14, y), Offset(60, y), core);
     }
 
-    final plugPath = Path()
-      ..moveTo(54, 28)
-      ..lineTo(103, 28)
-      ..lineTo(103, 38)
-      ..lineTo(142, 38)
-      ..lineTo(142, 80)
-      ..lineTo(103, 84)
-      ..lineTo(103, 96)
-      ..lineTo(54, 96)
-      ..close();
-    fill.color = _kHousingMid;
-    canvas.drawPath(plugPath, fill);
-
-    const ribRect = Rect.fromLTWH(103, 33, 39, 5);
+    final lugRect = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(126, 27.5, 13, 8.5),
+      const Radius.circular(0.75),
+    );
     fill.color = _kHousingLight;
-    canvas.drawRect(ribRect, fill);
-    canvas.drawRect(
-      ribRect,
+    canvas.drawRRect(lugRect, fill);
+    canvas.drawRRect(
+      lugRect,
       Paint()
         ..style = .stroke
         ..color = _kHousingStroke
         ..strokeWidth = 1.2,
     );
+
+    // C2927485 side profile oriented with screws up (y=26), 5.85 mm mating
+    // nose right (x=103..142), wire-entry relief left (x=54..62.5), and
+    // chamfered lower shoulder bottom-right.
+    final plugPath = Path()
+      ..moveTo(58.5, 26)
+      ..lineTo(99.5, 26)
+      ..lineTo(99.5, 29.5)
+      ..lineTo(103, 29.5)
+      ..lineTo(103, 35.5)
+      ..lineTo(142, 35.5)
+      ..lineTo(142, 68.5)
+      ..lineTo(136, 68.5)
+      ..quadraticBezierTo(136, 73, 133, 73)
+      ..lineTo(124, 73)
+      ..quadraticBezierTo(121.5, 75.6, 119, 73)
+      ..lineTo(103, 73)
+      ..lineTo(103, 78.5)
+      ..lineTo(99.5, 78.5)
+      ..lineTo(89, 96.5)
+      ..lineTo(54, 96.5)
+      ..lineTo(54, 61)
+      ..lineTo(56.2, 61)
+      ..lineTo(62.5, 31)
+      ..lineTo(58.5, 31)
+      ..close();
+    fill.color = _kHousingMid;
+    canvas.drawPath(plugPath, fill);
+
+    final nosePath = Path()
+      ..moveTo(103, 35.5)
+      ..lineTo(142, 35.5)
+      ..lineTo(142, 68.5)
+      ..lineTo(136, 68.5)
+      ..quadraticBezierTo(136, 73, 133, 73)
+      ..lineTo(124, 73)
+      ..quadraticBezierTo(121.5, 75.6, 119, 73)
+      ..lineTo(103, 73)
+      ..close();
+    fill.color = _kHousingNose;
+    canvas.drawPath(nosePath, fill);
+    canvas.drawLine(
+      const Offset(103, 35.5),
+      const Offset(103, 73),
+      Paint()
+        ..color = _kHousingStroke
+        ..strokeWidth = 1.2,
+    );
+
+    final skirtCrease = Path()
+      ..moveTo(62.5, 31)
+      ..lineTo(62.5, 91.5)
+      ..lineTo(54, 91.5);
+    canvas.drawPath(
+      skirtCrease,
+      Paint()
+        ..style = .stroke
+        ..color = _kHousingStroke.withValues(alpha: 0.75)
+        ..strokeWidth = 1,
+    );
     canvas.drawPath(plugPath, housingStroke);
 
     fill.color = _kHousingRecess;
-    canvas.drawRect(const Rect.fromLTWH(72, 28.75, 14, 15), fill);
+    canvas.drawRect(const Rect.fromLTWH(73, 26.75, 14, 13.5), fill);
     fill.color = _kMetalFill;
-    canvas.drawRect(const Rect.fromLTWH(73.5, 31, 11, 5), fill);
+    canvas.drawRect(const Rect.fromLTWH(74.5, 29, 11, 5), fill);
     canvas.drawRect(
-      const Rect.fromLTWH(73.5, 31, 11, 5),
+      const Rect.fromLTWH(74.5, 29, 11, 5),
       Paint()
         ..style = .stroke
         ..color = _kMetalStroke
         ..strokeWidth = 1,
     );
 
-    _paintLabel(canvas, 'Screws up', centerX: 79, topY: 6);
+    _paintLabel(canvas, 'Screws up', centerX: 80, topY: 6);
     final tickPaint = Paint()
       ..color = labelStyle.color ?? wallColor
       ..strokeWidth = 1.2
       ..strokeCap = .round;
-    canvas.drawLine(const Offset(79, 21), const Offset(79, 26), tickPaint);
+    canvas.drawLine(const Offset(80, 20.5), const Offset(80, 24.5), tickPaint);
 
     final arrowPaint = Paint()
       ..color = arrowColor
@@ -643,30 +718,30 @@ class _PlugMatingPainter extends CustomPainter {
       ..strokeJoin = .round
       ..style = .stroke;
     canvas.drawLine(
-      const Offset(151.5, 58),
-      const Offset(178.5, 58),
+      const Offset(151.5, 54.5),
+      const Offset(178.5, 54.5),
       arrowPaint,
     );
     final heads = Path()
-      ..moveTo(157, 52.5)
-      ..lineTo(151, 58)
-      ..lineTo(157, 63.5)
-      ..moveTo(173, 52.5)
-      ..lineTo(179, 58)
-      ..lineTo(173, 63.5);
+      ..moveTo(157, 49)
+      ..lineTo(151, 54.5)
+      ..lineTo(157, 60)
+      ..moveTo(173, 49)
+      ..lineTo(179, 54.5)
+      ..lineTo(173, 60);
     canvas.drawPath(heads, arrowPaint);
 
     final wallPaint = Paint()
       ..color = wallColor
       ..strokeWidth = 3
       ..strokeCap = .round;
-    canvas.drawLine(const Offset(188, 18), const Offset(188, 28), wallPaint);
-    canvas.drawLine(const Offset(188, 90), const Offset(188, 112), wallPaint);
+    canvas.drawLine(const Offset(188, 16), const Offset(188, 24), wallPaint);
+    canvas.drawLine(const Offset(188, 86), const Offset(188, 112), wallPaint);
 
     fill.color = pcbColor;
     canvas.drawRRect(
       RRect.fromRectAndRadius(
-        const Rect.fromLTWH(192, 98, 84, 6),
+        const Rect.fromLTWH(192, 91, 84, 6),
         const Radius.circular(1.5),
       ),
       fill,
@@ -674,7 +749,7 @@ class _PlugMatingPainter extends CustomPainter {
     _paintLabel(canvas, 'Sampler', centerX: 232, topY: 6);
 
     fill.color = _kHousingRecess;
-    canvas.drawRect(const Rect.fromLTWH(194, 30, 68, 58), fill);
+    canvas.drawRect(const Rect.fromLTWH(194, 25, 68, 58), fill);
 
     final pinOuter = Paint()
       ..color = _kMetalStroke
@@ -689,29 +764,29 @@ class _PlugMatingPainter extends CustomPainter {
       ..strokeJoin = .miter
       ..style = .stroke;
     final pinPath = Path()
-      ..moveTo(202, 58)
-      ..lineTo(244, 58)
-      ..lineTo(244, 111);
+      ..moveTo(202, 54.5)
+      ..lineTo(244, 54.5)
+      ..lineTo(244, 105);
     canvas.drawPath(pinPath, pinOuter);
     canvas.drawPath(pinPath, pinInner);
 
-    // Stepped upper shroud wall leaves the keying notch (y=33..38) open at the
-    // mouth so it visibly receives the plug's top rib.
+    // Stepped upper shroud wall leaves the keying notch (y=27.5..35.5) open
+    // from the mouth to x=235 so it visibly receives the nose's front-tip lug.
     final shroudWall = Path()
-      ..moveTo(194, 30)
-      ..lineTo(262, 30)
-      ..lineTo(262, 98)
-      ..lineTo(255, 98)
-      ..lineTo(255, 88)
-      ..lineTo(202, 88)
-      ..lineTo(202, 98)
-      ..lineTo(194, 98)
-      ..lineTo(194, 80)
-      ..lineTo(252, 80)
-      ..lineTo(252, 38)
-      ..lineTo(234, 38)
-      ..lineTo(234, 33)
-      ..lineTo(194, 33)
+      ..moveTo(194, 25)
+      ..lineTo(262, 25)
+      ..lineTo(262, 91)
+      ..lineTo(255, 91)
+      ..lineTo(255, 83)
+      ..lineTo(202, 83)
+      ..lineTo(202, 91)
+      ..lineTo(194, 91)
+      ..lineTo(194, 75)
+      ..lineTo(252, 75)
+      ..lineTo(252, 35.5)
+      ..lineTo(235, 35.5)
+      ..lineTo(235, 27.5)
+      ..lineTo(194, 27.5)
       ..close();
     fill.color = _kHousingNose;
     canvas.drawPath(shroudWall, fill);
