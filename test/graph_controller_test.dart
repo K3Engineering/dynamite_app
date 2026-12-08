@@ -392,6 +392,7 @@ void main() {
             ctrl: GraphController(isLiveSource: isLiveSource),
             unit: DisplayUnit.mVv.effective(data.unitAvailability),
             activeChannels: const [0, 1],
+            onUnitChanged: (_) {},
             showDerivative: showDerivative,
           ),
         ),
@@ -440,6 +441,52 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await tester.pump();
       semantics.dispose();
+    });
+
+    testWidgets('axis chip applies units and preserves availability', (
+      tester,
+    ) async {
+      final hub = calibratedHub();
+      final selected = <DisplayUnit>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: GraphWorkspace(
+            data: hub,
+            ctrl: GraphController(),
+            unit: .mVv,
+            activeChannels: const [0],
+            onUnitChanged: selected.add,
+          ),
+        ),
+      );
+
+      await tester.tap(find.byKey(const Key('display-unit-chip')));
+      await tester.pumpAndSettle();
+
+      final options = tester
+          .widgetList<RadioListTile<DisplayUnit>>(
+            find.byType(RadioListTile<DisplayUnit>),
+          )
+          .toList();
+      expect(
+        options.singleWhere((option) => option.value == .mV).enabled,
+        isTrue,
+      );
+      expect(
+        options.singleWhere((option) => option.value == .kgf).enabled,
+        isFalse,
+      );
+
+      final mvOption = find.widgetWithText(RadioListTile<DisplayUnit>, 'mV');
+      await tester.ensureVisible(mvOption);
+      await tester.pumpAndSettle();
+      await tester.tap(mvOption);
+      await tester.pumpAndSettle();
+      expect(selected, [DisplayUnit.mV]);
+      expect(find.byType(AlertDialog), findsNothing);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
     });
 
     testWidgets('zoom actions carry their names on their tappable nodes', (
@@ -495,6 +542,7 @@ void main() {
               ctrl: ctrl,
               unit: .raw,
               activeChannels: const [0],
+              onUnitChanged: (_) {},
             ),
           ),
         ),
@@ -552,6 +600,7 @@ void main() {
                 ctrl: ctrl,
                 unit: .raw,
                 activeChannels: const [0],
+                onUnitChanged: (_) {},
                 showDerivative: true,
               ),
             ),
@@ -667,6 +716,7 @@ void main() {
             ctrl: ctrl,
             unit: .mVv,
             activeChannels: [for (int i = 0; i < channels; i++) i],
+            onUnitChanged: (_) {},
           ),
         ),
       );
@@ -740,6 +790,7 @@ void main() {
                 ctrl: ctrl,
                 unit: .raw,
                 activeChannels: const [0],
+                onUnitChanged: (_) {},
                 showDerivative: true,
               ),
             ),
@@ -849,6 +900,7 @@ void main() {
                 ctrl: ctrl,
                 unit: .raw,
                 activeChannels: const [0],
+                onUnitChanged: (_) {},
               ),
             ),
           ),
