@@ -20,6 +20,7 @@ import '../widgets/snackbars.dart';
 import '../status_colors.dart';
 import '../widgets/wide_layout.dart';
 import 'firmware_update_screen.dart';
+import 'load_cell_wiring_screen.dart';
 
 class DevicesTab extends StatefulWidget {
   const new({super.key, required this.onGoToSettings});
@@ -228,6 +229,25 @@ class _DevicesTabState extends State<DevicesTab> {
                     'Demo Device',
                   ),
                 ),
+              const SizedBox(height: 16),
+
+              const SectionHeader('Hardware'),
+              const SizedBox(height: 8),
+              Card(
+                child: ListTile(
+                  leading: Icon(Icons.cable, color: scheme.outline),
+                  title: const Text('Load cell wiring'),
+                  subtitle: const Text(
+                    'Terminal block pinout and connector guide',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const LoadCellWiringScreen(),
+                    ),
+                  ),
+                ),
+              ),
             ],
           ),
         ),

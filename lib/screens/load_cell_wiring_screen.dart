@@ -1,0 +1,726 @@
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
+
+import '../widgets/info_cards.dart';
+import '../widgets/wide_layout.dart';
+
+const double _kSideBySideWidth = 500;
+
+/// Static hardware reference pushed from [DevicesTab]: pinout and mating
+/// orientation for the 4-pin 2.54 mm pluggable terminal block.
+class LoadCellWiringScreen extends StatelessWidget {
+  const new({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Load cell wiring')),
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) => ListView(
+            padding: EdgeInsets.symmetric(
+              horizontal: contentSideInset(constraints.maxWidth),
+              vertical: 16,
+            ),
+            children: const [
+              _PinoutCard(),
+              SizedBox(height: 16),
+              _MatingCard(),
+              SizedBox(height: 16),
+              _WirePrepCard(),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+typedef _PinSpec = ({
+  int number,
+  String wireLabel,
+  String signal,
+  List<_WireSwatchStyle> swatches,
+});
+
+/// Fill and outline for one conductor's insulation in [_PinRow] and the
+/// painters; [highlight] adds a specular streak for clear shield tubing.
+typedef _WireSwatchStyle = ({Color fill, Color border, bool highlight});
+
+const _blackWire = (
+  fill: Color(0xFF1C1C1C),
+  border: Color(0xFF607D8B),
+  highlight: false,
+);
+const _clearWire = (
+  fill: Color(0xFFCFD8DC),
+  border: Color(0xFF78909C),
+  highlight: true,
+);
+const _whiteWire = (
+  fill: Color(0xFFFAFAFA),
+  border: Color(0xFF78909C),
+  highlight: false,
+);
+const _greenWire = (
+  fill: Color(0xFF00A86B),
+  border: Color(0xFF006940),
+  highlight: false,
+);
+const _redWire = (
+  fill: Color(0xFFE53935),
+  border: Color(0xFF8E1B1B),
+  highlight: false,
+);
+
+/// Left-to-right terminal order facing the screw side with the keyed nose up.
+const List<_PinSpec> _pins = [
+  (
+    number: 1,
+    wireLabel: 'Black & Clear',
+    signal: 'EXC- / GND / SHIELD',
+    swatches: [_blackWire, _clearWire],
+  ),
+  (number: 2, wireLabel: 'White', signal: 'SIG-', swatches: [_whiteWire]),
+  (number: 3, wireLabel: 'Green', signal: 'SIG+', swatches: [_greenWire]),
+  (number: 4, wireLabel: 'Red', signal: 'EXC+', swatches: [_redWire]),
+];
+
+class _PinoutCard extends StatelessWidget {
+  const new();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
+    final diagram = Column(
+      mainAxisSize: .min,
+      children: [
+        Semantics(
+          image: true,
+          label:
+              'Front view of 4-pin green terminal block plug with screws '
+              'facing forward, keyed nose up, and wires 1 to 4 from left to '
+              'right: black and clear, white, green, red',
+          child: const FittedBox(
+            fit: .scaleDown,
+            child: SizedBox(
+              width: 188,
+              height: 212,
+              child: CustomPaint(painter: _PlugFrontPainter()),
+            ),
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'Screw side facing you, plug end up',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: scheme.onSurfaceVariant,
+          ),
+          textAlign: .center,
+        ),
+      ],
+    );
+
+    final pinRows = Column(
+      mainAxisSize: .min,
+      children: [
+        for (int i = 0; i < _pins.length; ++i) ...[
+          if (i > 0) const SizedBox(height: 8),
+          _PinRow(pin: _pins[i]),
+        ],
+      ],
+    );
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: .start,
+          children: [
+            Text('Terminal block pinout', style: theme.textTheme.titleSmall),
+            const SizedBox(height: 12),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                if (constraints.maxWidth >= _kSideBySideWidth) {
+                  return Row(
+                    crossAxisAlignment: .center,
+                    children: [
+                      diagram,
+                      const SizedBox(width: 20),
+                      Expanded(child: pinRows),
+                    ],
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: .stretch,
+                  children: [
+                    Center(child: diagram),
+                    const SizedBox(height: 16),
+                    pinRows,
+                  ],
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PinRow extends StatelessWidget {
+  const new({required this.pin});
+
+  final _PinSpec pin;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 20,
+              child: Text(
+                '${pin.number}',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontWeight: .w600,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            SizedBox(
+              width: 30,
+              child: Row(
+                children: [
+                  for (int i = 0; i < pin.swatches.length; ++i) ...[
+                    if (i > 0) const SizedBox(width: 4),
+                    _WireDot(style: pin.swatches[i]),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: .start,
+                mainAxisSize: .min,
+                children: [
+                  Text(
+                    pin.wireLabel,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: .w500,
+                    ),
+                  ),
+                  Text(
+                    pin.signal,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: scheme.primary,
+                      fontWeight: .w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _WireDot extends StatelessWidget {
+  const new({required this.style});
+
+  final _WireSwatchStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 12,
+      height: 12,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          shape: .circle,
+          color: style.highlight ? null : style.fill,
+          gradient: style.highlight
+              ? LinearGradient(
+                  begin: .topLeft,
+                  end: .bottomRight,
+                  colors: [Colors.white, style.fill],
+                )
+              : null,
+          border: Border.all(color: style.border),
+        ),
+      ),
+    );
+  }
+}
+
+class _MatingCard extends StatelessWidget {
+  const new();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final labelStyle =
+        theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant) ??
+        TextStyle(fontSize: 11, color: scheme.onSurfaceVariant);
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: .start,
+          children: [
+            Text(
+              'Plugging into the sampler',
+              style: theme.textTheme.titleSmall,
+            ),
+            const SizedBox(height: 12),
+            Center(
+              child: Semantics(
+                image: true,
+                label:
+                    'Side view showing the terminal block plug oriented with '
+                    'screws facing up, inserting horizontally into the '
+                    'shrouded socket on the sampler board',
+                child: FittedBox(
+                  fit: .scaleDown,
+                  child: SizedBox(
+                    width: 288,
+                    height: 124,
+                    child: CustomPaint(
+                      painter: _PlugMatingPainter(
+                        wallColor: scheme.outline,
+                        pcbColor: scheme.outlineVariant,
+                        arrowColor: scheme.primary,
+                        labelStyle: labelStyle,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Insert with the screws facing up. The plug is keyed and only '
+              'fits one way.',
+              style: theme.textTheme.bodyMedium,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'The friction fit is very stiff — seating and unplugging require '
+              'firm force.',
+              style: theme.textTheme.bodyMedium,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Standard 2.54 mm (0.1") pin header connectors also fit the '
+              'socket.',
+              style: theme.textTheme.bodyMedium,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _WirePrepCard extends StatelessWidget {
+  const new();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Column(
+          crossAxisAlignment: .start,
+          children: [
+            Text('Wire preparation', style: theme.textTheme.titleSmall),
+            const SizedBox(height: 8),
+            infoRow('Strip length', '5–6 mm'),
+            infoRow('Wire gauge', '26–20 AWG'),
+            infoRow('Screw', 'M1.6 slotted (0.1 N·m max)'),
+            infoRow('Pitch', '2.54 mm (0.1")'),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+const Color _kHousingMid = Color(0xFF4EB87B);
+const Color _kHousingNose = Color(0xFF43AB6F);
+const Color _kHousingLight = Color(0xFF65CE91);
+const Color _kHousingRecess = Color(0xFF2D8754);
+const Color _kHousingStroke = Color(0xFF216B41);
+const Color _kMetalFill = Color(0xFFCFD8DC);
+const Color _kMetalStroke = Color(0xFF546E7A);
+
+/// Front face of the 4-pole 2.54 mm plug (10.76 × 13.15 mm: 5.85 mm keyed
+/// nose over 7.30 mm M1.6 screw body) at ~11 px/mm.
+class _PlugFrontPainter extends CustomPainter {
+  const new();
+
+  static const _poleCenters = <double>[52, 80, 108, 136];
+  static const _slotAngles = <double>[0.52, 0.78, -0.44, 0.0];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final fill = Paint();
+    final stroke = Paint()
+      ..style = .stroke
+      ..color = _kHousingStroke
+      ..strokeWidth = 1.5;
+
+    _paintConductor(canvas, 49.5, 48.5);
+    _paintConductor(canvas, 55.5, 56.5);
+    _paintConductor(canvas, 80, 80);
+    _paintConductor(canvas, 108, 108);
+    _paintConductor(canvas, 136, 136);
+
+    _paintWire(canvas, startX: 48.5, endX: 50, style: _blackWire);
+    _paintWire(canvas, startX: 56.5, endX: 59, style: _clearWire);
+    _paintWire(canvas, startX: 80, endX: 79, style: _whiteWire);
+    _paintWire(canvas, startX: 108, endX: 105, style: _greenWire);
+    _paintWire(canvas, startX: 136, endX: 128, style: _redWire);
+
+    final nose = RRect.fromRectAndCorners(
+      const Rect.fromLTWH(38, 8, 112, 52),
+      topLeft: const Radius.circular(2),
+      topRight: const Radius.circular(2),
+    );
+    fill.color = _kHousingNose;
+    canvas.drawRRect(nose, fill);
+    canvas.drawRRect(nose, stroke);
+
+    fill.color = _kHousingRecess;
+    for (int i = 0; i < 4; ++i) {
+      final bayLeft = 38.0 + i * 28.0;
+      canvas.drawRect(Rect.fromLTWH(bayLeft + 4.5, 11, 17, 21), fill);
+    }
+    final ribStroke = Paint()
+      ..style = .stroke
+      ..color = _kHousingStroke
+      ..strokeWidth = 1;
+    fill.color = _kHousingLight;
+    const ribs = <Rect>[
+      Rect.fromLTWH(38, 8, 4.5, 24),
+      Rect.fromLTWH(59.5, 8, 6, 24),
+      Rect.fromLTWH(87.5, 8, 6, 24),
+      Rect.fromLTWH(115.5, 8, 6, 24),
+      Rect.fromLTWH(143.5, 8, 6.5, 24),
+    ];
+    for (final rib in ribs) {
+      canvas.drawRect(rib, fill);
+      canvas.drawRect(rib, ribStroke);
+    }
+
+    const pinTextStyle = TextStyle(
+      fontSize: 11,
+      fontWeight: .w700,
+      color: Color(0xFF0E3821),
+    );
+    for (int i = 0; i < _poleCenters.length; ++i) {
+      final tp = TextPainter(
+        text: TextSpan(text: '${i + 1}', style: pinTextStyle),
+        textDirection: .ltr,
+      )..layout();
+      tp.paint(canvas, Offset(_poleCenters[i] - tp.width / 2, 39));
+    }
+
+    final body = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(34, 60, 120, 66),
+      const Radius.circular(2),
+    );
+    fill.color = _kHousingMid;
+    canvas.drawRRect(body, fill);
+    fill.color = _kHousingLight;
+    canvas.drawRect(const Rect.fromLTWH(34.75, 60.75, 118.5, 7), fill);
+    canvas.drawLine(
+      const Offset(34, 68),
+      const Offset(154, 68),
+      stroke..strokeWidth = 1.2,
+    );
+    stroke.strokeWidth = 1.5;
+    canvas.drawRRect(body, stroke);
+
+    final slotPaint = Paint()
+      ..color = const Color(0xFF37474F)
+      ..strokeWidth = 2.1
+      ..strokeCap = .round;
+    final metalBorder = Paint()
+      ..style = .stroke
+      ..color = _kMetalStroke
+      ..strokeWidth = 1;
+
+    for (int i = 0; i < _poleCenters.length; ++i) {
+      final cx = _poleCenters[i];
+      const cy = 85.0;
+      fill.color = _kHousingRecess;
+      canvas.drawCircle(Offset(cx, cy), 9.8, fill);
+      fill.color = _kMetalFill;
+      canvas.drawCircle(Offset(cx, cy), 7.5, fill);
+      canvas.drawCircle(Offset(cx, cy), 7.5, metalBorder);
+
+      final dx = math.cos(_slotAngles[i]) * 6.2;
+      final dy = math.sin(_slotAngles[i]) * 6.2;
+      canvas.drawLine(
+        Offset(cx - dx, cy - dy),
+        Offset(cx + dx, cy + dy),
+        slotPaint,
+      );
+
+      final win = RRect.fromRectAndRadius(
+        Rect.fromLTWH(cx - 6, 104, 12, 11),
+        const Radius.circular(1),
+      );
+      fill.color = _kHousingRecess;
+      canvas.drawRRect(win, fill);
+      canvas.drawRRect(win, ribStroke);
+      fill.color = _kMetalFill.withValues(alpha: 0.75);
+      canvas.drawRect(Rect.fromLTWH(cx - 4, 108, 8, 4), fill);
+    }
+  }
+
+  static void _paintConductor(Canvas canvas, double topX, double bottomX) {
+    final outer = Paint()
+      ..color = _kMetalStroke
+      ..strokeWidth = 4.2
+      ..strokeCap = .round;
+    final inner = Paint()
+      ..color = _kMetalFill
+      ..strokeWidth = 2.6
+      ..strokeCap = .round;
+    final p0 = Offset(topX, 125);
+    final p1 = Offset(bottomX, 138);
+    canvas.drawLine(p0, p1, outer);
+    canvas.drawLine(p0, p1, inner);
+  }
+
+  static void _paintWire(
+    Canvas canvas, {
+    required double startX,
+    required double endX,
+    required _WireSwatchStyle style,
+  }) {
+    final path = Path()
+      ..moveTo(startX, 138)
+      ..cubicTo(startX, 162, endX - (endX - startX) * 0.2, 182, endX, 205);
+    final paint = Paint()
+      ..style = .stroke
+      ..strokeCap = .round;
+
+    paint
+      ..color = style.border
+      ..strokeWidth = 7.0;
+    canvas.drawPath(path, paint);
+
+    paint
+      ..color = style.fill
+      ..strokeWidth = 5.0;
+    canvas.drawPath(path, paint);
+
+    if (style.highlight) {
+      paint
+        ..color = Colors.white.withValues(alpha: 0.85)
+        ..strokeWidth = 1.6;
+      canvas.drawPath(path, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PlugFrontPainter oldDelegate) => false;
+}
+
+/// Side cross-section of the 13.15 × 10.50 mm plug (left, screws up) mating
+/// into the right-angle 10.10 × 8.10 mm shrouded PCB header with its 0.80 mm
+/// square post (right).
+class _PlugMatingPainter extends CustomPainter {
+  const new({
+    required this.wallColor,
+    required this.pcbColor,
+    required this.arrowColor,
+    required this.labelStyle,
+  });
+
+  final Color wallColor;
+  final Color pcbColor;
+  final Color arrowColor;
+  final TextStyle labelStyle;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final fill = Paint();
+    final housingStroke = Paint()
+      ..style = .stroke
+      ..color = _kHousingStroke
+      ..strokeWidth = 1.5;
+
+    const wireColors = [_redWire, _greenWire, _whiteWire, _blackWire];
+    for (int i = 0; i < wireColors.length; ++i) {
+      final y = 66.0 + i * 5.5;
+      final border = Paint()
+        ..color = wireColors[i].border
+        ..strokeWidth = 4.6
+        ..strokeCap = .round;
+      final core = Paint()
+        ..color = wireColors[i].fill
+        ..strokeWidth = 3.0
+        ..strokeCap = .round;
+      canvas.drawLine(Offset(14, y), Offset(56, y), border);
+      canvas.drawLine(Offset(14, y), Offset(56, y), core);
+    }
+
+    final plugPath = Path()
+      ..moveTo(54, 28)
+      ..lineTo(103, 28)
+      ..lineTo(103, 38)
+      ..lineTo(142, 38)
+      ..lineTo(142, 80)
+      ..lineTo(103, 84)
+      ..lineTo(103, 96)
+      ..lineTo(54, 96)
+      ..close();
+    fill.color = _kHousingMid;
+    canvas.drawPath(plugPath, fill);
+
+    const ribRect = Rect.fromLTWH(103, 33, 39, 5);
+    fill.color = _kHousingLight;
+    canvas.drawRect(ribRect, fill);
+    canvas.drawRect(
+      ribRect,
+      Paint()
+        ..style = .stroke
+        ..color = _kHousingStroke
+        ..strokeWidth = 1.2,
+    );
+    canvas.drawPath(plugPath, housingStroke);
+
+    fill.color = _kHousingRecess;
+    canvas.drawRect(const Rect.fromLTWH(72, 28.75, 14, 15), fill);
+    fill.color = _kMetalFill;
+    canvas.drawRect(const Rect.fromLTWH(73.5, 31, 11, 5), fill);
+    canvas.drawRect(
+      const Rect.fromLTWH(73.5, 31, 11, 5),
+      Paint()
+        ..style = .stroke
+        ..color = _kMetalStroke
+        ..strokeWidth = 1,
+    );
+
+    _paintLabel(canvas, 'Screws up', centerX: 79, topY: 6);
+    final tickPaint = Paint()
+      ..color = labelStyle.color ?? wallColor
+      ..strokeWidth = 1.2
+      ..strokeCap = .round;
+    canvas.drawLine(const Offset(79, 21), const Offset(79, 26), tickPaint);
+
+    final arrowPaint = Paint()
+      ..color = arrowColor
+      ..strokeWidth = 2
+      ..strokeCap = .round
+      ..style = .stroke;
+    canvas.drawLine(const Offset(152, 58), const Offset(176, 58), arrowPaint);
+    final head = Path()
+      ..moveTo(170, 52)
+      ..lineTo(177, 58)
+      ..lineTo(170, 64);
+    canvas.drawPath(head, arrowPaint);
+
+    final wallPaint = Paint()
+      ..color = wallColor
+      ..strokeWidth = 3
+      ..strokeCap = .round;
+    canvas.drawLine(const Offset(188, 18), const Offset(188, 28), wallPaint);
+    canvas.drawLine(const Offset(188, 90), const Offset(188, 112), wallPaint);
+
+    fill.color = pcbColor;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTWH(192, 98, 84, 6),
+        const Radius.circular(1.5),
+      ),
+      fill,
+    );
+    _paintLabel(canvas, 'Sampler', centerX: 232, topY: 6);
+
+    fill.color = _kHousingRecess;
+    canvas.drawRect(const Rect.fromLTWH(194, 30, 68, 58), fill);
+
+    final pinOuter = Paint()
+      ..color = _kMetalStroke
+      ..strokeWidth = 5
+      ..strokeCap = .square
+      ..strokeJoin = .miter
+      ..style = .stroke;
+    final pinInner = Paint()
+      ..color = _kMetalFill
+      ..strokeWidth = 3
+      ..strokeCap = .square
+      ..strokeJoin = .miter
+      ..style = .stroke;
+    final pinPath = Path()
+      ..moveTo(202, 58)
+      ..lineTo(244, 58)
+      ..lineTo(244, 111);
+    canvas.drawPath(pinPath, pinOuter);
+    canvas.drawPath(pinPath, pinInner);
+
+    // Stepped upper shroud wall leaves the keying notch (y=33..38) open at the
+    // mouth so it visibly receives the plug's top rib.
+    final shroudWall = Path()
+      ..moveTo(194, 30)
+      ..lineTo(262, 30)
+      ..lineTo(262, 98)
+      ..lineTo(255, 98)
+      ..lineTo(255, 88)
+      ..lineTo(202, 88)
+      ..lineTo(202, 98)
+      ..lineTo(194, 98)
+      ..lineTo(194, 80)
+      ..lineTo(252, 80)
+      ..lineTo(252, 38)
+      ..lineTo(234, 38)
+      ..lineTo(234, 33)
+      ..lineTo(194, 33)
+      ..close();
+    fill.color = _kHousingNose;
+    canvas.drawPath(shroudWall, fill);
+    canvas.drawPath(shroudWall, housingStroke);
+  }
+
+  void _paintLabel(
+    Canvas canvas,
+    String text, {
+    required double centerX,
+    required double topY,
+  }) {
+    final tp = TextPainter(
+      text: TextSpan(text: text, style: labelStyle),
+      textDirection: .ltr,
+    )..layout();
+    tp.paint(canvas, Offset(centerX - tp.width / 2, topY));
+  }
+
+  @override
+  bool shouldRepaint(_PlugMatingPainter old) =>
+      old.wallColor != wallColor ||
+      old.pcbColor != pcbColor ||
+      old.arrowColor != arrowColor ||
+      old.labelStyle != labelStyle;
+}
