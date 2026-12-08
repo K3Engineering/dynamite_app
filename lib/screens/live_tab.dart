@@ -266,6 +266,7 @@ class _LiveTabState extends State<LiveTab> {
       unit: unit,
       activeChannels: activeChannels,
       showDerivative: showDerivative,
+      onUnitChanged: context.read<AppSettings>().setDisplayUnit,
     );
   }
 }
