@@ -39,6 +39,9 @@ class MockBlePlatform extends UniversalBlePlatform {
   /// Whether the client holds the ADC feed subscription (see
   /// [kvsLockWhenStreaming]).
   bool _adcFeedSubscribed = false;
+  final Set<(String, String)> _activeSubscriptions = {};
+  Set<(String, String)> get activeSubscriptions =>
+      Set.unmodifiable(_activeSubscriptions);
 
   final List<Uint8List> _mockData = [];
   int _mockDataCount = 0;
@@ -114,7 +117,7 @@ class MockBlePlatform extends UniversalBlePlatform {
   final List<String> kvsCommandLog = [];
 
   /// Test spy: GATT ops in device-observed order (`adc:sub`/`adc:unsub`,
-  /// `kvs:<request>`).
+  /// `kvs:<request>`, `link:disconnect`).
   final List<String> gattOpLog = [];
 
   /// (Re)populate [kvsStore] from [snapshot], its folders written verbatim.
@@ -140,6 +143,10 @@ class MockBlePlatform extends UniversalBlePlatform {
 
   /// When true, disabling the ADC feed notification fails.
   bool failFeedUnsubscribe = false;
+
+  /// One-shot gate before the next ADC feed unsubscribe succeeds or fails.
+  Completer<void>? feedUnsubscribeGate;
+  int feedUnsubscribeCalls = 0;
 
   /// When true, the adapter-availability query fails.
   bool failAvailability = false;
@@ -203,6 +210,8 @@ class MockBlePlatform extends UniversalBlePlatform {
     failConnectViaCallback = false;
     failConnectWithConnectionTimeout = false;
     failFeedUnsubscribe = false;
+    feedUnsubscribeGate = null;
+    feedUnsubscribeCalls = 0;
     failAvailability = false;
     failScan = false;
     isEnabled = true;
@@ -222,6 +231,7 @@ class MockBlePlatform extends UniversalBlePlatform {
     gattOpLog.clear();
     seedKvs(demoKvs);
     _adcFeedSubscribed = false;
+    _activeSubscriptions.clear();
     _connectedDeviceId = null;
     _connectionState = BleConnectionState.disconnected;
     _scanTimer?.cancel();
@@ -313,6 +323,18 @@ class MockBlePlatform extends UniversalBlePlatform {
     _scanTimer = null;
   }
 
+  /// Test view of native scan state; Web picker calls never start this timer.
+  bool get isScanActive => _scanTimer != null;
+
+  @override
+  Future<BleDevice> requestDevice({
+    ScanFilter? scanFilter,
+    PickerPlatformConfig? platformConfig,
+  }) async {
+    if (failScan) throw StateError('Mock picker failure');
+    return _generateDevices().singleWhere((d) => d.deviceId == '2');
+  }
+
   @override
   Future<bool> isScanning() async {
     return _scanTimer != null;
@@ -366,6 +388,7 @@ class MockBlePlatform extends UniversalBlePlatform {
   @override
   Future<void> disconnect(String deviceId, {String? error}) async {
     disconnectCalls.add(deviceId);
+    gattOpLog.add('link:disconnect');
     if (hangDisconnect) {
       // No callback: the client's disconnect-timeout reconciliation tears it
       // down.
@@ -413,10 +436,27 @@ class MockBlePlatform extends UniversalBlePlatform {
         bleInputProperty == BleInputProperty.notification) {
       throw StateError('Mock feed subscribe failure');
     }
+    if (characteristic == btChrAdcFeedId &&
+        bleInputProperty == BleInputProperty.disabled) {
+      feedUnsubscribeCalls++;
+      final gate = feedUnsubscribeGate;
+      if (gate != null) {
+        feedUnsubscribeGate = null;
+        await gate.future;
+      }
+    }
     if (failFeedUnsubscribe &&
         characteristic == btChrAdcFeedId &&
         bleInputProperty == BleInputProperty.disabled) {
       throw StateError('Mock feed unsubscribe failure');
+    }
+    if (characteristic.isNotEmpty) {
+      final subscription = (service, characteristic);
+      if (bleInputProperty == BleInputProperty.disabled) {
+        _activeSubscriptions.remove(subscription);
+      } else {
+        _activeSubscriptions.add(subscription);
+      }
     }
     // Only the ADC feed drives the packet timer; KVS is request/response.
     if (characteristic == btChrOtaControl) {

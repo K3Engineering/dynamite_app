@@ -34,7 +34,8 @@ abstract interface class LinkTransport {
   /// throws on failure.
   Future<void> connect();
 
-  /// Release the platform link. Best-effort — never throws.
+  /// Unsubscribe the ADC feed, then release the platform link. Best-effort —
+  /// never throws; a failed unsubscribe does not prevent platform release.
   Future<void> disconnect();
 
   /// Negotiate the ATT MTU, or null when the platform/link doesn't (web, demo).
@@ -127,9 +128,14 @@ class BleLinkTransport implements LinkTransport {
 
   final Duration connectTimeout;
   final Duration disconnectTimeout;
+  static const Duration _disconnectUnsubscribeTimeout = Duration(
+    milliseconds: 500,
+  );
 
-  BleService? _feedService;
-  String? _feedCharacteristic;
+  /// Successful or still-in-flight subscribe operations. Entries are removed
+  /// before unsubscribing: a failed teardown unsubscribe is not useful to
+  /// retry, while an in-flight subscribe still needs that teardown attempt.
+  final Set<(String, String)> _subscriptions = {};
   KvsClient? _client;
   GattLinkBackend? _backend;
   int? _mtu;
@@ -161,7 +167,29 @@ class BleLinkTransport implements LinkTransport {
   }
 
   @override
-  Future<void> disconnect() => releaseOrphanGatt(deviceId, disconnectTimeout);
+  Future<void> disconnect() async {
+    // Don't let older queued GATT work consume the unsubscribe deadline.
+    UniversalBle.clearQueue(deviceId);
+
+    // Firmware releases its KVS lock when the ADC CCCD is disabled, so the feed
+    // goes first. Every characteristic needs a CCCD cleanup on Windows;
+    // closing the WinRT objects alone can leave notifications holding the link.
+    const order = [
+      (btServiceId, btChrAdcFeedId),
+      (btServiceId, btChrKvs),
+      (otaServiceId, btChrOtaControl),
+    ];
+    for (final (service, characteristic) in order) {
+      try {
+        await _unsubscribe(
+          service,
+          characteristic,
+          timeout: _disconnectUnsubscribeTimeout,
+        );
+      } catch (_) {}
+    }
+    await releaseOrphanGatt(deviceId, disconnectTimeout);
+  }
 
   /// Best-effort release of a real platform link, also used for an orphaned
   /// GATT connection with no live transport object.
@@ -170,11 +198,10 @@ class BleLinkTransport implements LinkTransport {
     Duration timeout,
   ) async {
     try {
-      // In universal_ble, write() and disconnect() share the per-device command
-      // queue while connect() bypasses it. A hung GATT op would otherwise make
-      // this disconnect execute only after UniversalBle.timeout — over whatever
-      // replacement connection the app started meanwhile. Cancel queued GATT
-      // work and mint a fresh queue so the release is immediate.
+      // universal_ble.disconnect() bypasses its command queue. Drop queued
+      // GATT work so it cannot be dispatched after the release or against a
+      // replacement connection; an operation already in flight is not
+      // interrupted.
       UniversalBle.clearQueue(deviceId);
       await UniversalBle.disconnect(deviceId, timeout: timeout);
       // Workaround for a universal_ble bug: its disconnect path can leave the
@@ -204,8 +231,6 @@ class BleLinkTransport implements LinkTransport {
       for (final characteristic in service.characteristics) {
         if (characteristic.uuid == btChrAdcFeedId &&
             characteristic.properties.contains(CharacteristicProperty.notify)) {
-          _feedService = service;
-          _feedCharacteristic = characteristic.uuid;
           return;
         }
       }
@@ -261,7 +286,7 @@ class BleLinkTransport implements LinkTransport {
           UniversalBle.write(deviceId, btServiceId, btChrKvs, bytes),
       onBrokenLink: () => onBrokenLink(this),
     );
-    await UniversalBle.subscribeNotifications(deviceId, btServiceId, btChrKvs);
+    await _subscribe(btServiceId, btChrKvs);
     if (_disposed) {
       client.abort();
       return;
@@ -270,27 +295,42 @@ class BleLinkTransport implements LinkTransport {
     _backend = GattLinkBackend(client: client, withFeedPaused: withFeedPaused);
   });
 
-  @override
-  Future<void> subscribeToAdcFeed() async {
-    final service = _feedService;
-    final characteristic = _feedCharacteristic;
-    if (service == null || characteristic == null) {
-      throw StateError('ADC feed characteristic not found on $deviceId');
+  Future<void> _subscribe(String service, String characteristic) async {
+    final subscription = (service, characteristic);
+    _subscriptions.add(subscription);
+    try {
+      await UniversalBle.subscribeNotifications(
+        deviceId,
+        service,
+        characteristic,
+      );
+    } catch (_) {
+      _subscriptions.remove(subscription);
+      rethrow;
     }
-    await UniversalBle.subscribeNotifications(
+  }
+
+  Future<void> _unsubscribe(
+    String service,
+    String characteristic, {
+    Duration? timeout,
+  }) async {
+    final subscription = (service, characteristic);
+    if (!_subscriptions.remove(subscription)) return;
+    await UniversalBle.unsubscribe(
       deviceId,
-      service.uuid,
+      service,
       characteristic,
+      timeout: timeout,
     );
   }
 
   @override
-  Future<void> unsubscribeFromAdcFeed() async {
-    final service = _feedService;
-    final characteristic = _feedCharacteristic;
-    if (service == null || characteristic == null) return;
-    await UniversalBle.unsubscribe(deviceId, service.uuid, characteristic);
-  }
+  Future<void> subscribeToAdcFeed() => _subscribe(btServiceId, btChrAdcFeedId);
+
+  @override
+  Future<void> unsubscribeFromAdcFeed() =>
+      _unsubscribe(btServiceId, btChrAdcFeedId);
 
   @override
   Future<int> readRssi() => UniversalBle.readRssi(deviceId);
@@ -307,11 +347,7 @@ class BleLinkTransport implements LinkTransport {
           // An earlier feed-maintenance operation or a disconnect during the
           // subscribe may have disposed this transport.
           if (_disposed) throw StateError('OTA on a disposed link transport');
-          await UniversalBle.subscribeNotifications(
-            deviceId,
-            otaServiceId,
-            btChrOtaControl,
-          );
+          await _subscribe(otaServiceId, btChrOtaControl);
           if (_disposed) throw StateError('OTA on a disposed link transport');
 
           // Chunk cap mirrors the reference client (min(mtu - 3, 244)). Web
@@ -341,11 +377,7 @@ class BleLinkTransport implements LinkTransport {
             client.abort();
             if (!_disposed) {
               try {
-                await UniversalBle.unsubscribe(
-                  deviceId,
-                  otaServiceId,
-                  btChrOtaControl,
-                );
+                await _unsubscribe(otaServiceId, btChrOtaControl);
               } catch (_) {
                 // Teardown hygiene only; the session already settled.
               }
