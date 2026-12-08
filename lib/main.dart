@@ -25,6 +25,7 @@ import 'services/monitor_pause.dart';
 import 'services/recording_controller.dart';
 import 'services/rig_state.dart';
 import 'services/rig_link_guard.dart';
+import 'widgets/scroll_affordances.dart';
 import 'services/session_files.dart';
 import 'services/session_metadata.dart';
 import 'services/stream_reset_coordinator.dart';
@@ -219,6 +220,7 @@ class DynoApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Dynamite Sampler App',
+      scrollBehavior: const ScrollAffordanceBehavior(),
       themeMode: .system,
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,
