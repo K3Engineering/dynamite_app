@@ -367,9 +367,9 @@ typedef InactiveRowVisual = ({
 const double deviceActionButtonWidth = 136;
 
 /// Card width below which the active row moves its buttons onto their own row.
-/// Approximate: the tile's fixed chrome (edge padding, leading + gaps, the info
-/// and the fixed-width Disconnect) sums to ~260px, leaving ~220px for the name.
-const double _activeRowSingleRowWidth = 480;
+/// Approximate: fixed chrome and both action buttons take ~360px, leaving
+/// ~240px for the name.
+const double _activeRowSingleRowWidth = 600;
 
 /// Map platform/liveness/failure state to the inactive row's visual.
 @visibleForTesting
@@ -527,22 +527,87 @@ class _InactiveDeviceRow extends StatelessWidget {
   }
 }
 
-/// The active row's Cancel/Disconnect style: OutlinedButtons don't inherit the
-/// tile's themed foreground, so declare it; reduced padding fits the label.
-ButtonStyle activeRowActionButtonStyle({required Color onContainer}) =>
+/// Active-row button chrome. Declare the foreground because OutlinedButtons
+/// don't inherit the tile's selected color; reduced padding fits the labels.
+ButtonStyle activeRowActionButtonStyle({required Color color}) =>
     OutlinedButton.styleFrom(
-      foregroundColor: onContainer,
-      disabledForegroundColor: onContainer.withValues(alpha: 0.5),
+      foregroundColor: color,
+      disabledForegroundColor: color.withValues(alpha: 0.5),
       padding: const EdgeInsets.symmetric(horizontal: 12),
     ).copyWith(
       side: WidgetStateProperty.resolveWith(
         (states) => BorderSide(
           color: states.contains(WidgetState.disabled)
-              ? onContainer.withValues(alpha: 0.5)
-              : onContainer,
+              ? color.withValues(alpha: 0.5)
+              : color,
         ),
       ),
     );
+
+/// A field-shaped button rather than an inline editor: [InputDecorator] needs
+/// no text controller, and the existing dialog retains validation and saving.
+class _DeviceNameEditorButton extends StatelessWidget {
+  const new({required this.name, required this.enabled});
+
+  final String name;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final onContainer = Theme.of(context)
+        .extension<StatusColors>()!
+        .onStateContainer;
+    return SizedBox(
+      width: double.infinity,
+      child: Semantics(
+        button: true,
+        enabled: enabled,
+        label: 'Edit device name',
+        child: Tooltip(
+          message: 'Edit device name',
+          child: InkWell(
+            key: const Key('edit_device_name'),
+            onTap: enabled ? () => showDeviceNameEditor(context) : null,
+            borderRadius: BorderRadius.circular(4),
+            child: InputDecorator(
+              isEmpty: name.isEmpty,
+              decoration: InputDecoration(
+                enabled: enabled,
+                isDense: true,
+                border: OutlineInputBorder(
+                  borderSide: BorderSide(color: onContainer),
+                ),
+                disabledBorder: OutlineInputBorder(
+                  borderSide: BorderSide(
+                    color: onContainer.withValues(alpha: 0.5),
+                  ),
+                ),
+                contentPadding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+                suffixIcon: Icon(
+                  Icons.edit_outlined,
+                  size: 18,
+                  color: enabled
+                      ? onContainer
+                      : onContainer.withValues(alpha: 0.5),
+                ),
+                suffixIconConstraints: const BoxConstraints.tightFor(
+                  width: 24,
+                  height: 24,
+                ),
+              ),
+              child: Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: onContainer),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// The active device row.
 class _ActiveDeviceRow extends StatelessWidget {
@@ -576,7 +641,8 @@ class _ActiveDeviceRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final status = Theme.of(context).extension<StatusColors>()!;
+    final theme = Theme.of(context);
+    final status = theme.extension<StatusColors>()!;
     final visual = btActiveLinkVisual(linkState: linkState, status: status);
     final onContainer = status.onStateContainer;
     final isConnecting = linkState == BtLinkState.connecting;
@@ -586,19 +652,20 @@ class _ActiveDeviceRow extends StatelessWidget {
     final actions = Row(
       mainAxisSize: .min,
       children: [
-        IconButton(
+        OutlinedButton.icon(
           key: const Key('device_details'),
-          icon: const Icon(Icons.info_outline),
-          tooltip: 'Device details',
-          visualDensity: .compact,
-          color: onContainer,
-          disabledColor: onContainer.withValues(alpha: 0.5),
+          style: activeRowActionButtonStyle(color: onContainer),
+          icon: const Icon(Icons.info_outline, size: 18),
+          label: const Text('Info'),
           onPressed: isStreaming ? () => openDeviceDetails(context) : null,
         ),
+        const SizedBox(width: 8),
         SizedBox(
           width: deviceActionButtonWidth,
           child: OutlinedButton(
-            style: activeRowActionButtonStyle(onContainer: onContainer),
+            style: activeRowActionButtonStyle(
+              color: isConnecting ? onContainer : status.onConnectedWarning,
+            ),
             onPressed: isDisconnecting ? null : onDisconnect,
             child: Text(
               isDisconnecting
@@ -642,28 +709,7 @@ class _ActiveDeviceRow extends StatelessWidget {
                     ),
                 ],
               ),
-              title: Row(
-                children: [
-                  Flexible(child: Text(name, overflow: TextOverflow.ellipsis)),
-                  IconButton(
-                    key: const Key('edit_device_name'),
-                    icon: const Icon(Icons.edit_outlined),
-                    iconSize: 18,
-                    tooltip: 'Edit device name',
-                    visualDensity: .compact,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 36,
-                      height: 36,
-                    ),
-                    color: onContainer,
-                    disabledColor: onContainer.withValues(alpha: 0.5),
-                    onPressed: isStreaming
-                        ? () => showDeviceNameEditor(context)
-                        : null,
-                  ),
-                ],
-              ),
+              title: _DeviceNameEditorButton(name: name, enabled: isStreaming),
               // One Text.rich so the label wraps at word boundaries; a Row would
               // squeeze it to near-zero width on a phone.
               subtitle: Column(

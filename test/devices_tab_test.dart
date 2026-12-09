@@ -21,6 +21,7 @@ import 'package:dynamite_app/services/recording_controller.dart';
 import 'package:dynamite_app/services/rig_link_guard.dart';
 import 'package:dynamite_app/services/rig_state.dart';
 import 'package:dynamite_app/services/session_metadata.dart';
+import 'package:dynamite_app/status_colors.dart';
 import 'package:dynamite_app/widgets/rig_slots_section.dart';
 
 import 'helpers/mockble.dart';
@@ -168,6 +169,32 @@ void main() {
     expect(find.widgetWithText(ListTile, 'Firmware'), findsOneWidget);
   });
 
+  testWidgets('connected device actions use their intended styles', (
+    tester,
+  ) async {
+    final fixture = await _DevicesFixture.create();
+    addTearDown(fixture.dispose);
+    await fixture.link.connectToDemoDevice();
+    await tester.pumpWidget(fixture.wrap(const DevicesTab()));
+    await tester.pump();
+
+    final info = find.widgetWithText(OutlinedButton, 'Info');
+    expect(
+      find.descendant(of: info, matching: find.byIcon(Icons.info_outline)),
+      findsOneWidget,
+    );
+    final disconnect = find.widgetWithText(OutlinedButton, 'Disconnect');
+    final disconnectColor = tester
+        .widget<OutlinedButton>(disconnect)
+        .style
+        ?.foregroundColor
+        ?.resolve({});
+    expect(
+      disconnectColor,
+      AppTheme.light.extension<StatusColors>()!.onConnectedWarning,
+    );
+  });
+
   testWidgets('connected device name can be edited from its row', (
     tester,
   ) async {
@@ -177,7 +204,17 @@ void main() {
     await tester.pumpWidget(fixture.wrap(const DevicesTab()));
     await tester.pump();
 
-    await tester.tap(find.byKey(const Key('edit_device_name')));
+    final nameEditor = find.byKey(const Key('edit_device_name'));
+    expect(
+      find.descendant(
+        of: nameEditor,
+        matching: find.byIcon(Icons.edit_outlined),
+      ),
+      findsOneWidget,
+    );
+    // The name, not just its trailing pencil, opens the dialog.
+    final nameBounds = tester.getRect(nameEditor);
+    await tester.tapAt(Offset(nameBounds.left + 12, nameBounds.center.dy));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'Bench 2');
     await tester.pump();
