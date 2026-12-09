@@ -123,7 +123,7 @@ jobs:
               artifact: build/ios/iphoneos/Runner.app }
           - { platform: android, os: ubuntu-latest,  cmd: "flutter build apk --release --flavor store",
               artifact: build/app/outputs/apk/store/release/app-store-release.apk }
-          - { platform: web,     os: ubuntu-latest,  cmd: "flutter build web --wasm --release --no-deprecated-js-interop",
+          - { platform: web,     os: ubuntu-latest,  cmd: "flutter build web --wasm --release --no-deprecated-js-interop --web-content-hash",
               artifact: build/web }
     steps:
       - uses: actions/checkout@v7
