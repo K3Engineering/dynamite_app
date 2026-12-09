@@ -113,6 +113,7 @@ YAxisRange computeYAxisRange(
   DisplayUnit unit,
   double plotHeight, {
   bool perSecond = false,
+  bool unitless = false,
 }) {
   final lo = dataMin;
   final max = dataMax <= lo ? lo + 1.0 : dataMax;
@@ -124,12 +125,18 @@ YAxisRange computeYAxisRange(
   final reference = referenceTick == null ? null : referenceTick * tickDelta;
   // Subtract tick indices rather than two absolute values: cancellation near a
   // unit boundary can otherwise round an exact 1 kgf deviation below 1.
-  final rung = unit.axisRung(
-    math.max((kMin - originTick).abs(), (kMax - originTick).abs()) * tickDelta,
-  );
+  const identityRung = (factor: 1.0, symbol: '');
+  final rung = unitless
+      ? identityRung
+      : unit.axisRung(
+          math.max((kMin - originTick).abs(), (kMax - originTick).abs()) *
+              tickDelta,
+        );
   final decimals = DisplayUnit.axisDecimalsFor(tickDelta / rung.factor);
   final referenceRung = reference == null
       ? null
+      : unitless
+      ? identityRung
       : unit.axisRung(reference.abs());
   final referenceDecimals = reference == null
       ? 0
@@ -138,6 +145,8 @@ YAxisRange computeYAxisRange(
   final rate = perSecond ? '/s' : '';
 
   String fixed(double value, int digits) => value.toStringAsFixed(digits);
+  String withUnit(String value, String symbol) =>
+      symbol.isEmpty ? value : '$value $symbol';
   String deviationLabel(int k) {
     final deviation = (k - referenceTick!) * tickDelta / rung.factor;
     final number = fixed(deviation.abs(), decimals);
@@ -149,13 +158,13 @@ YAxisRange computeYAxisRange(
     final compact = value.contains('.')
         ? value.replaceFirst(_trailingZeros, '')
         : value;
-    return '$compact ${referenceRung.symbol}$rate';
+    return withUnit(compact, '${referenceRung.symbol}$rate');
   }
 
   final topValue = (kMax * tickDelta / rung.factor).toStringAsFixed(decimals);
   final topUnit = '${reference == null ? '' : 'Δ'}${rung.symbol}$rate';
   final topLabel = reference == null && kMax - kMin == 1
-      ? '$topValue $topUnit'
+      ? withUnit(topValue, topUnit)
       : topUnit;
 
   return (

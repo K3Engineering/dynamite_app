@@ -4,6 +4,7 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:dynamite_app/models/analysis_pane.dart';
 import 'package:dynamite_app/models/board_calibration.dart';
 import 'package:dynamite_app/models/device_profile.dart';
 import 'package:dynamite_app/models/display_unit.dart';
@@ -384,7 +385,7 @@ void main() {
       Future<void> pumpGraph(
         GraphDataSource data, {
         bool isLiveSource = true,
-        bool showDerivative = false,
+        AnalysisPaneSelection analysis = const AnalysisPaneSelection(),
       }) => tester.pumpWidget(
         MaterialApp(
           home: GraphWorkspace(
@@ -392,7 +393,7 @@ void main() {
             ctrl: GraphController(isLiveSource: isLiveSource),
             unit: DisplayUnit.mVv.effective(data.unitAvailability),
             activeChannels: const [0, 1],
-            showDerivative: showDerivative,
+            analysis: analysis,
           ),
         ),
       );
@@ -408,7 +409,9 @@ void main() {
       await pumpGraph(
         calibratedHub(),
         isLiveSource: false,
-        showDerivative: true,
+        analysis: const AnalysisPaneSelection(
+          kind: AnalysisPaneKind.derivative,
+        ),
       );
       expect(
         find.bySemanticsLabel(
@@ -552,7 +555,9 @@ void main() {
                 ctrl: ctrl,
                 unit: .raw,
                 activeChannels: const [0],
-                showDerivative: true,
+                analysis: const AnalysisPaneSelection(
+                  kind: AnalysisPaneKind.derivative,
+                ),
               ),
             ),
           ),
@@ -740,7 +745,9 @@ void main() {
                 ctrl: ctrl,
                 unit: .raw,
                 activeChannels: const [0],
-                showDerivative: true,
+                analysis: const AnalysisPaneSelection(
+                  kind: AnalysisPaneKind.derivative,
+                ),
               ),
             ),
           ),
