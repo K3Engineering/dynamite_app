@@ -10,7 +10,14 @@ import 'snackbars.dart';
 
 /// Quick-pick values for the slot editor: the common nameplate numbers,
 /// one tap away; anything else goes in the text field.
-const quickCapacitiesKg = <double>[50, 100, 200, 500];
+const quickCapacities = <({double kg, String label})>[
+  (kg: 50, label: '50 kg'),
+  (kg: 100, label: '100 kg'),
+  (kg: 200, label: '200 kg'),
+  (kg: 500, label: '500 kg'),
+  (kg: 1000, label: '1T'),
+  (kg: 10000, label: '10T'),
+];
 const quickSensitivitiesMvV = <double>[1, 2, 3];
 
 /// The device's ten load cell slots: the first four ARE the channels, the rest
@@ -553,6 +560,7 @@ class _SlotEditorDialogState extends State<_SlotEditorDialog> {
       title: Text(
         '${_adding ? 'Add' : 'Edit'} load cell — ${rigSlotTitle(slot)}',
       ),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
       content: SizedBox(
         width: 380,
         child: SingleChildScrollView(
@@ -569,8 +577,7 @@ class _SlotEditorDialogState extends State<_SlotEditorDialog> {
               const SizedBox(height: 12),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Inverted'),
-                subtitle: const Text('Flip the sign of this cell\'s readings'),
+                title: const Text('Invert sign'),
                 value: inverted,
                 onChanged: (v) => setState(() => inverted = v),
               ),
@@ -653,11 +660,11 @@ class _CellFields extends StatelessWidget {
         Wrap(
           spacing: 8,
           children: [
-            for (final v in quickCapacitiesKg)
+            for (final preset in quickCapacities)
               ActionChip(
-                label: Text('${formatDecimal(v)} kg'),
+                label: Text(preset.label),
                 onPressed: () {
-                  capCtrl.text = formatDecimal(v);
+                  capCtrl.text = formatDecimal(preset.kg);
                   onChanged();
                 },
               ),
@@ -669,7 +676,6 @@ class _CellFields extends StatelessWidget {
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           decoration: const InputDecoration(
             labelText: 'Sensitivity (mV/V at full scale)',
-            hintText: 'Exact value from the cal cert, e.g. 2.007',
           ),
           onChanged: (_) => onChanged(),
         ),
