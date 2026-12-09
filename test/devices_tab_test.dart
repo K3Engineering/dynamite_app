@@ -195,6 +195,7 @@ void main() {
         expect(color, theme.extension<StatusColors>()!.onStateContainer);
       }
     }
+    await tester.pump(const Duration(seconds: 5));
   });
 
   testWidgets('connected device name can be edited from its row', (
@@ -214,13 +215,10 @@ void main() {
       ),
       findsOneWidget,
     );
-    final inputDecorator = tester.widget<InputDecorator>(
-      find.descendant(of: nameEditor, matching: find.byType(InputDecorator)),
-    );
-    final border =
-        inputDecorator.decoration.enabledBorder as OutlineInputBorder;
+    final editor = tester.widget<OutlinedButton>(nameEditor);
+    expect(editor.style?.shape?.resolve({}), isA<RoundedRectangleBorder>());
     expect(
-      border.borderSide.color,
+      editor.style?.side?.resolve({})?.color,
       AppTheme.light.extension<StatusColors>()!.onStateContainer,
     );
 
@@ -229,16 +227,23 @@ void main() {
       'Connected • Dynamite Sampler Demo',
       findRichText: true,
     );
-    final nameBounds = tester.getRect(name);
-    expect(
-      tester.getRect(nameEditor).width,
-      closeTo(nameBounds.width + 44, 0.01),
-    );
-    expect(nameBounds.left, tester.getRect(connected).left);
+    expect(tester.getRect(name).left, tester.getRect(connected).left);
+    final editorBounds = tester.getRect(nameEditor);
+    final infoBounds = tester.getRect(find.byKey(const Key('device_details')));
+    expect(infoBounds.left - editorBounds.right, closeTo(16, 0.01));
+
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pump();
+    final disconnect = find.widgetWithText(OutlinedButton, 'Disconnect');
+    expect(tester.getRect(nameEditor).right, tester.getRect(disconnect).right);
+    expect(tester.takeException(), isNull);
 
     // The name, not just its trailing pencil, opens the dialog.
-    final editorBounds = tester.getRect(nameEditor);
-    await tester.tapAt(Offset(editorBounds.left + 12, editorBounds.center.dy));
+    final narrowEditorBounds = tester.getRect(nameEditor);
+    await tester.tapAt(
+      Offset(narrowEditorBounds.left + 12, narrowEditorBounds.center.dy),
+    );
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'Bench 2');
     await tester.pump();

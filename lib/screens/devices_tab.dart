@@ -547,8 +547,8 @@ ButtonStyle activeRowActionButtonStyle({required Color color}) =>
 /// Left space inside the editor; the subtitle uses it to align with the name.
 const double _deviceNameLeadingInset = 12;
 
-/// A field-shaped button rather than an inline editor: [InputDecorator] needs
-/// no text controller, and the existing dialog retains validation and saving.
+/// A field-shaped button rather than an inline editor: the existing dialog
+/// retains text editing, validation, and saving.
 class _DeviceNameEditorButton extends StatelessWidget {
   const new({required this.name, required this.enabled});
 
@@ -560,8 +560,12 @@ class _DeviceNameEditorButton extends StatelessWidget {
     final onContainer = Theme.of(context)
         .extension<StatusColors>()!
         .onStateContainer;
-    final enabledBorder = OutlineInputBorder(
-      borderSide: BorderSide(color: onContainer),
+    final style = activeRowActionButtonStyle(color: onContainer).copyWith(
+      shape: const WidgetStatePropertyAll(
+        RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(4)),
+        ),
+      ),
     );
     return Semantics(
       button: true,
@@ -569,45 +573,24 @@ class _DeviceNameEditorButton extends StatelessWidget {
       label: 'Edit device name',
       child: Tooltip(
         message: 'Edit device name',
-        child: InkWell(
-          key: const Key('edit_device_name'),
-          onTap: enabled ? () => showDeviceNameEditor(context) : null,
-          borderRadius: BorderRadius.circular(4),
-          child: InputDecorator(
-            isEmpty: name.isEmpty,
-            decoration: InputDecoration(
-              enabled: enabled,
-              isDense: true,
-              border: enabledBorder,
-              enabledBorder: enabledBorder,
-              disabledBorder: OutlineInputBorder(
-                borderSide: BorderSide(
-                  color: onContainer.withValues(alpha: 0.5),
+        child: SizedBox(
+          width: double.infinity,
+          child: OutlinedButton(
+            key: const Key('edit_device_name'),
+            style: style,
+            onPressed: enabled ? () => showDeviceNameEditor(context) : null,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-              ),
-              contentPadding: const EdgeInsets.fromLTRB(
-                _deviceNameLeadingInset,
-                6,
-                8,
-                6,
-              ),
-              suffixIcon: Icon(
-                Icons.edit_outlined,
-                size: 18,
-                color: enabled
-                    ? onContainer
-                    : onContainer.withValues(alpha: 0.5),
-              ),
-              suffixIconConstraints: const BoxConstraints.tightFor(
-                width: 24,
-                height: 24,
-              ),
-            ),
-            child: Text(
-              name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: onContainer),
+                const SizedBox(width: 8),
+                const Icon(Icons.edit_outlined, size: 18),
+              ],
             ),
           ),
         ),
@@ -749,7 +732,13 @@ class _ActiveDeviceRow extends StatelessWidget {
                   ],
                 ),
               ),
-              trailing: wide ? actions : null,
+              trailing: wide
+                  ? Padding(
+                      // ListTile also reserves horizontalTitleGap: 8 + 8 = 16.
+                      padding: const EdgeInsets.only(left: 8),
+                      child: actions,
+                    )
+                  : null,
             );
             if (wide) return tile;
             return Column(
