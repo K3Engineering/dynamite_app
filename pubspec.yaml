@@ -102,8 +102,8 @@ flutter:
   # every FontWeight the app requests, so no weight is synthesized. With no
   # text font in the manifest the engine's font fallback fetches Roboto from
   # fonts.gstatic.com (fontFallbackBaseUrl), a cross-origin round trip on the
-  # critical path. Bundling joins it to FontManifest.json so it can be
-  # preloaded alongside MaterialIcons in web/index.html. Text fonts are NOT
+  # critical path. Bundling adds Roboto to the generated font manifest alongside
+  # MaterialIcons. Text fonts are NOT
   # tree-shaken at build time (only icon fonts are), so this is Google Fonts'
   # basic-Latin woff2 plus Δ (U+0394, for offset-axis units). Regenerate with
   # tool/update_roboto.py: the pinned TTF is subsetted locally, and the

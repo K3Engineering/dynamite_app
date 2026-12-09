@@ -34,25 +34,6 @@
   <title>Dynamite Sampler App</title>
   <link rel="manifest" href="manifest.json">
 
-  <!-- Starts the 3 MB app wasm while the HTML is still parsing instead of
-       waiting for the loader to reach it. as=fetch + crossorigin must match
-       the loader's request exactly, otherwise the browser keeps this and
-       the loader's fetch as two full downloads. -->
-  <link rel="preload" href="main.dart.wasm" as="fetch" crossorigin>
-
-  <!-- The first text layout pulls this manifest-then-font chain serially
-       after engine init; preloading overlaps it with the wasm downloads.
-       as=fetch + crossorigin matches the engine's fetch() request. -->
-  <link rel="preload" href="assets/FontManifest.json" as="fetch" crossorigin>
-  <link rel="preload" href="assets/fonts/MaterialIcons-Regular.otf" as="fetch" crossorigin>
-  <!-- Bundled text font (see pubspec): keeps the first text layout on-origin
-       instead of the engine's fonts.gstatic.com fallback. Must be as=fetch,
-       not as=font: the engine loads manifest fonts with fetch(), and a
-       font-destination preload is never matched against that. The splash
-       deliberately does not use this font (a CSS @font-face would need a
-       second, as=font preload of the same file). -->
-  <link rel="preload" href="assets/fonts/Roboto-Variable.woff2" as="fetch" crossorigin>
-
   <style>
     /* Splash colors mirror DynoApp's schemes: scaffold backgrounds.
        Accent is scheme.primary. */
@@ -188,17 +169,17 @@
     <div id="gate-hint">Close that tab to use the app here</div>
   </div>
   <script>
-    // The two wasm files fetch concurrently (main.dart.wasm via the preload
-    // above), so their timing entries arrive in either order: track each
-    // independently and only claim "Compiling…" once both have landed —
-    // app-wasm instantiation awaits the skwasm instance, so anything
-    // earlier is still download-bound. flutter_bootstrap.js labels the
-    // engine stages after this.
+    // The two wasm files fetch concurrently, so their timing entries arrive
+    // in either order: track each independently and only claim "Compiling…"
+    // once both have landed — app-wasm instantiation awaits the skwasm
+    // instance, so anything earlier is still download-bound.
+    // flutter_bootstrap.js labels the engine stages after this.
     var skwasm = false, mainWasm = false;
     var wasmWatcher = new PerformanceObserver(function (list) {
       list.getEntries().forEach(function (entry) {
         if (entry.name.endsWith('skwasm.wasm')) skwasm = true;
-        if (entry.name.endsWith('main.dart.wasm')) mainWasm = true;
+        if (entry.name.includes('/main.dart.') &&
+            entry.name.endsWith('.wasm')) mainWasm = true;
       });
       if (skwasm && mainWasm) {
         // Fire-once: the flags stay set, so a live observer would re-run
