@@ -230,17 +230,7 @@ class _DevicesTabState extends State<DevicesTab> {
                 ),
               const SizedBox(height: 16),
 
-              if (bt.linkState == BtLinkState.streaming) ...[
-                const SectionHeader('Load cells'),
-                const SizedBox(height: 8),
-                RigSlotsSection(
-                  rig: context.read<RigState>(),
-                  recording: recording,
-                ),
-                const SizedBox(height: 16),
-              ],
-
-              const SectionHeader('Hardware'),
+              const SectionHeader('Load cells'),
               const SizedBox(height: 8),
               Card(
                 child: ListTile(
@@ -257,6 +247,13 @@ class _DevicesTabState extends State<DevicesTab> {
                   ),
                 ),
               ),
+              if (bt.linkState == BtLinkState.streaming) ...[
+                const SizedBox(height: 16),
+                RigSlotsSection(
+                  rig: context.read<RigState>(),
+                  recording: recording,
+                ),
+              ],
             ],
           ),
         ),

@@ -6,6 +6,7 @@ import 'package:universal_ble/universal_ble.dart';
 
 import 'package:dynamite_app/app_theme.dart';
 import 'package:dynamite_app/models/device_info.dart';
+import 'package:dynamite_app/models/load_cell.dart';
 import 'package:dynamite_app/screens/device_details_screen.dart';
 import 'package:dynamite_app/screens/devices_tab.dart';
 import 'package:dynamite_app/screens/load_cell_wiring_screen.dart';
@@ -90,6 +91,60 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(LoadCellWiringScreen), findsOneWidget);
+  });
+
+  testWidgets('load cell wiring precedes the connected rig editor', (
+    tester,
+  ) async {
+    final fixture = await _DevicesFixture.create();
+    addTearDown(fixture.dispose);
+    await fixture.link.connectToDemoDevice();
+    await tester.pumpWidget(fixture.wrap(const DevicesTab()));
+    await tester.pump(const Duration(seconds: 5));
+
+    final wiring = find.widgetWithText(ListTile, 'Load cell wiring');
+    await tester.scrollUntilVisible(wiring, 200);
+    final rig = find.byType(RigSlotsSection);
+
+    expect(tester.getTopLeft(wiring).dy, lessThan(tester.getTopLeft(rig).dy));
+  });
+
+  testWidgets('narrow rig status gives the message room and stacks actions', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final fixture = await _DevicesFixture.create();
+    addTearDown(fixture.dispose);
+    await fixture.link.connectToDemoDevice();
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(textScaler: TextScaler.linear(1.3)),
+        child: fixture.wrap(const DevicesTab()),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 5));
+
+    final cleanMessage = find.text('Read from device.');
+    await tester.scrollUntilVisible(cleanMessage, 200);
+    expect(tester.getSize(cleanMessage).width, greaterThan(160));
+    expect(tester.takeException(), isNull);
+
+    fixture.rig.setSlot(
+      0,
+      const LoadCellProfile(capacityKg: 50, sensitivityMvV: 2),
+    );
+    await tester.pump();
+
+    final dirtyMessage = find.text(
+      'Changes not saved to device — readings in this app already use them.',
+    );
+    final save = find.widgetWithText(FilledButton, 'Save to device');
+    expect(
+      tester.getTopLeft(save).dy,
+      greaterThan(tester.getBottomLeft(dirtyMessage).dy),
+    );
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('connected device info opens the device-details page', (
