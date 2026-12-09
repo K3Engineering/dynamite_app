@@ -175,24 +175,26 @@ void main() {
     final fixture = await _DevicesFixture.create();
     addTearDown(fixture.dispose);
     await fixture.link.connectToDemoDevice();
-    await tester.pumpWidget(fixture.wrap(const DevicesTab()));
-    await tester.pump();
 
-    final info = find.widgetWithText(OutlinedButton, 'Info');
-    expect(
-      find.descendant(of: info, matching: find.byIcon(Icons.info_outline)),
-      findsOneWidget,
-    );
-    final disconnect = find.widgetWithText(OutlinedButton, 'Disconnect');
-    final disconnectColor = tester
-        .widget<OutlinedButton>(disconnect)
-        .style
-        ?.foregroundColor
-        ?.resolve({});
-    expect(
-      disconnectColor,
-      AppTheme.light.extension<StatusColors>()!.onConnectedWarning,
-    );
+    for (final theme in [AppTheme.light, AppTheme.dark]) {
+      await tester.pumpWidget(fixture.wrap(const DevicesTab(), theme: theme));
+      await tester.pump();
+
+      final info = find.widgetWithText(OutlinedButton, 'Info');
+      expect(
+        find.descendant(of: info, matching: find.byIcon(Icons.info_outline)),
+        findsOneWidget,
+      );
+      final disconnect = find.widgetWithText(OutlinedButton, 'Disconnect');
+      for (final button in [info, disconnect]) {
+        final color = tester
+            .widget<OutlinedButton>(button)
+            .style
+            ?.foregroundColor
+            ?.resolve({});
+        expect(color, theme.extension<StatusColors>()!.onStateContainer);
+      }
+    }
   });
 
   testWidgets('connected device name can be edited from its row', (
@@ -212,9 +214,31 @@ void main() {
       ),
       findsOneWidget,
     );
+    final inputDecorator = tester.widget<InputDecorator>(
+      find.descendant(of: nameEditor, matching: find.byType(InputDecorator)),
+    );
+    final border =
+        inputDecorator.decoration.enabledBorder as OutlineInputBorder;
+    expect(
+      border.borderSide.color,
+      AppTheme.light.extension<StatusColors>()!.onStateContainer,
+    );
+
+    final name = find.text('Demo Device');
+    final connected = find.text(
+      'Connected • Dynamite Sampler Demo',
+      findRichText: true,
+    );
+    final nameBounds = tester.getRect(name);
+    expect(
+      tester.getRect(nameEditor).width,
+      closeTo(nameBounds.width + 44, 0.01),
+    );
+    expect(nameBounds.left, tester.getRect(connected).left);
+
     // The name, not just its trailing pencil, opens the dialog.
-    final nameBounds = tester.getRect(nameEditor);
-    await tester.tapAt(Offset(nameBounds.left + 12, nameBounds.center.dy));
+    final editorBounds = tester.getRect(nameEditor);
+    await tester.tapAt(Offset(editorBounds.left + 12, editorBounds.center.dy));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'Bench 2');
     await tester.pump();
@@ -323,7 +347,7 @@ class _DevicesFixture {
   late final FeedHealthTracker feedHealth;
   late final FirmwareUpdateService firmware;
 
-  Widget wrap(Widget child) => MultiProvider(
+  Widget wrap(Widget child, {ThemeData? theme}) => MultiProvider(
     providers: [
       Provider.value(value: feedHealth),
       ChangeNotifierProvider.value(value: hub),
@@ -333,7 +357,7 @@ class _DevicesFixture {
       ChangeNotifierProvider.value(value: firmware),
     ],
     child: MaterialApp(
-      theme: AppTheme.light,
+      theme: theme ?? AppTheme.light,
       home: Scaffold(body: child),
     ),
   );

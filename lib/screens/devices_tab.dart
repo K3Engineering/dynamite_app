@@ -544,6 +544,9 @@ ButtonStyle activeRowActionButtonStyle({required Color color}) =>
       ),
     );
 
+/// Left space inside the editor; the subtitle uses it to align with the name.
+const double _deviceNameLeadingInset = 12;
+
 /// A field-shaped button rather than an inline editor: [InputDecorator] needs
 /// no text controller, and the existing dialog retains validation and saving.
 class _DeviceNameEditorButton extends StatelessWidget {
@@ -557,50 +560,54 @@ class _DeviceNameEditorButton extends StatelessWidget {
     final onContainer = Theme.of(context)
         .extension<StatusColors>()!
         .onStateContainer;
-    return SizedBox(
-      width: double.infinity,
-      child: Semantics(
-        button: true,
-        enabled: enabled,
-        label: 'Edit device name',
-        child: Tooltip(
-          message: 'Edit device name',
-          child: InkWell(
-            key: const Key('edit_device_name'),
-            onTap: enabled ? () => showDeviceNameEditor(context) : null,
-            borderRadius: BorderRadius.circular(4),
-            child: InputDecorator(
-              isEmpty: name.isEmpty,
-              decoration: InputDecoration(
-                enabled: enabled,
-                isDense: true,
-                border: OutlineInputBorder(
-                  borderSide: BorderSide(color: onContainer),
-                ),
-                disabledBorder: OutlineInputBorder(
-                  borderSide: BorderSide(
-                    color: onContainer.withValues(alpha: 0.5),
-                  ),
-                ),
-                contentPadding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
-                suffixIcon: Icon(
-                  Icons.edit_outlined,
-                  size: 18,
-                  color: enabled
-                      ? onContainer
-                      : onContainer.withValues(alpha: 0.5),
-                ),
-                suffixIconConstraints: const BoxConstraints.tightFor(
-                  width: 24,
-                  height: 24,
+    final enabledBorder = OutlineInputBorder(
+      borderSide: BorderSide(color: onContainer),
+    );
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: 'Edit device name',
+      child: Tooltip(
+        message: 'Edit device name',
+        child: InkWell(
+          key: const Key('edit_device_name'),
+          onTap: enabled ? () => showDeviceNameEditor(context) : null,
+          borderRadius: BorderRadius.circular(4),
+          child: InputDecorator(
+            isEmpty: name.isEmpty,
+            decoration: InputDecoration(
+              enabled: enabled,
+              isDense: true,
+              border: enabledBorder,
+              enabledBorder: enabledBorder,
+              disabledBorder: OutlineInputBorder(
+                borderSide: BorderSide(
+                  color: onContainer.withValues(alpha: 0.5),
                 ),
               ),
-              child: Text(
-                name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: onContainer),
+              contentPadding: const EdgeInsets.fromLTRB(
+                _deviceNameLeadingInset,
+                6,
+                8,
+                6,
               ),
+              suffixIcon: Icon(
+                Icons.edit_outlined,
+                size: 18,
+                color: enabled
+                    ? onContainer
+                    : onContainer.withValues(alpha: 0.5),
+              ),
+              suffixIconConstraints: const BoxConstraints.tightFor(
+                width: 24,
+                height: 24,
+              ),
+            ),
+            child: Text(
+              name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: onContainer),
             ),
           ),
         ),
@@ -663,9 +670,7 @@ class _ActiveDeviceRow extends StatelessWidget {
         SizedBox(
           width: deviceActionButtonWidth,
           child: OutlinedButton(
-            style: activeRowActionButtonStyle(
-              color: isConnecting ? onContainer : status.onConnectedWarning,
-            ),
+            style: activeRowActionButtonStyle(color: onContainer),
             onPressed: isDisconnecting ? null : onDisconnect,
             child: Text(
               isDisconnecting
@@ -710,35 +715,39 @@ class _ActiveDeviceRow extends StatelessWidget {
                 ],
               ),
               title: _DeviceNameEditorButton(name: name, enabled: isStreaming),
-              // One Text.rich so the label wraps at word boundaries; a Row would
-              // squeeze it to near-zero width on a phone.
-              subtitle: Column(
-                crossAxisAlignment: .start,
-                mainAxisSize: .min,
-                children: [
-                  Text.rich(
-                    TextSpan(
-                      children: [
-                        TextSpan(text: visual.label),
-                        if (model != null) TextSpan(text: ' • $model'),
-                        if (connectedRssi != null) ...[
-                          const TextSpan(text: ' • '),
-                          WidgetSpan(
-                            alignment: .middle,
-                            child: RssiIndicator(
-                              rssi: connectedRssi,
-                              color: onContainer,
+              // Match the name's left inset, not the editor's outer border.
+              subtitle: Padding(
+                padding: const EdgeInsets.only(left: _deviceNameLeadingInset),
+                // One Text.rich so the label wraps at word boundaries; a Row
+                // would squeeze it to near-zero width on a phone.
+                child: Column(
+                  crossAxisAlignment: .start,
+                  mainAxisSize: .min,
+                  children: [
+                    Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(text: visual.label),
+                          if (model != null) TextSpan(text: ' • $model'),
+                          if (connectedRssi != null) ...[
+                            const TextSpan(text: ' • '),
+                            WidgetSpan(
+                              alignment: .middle,
+                              child: RssiIndicator(
+                                rssi: connectedRssi,
+                                color: onContainer,
+                              ),
                             ),
-                          ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
-                  ),
-                  FeedHealthIndicator(
-                    health: context.read<FeedHealthTracker>().health,
-                  ),
-                  FirmwareUpdateNotice(onReview: onReviewUpdate),
-                ],
+                    FeedHealthIndicator(
+                      health: context.read<FeedHealthTracker>().health,
+                    ),
+                    FirmwareUpdateNotice(onReview: onReviewUpdate),
+                  ],
+                ),
               ),
               trailing: wide ? actions : null,
             );
