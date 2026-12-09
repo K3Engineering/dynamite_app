@@ -12,6 +12,14 @@ int rssiLevel(int rssi) => rssi >= -55
     ? 1
     : 0;
 
+/// Signal-bars glyph for [rssi] (via [rssiLevel]).
+IconData rssiIcon(int rssi) => switch (rssiLevel(rssi)) {
+  3 => Icons.signal_cellular_alt,
+  2 => Icons.signal_cellular_alt_2_bar,
+  1 => Icons.signal_cellular_alt_1_bar,
+  _ => Icons.signal_cellular_0_bar,
+};
+
 /// Compact live signal-strength readout for the connected device, refreshed
 /// by BleLinkManager's RSSI polling. Renders nothing when [rssi] is null —
 /// before the first poll lands, or on platforms without readRssi (web).
@@ -33,16 +41,10 @@ class RssiIndicator extends StatelessWidget {
   Widget build(BuildContext context) {
     final rssi = this.rssi;
     if (rssi == null) return const SizedBox.shrink();
-    final icon = switch (rssiLevel(rssi)) {
-      3 => Icons.signal_cellular_alt,
-      2 => Icons.signal_cellular_alt_2_bar,
-      1 => Icons.signal_cellular_alt_1_bar,
-      _ => Icons.signal_cellular_0_bar,
-    };
     return Row(
       mainAxisSize: .min,
       children: [
-        Icon(icon, size: size, color: color),
+        Icon(rssiIcon(rssi), size: size, color: color),
         const SizedBox(width: 4),
         // Inherit the ambient text style (e.g. the ListTile subtitle style).
         Text('$rssi dBm', style: DefaultTextStyle.of(context).style),

@@ -367,9 +367,9 @@ typedef InactiveRowVisual = ({
 const double deviceActionButtonWidth = 136;
 
 /// Card width below which the active row moves its buttons onto their own row.
-/// Approximate: fixed chrome and both action buttons take ~360px, leaving
-/// ~240px for the name.
-const double _activeRowSingleRowWidth = 600;
+/// Approximate: fixed chrome and both action buttons take ~306px, leaving
+/// ~214px for the name and status text.
+const double _activeRowSingleRowWidth = 520;
 
 /// Map platform/liveness/failure state to the inactive row's visual.
 @visibleForTesting
@@ -527,8 +527,8 @@ class _InactiveDeviceRow extends StatelessWidget {
   }
 }
 
-/// Active-row button chrome. Declare the foreground because OutlinedButtons
-/// don't inherit the tile's selected color; reduced padding fits the labels.
+/// Active-row button chrome on [StatusColors.stateContainer]; reduced padding
+/// fits the labels.
 ButtonStyle activeRowActionButtonStyle({required Color color}) =>
     OutlinedButton.styleFrom(
       foregroundColor: color,
@@ -544,12 +544,13 @@ ButtonStyle activeRowActionButtonStyle({required Color color}) =>
       ),
     );
 
-/// Left space inside the editor; the subtitle uses it to align with the name.
-const double _deviceNameLeadingInset = 12;
+/// Horizontal padding inside [_DeviceNameChip]; subtracted from the icon-to-text
+/// gap and mirrored on the subtitle so the chip's tint breathes left of the
+/// glyphs while both text columns still start at [ListTile]'s title X.
+const double _nameChipHorizontalPadding = 6;
 
-/// A field-shaped button rather than an inline editor: the existing dialog
-/// retains text editing, validation, and saving.
-class _DeviceNameEditorButton extends StatelessWidget {
+/// Intrinsic-width pill that opens [showDeviceNameEditor].
+class _DeviceNameChip extends StatelessWidget {
   const new({required this.name, required this.enabled});
 
   final String name;
@@ -557,40 +558,48 @@ class _DeviceNameEditorButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final onContainer = Theme.of(context)
-        .extension<StatusColors>()!
-        .onStateContainer;
-    final style = activeRowActionButtonStyle(color: onContainer).copyWith(
-      shape: const WidgetStatePropertyAll(
-        RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(4)),
-        ),
-      ),
-    );
+    final theme = Theme.of(context);
+    final onContainer = theme.extension<StatusColors>()!.onStateContainer;
     return Semantics(
       button: true,
       enabled: enabled,
       label: 'Edit device name',
       child: Tooltip(
         message: 'Edit device name',
-        child: SizedBox(
-          width: double.infinity,
-          child: OutlinedButton(
+        child: Material(
+          color: onContainer.withValues(alpha: enabled ? 0.12 : 0.0),
+          borderRadius: BorderRadius.circular(6),
+          clipBehavior: .antiAlias,
+          child: InkWell(
             key: const Key('edit_device_name'),
-            style: style,
-            onPressed: enabled ? () => showDeviceNameEditor(context) : null,
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+            onTap: enabled ? () => showDeviceNameEditor(context) : null,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: _nameChipHorizontalPadding,
+                vertical: 3,
+              ),
+              child: Row(
+                mainAxisSize: .min,
+                children: [
+                  Flexible(
+                    child: Text(
+                      name,
+                      maxLines: 1,
+                      overflow: .ellipsis,
+                      style: theme.textTheme.bodyLarge?.copyWith(
+                        color: onContainer,
+                        fontWeight: .w600,
+                      ),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                const Icon(Icons.edit_outlined, size: 18),
-              ],
+                  const SizedBox(width: 6),
+                  Icon(
+                    Icons.edit_outlined,
+                    size: 15,
+                    color: onContainer.withValues(alpha: enabled ? 0.85 : 0.5),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -599,7 +608,8 @@ class _DeviceNameEditorButton extends StatelessWidget {
   }
 }
 
-/// The active device row.
+/// The active device row. Built without [ListTile] so [_DeviceNameChip]'s
+/// vertical padding cannot trip [ListTile]'s baseline-overflow fallback.
 class _ActiveDeviceRow extends StatelessWidget {
   const new({
     required this.name,
@@ -635,12 +645,23 @@ class _ActiveDeviceRow extends StatelessWidget {
     final status = theme.extension<StatusColors>()!;
     final visual = btActiveLinkVisual(linkState: linkState, status: status);
     final onContainer = status.onStateContainer;
+    final subtitleColor = onContainer.withValues(alpha: 0.85);
     final isConnecting = linkState == BtLinkState.connecting;
     final isDisconnecting = linkState == BtLinkState.disconnecting;
     final isStreaming = linkState == BtLinkState.streaming;
+    final rssi = connectedRssi;
 
-    final actions = Row(
-      mainAxisSize: .min,
+    // Match M3 ListTile's effective horizontalTitleGap (16 + density.dx * 2)
+    // once [_nameChipHorizontalPadding] is added back inside the column.
+    final leadingToChipGap =
+        16.0 +
+        theme.visualDensity.horizontal * 2.0 -
+        _nameChipHorizontalPadding;
+
+    final actions = Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      alignment: .end,
       children: [
         OutlinedButton.icon(
           key: const Key('device_details'),
@@ -649,7 +670,6 @@ class _ActiveDeviceRow extends StatelessWidget {
           label: const Text('Info'),
           onPressed: isStreaming ? () => openDeviceDetails(context) : null,
         ),
-        const SizedBox(width: 8),
         SizedBox(
           width: deviceActionButtonWidth,
           child: OutlinedButton(
@@ -667,91 +687,102 @@ class _ActiveDeviceRow extends StatelessWidget {
       ],
     );
 
-    return ListTileTheme(
-      data: ListTileThemeData(selectedColor: onContainer),
-      child: Card(
-        color: status.stateContainer,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            // Wide: buttons ride in the tile's trailing. Narrow: the trailing
-            // would leave no text lane, so they move to their own row.
-            final wide = constraints.maxWidth >= _activeRowSingleRowWidth;
-            final tile = ListTile(
-              selected: true,
-              minLeadingWidth: 28,
-              horizontalTitleGap: 8,
-              leading: Stack(
-                alignment: .center,
-                children: [
-                  Icon(icon ?? visual.icon, color: visual.color),
-                  if (visual.showSpinner)
-                    SizedBox(
-                      width: 28,
-                      height: 28,
-                      // Spinners don't participate in tile theming; color it
-                      // explicitly or it defaults to primary on the dark surface.
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        valueColor: AlwaysStoppedAnimation(onContainer),
-                      ),
-                    ),
-                ],
+    final leading = SizedBox.square(
+      dimension: 24,
+      child: Stack(
+        clipBehavior: .none,
+        alignment: .center,
+        children: [
+          Icon(icon ?? visual.icon, color: visual.color),
+          if (visual.showSpinner)
+            SizedBox.square(
+              dimension: 28,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                valueColor: AlwaysStoppedAnimation(onContainer),
               ),
-              title: _DeviceNameEditorButton(name: name, enabled: isStreaming),
-              // Match the name's left inset, not the editor's outer border.
-              subtitle: Padding(
-                padding: const EdgeInsets.only(left: _deviceNameLeadingInset),
-                // One Text.rich so the label wraps at word boundaries; a Row
-                // would squeeze it to near-zero width on a phone.
-                child: Column(
-                  crossAxisAlignment: .start,
-                  mainAxisSize: .min,
+            ),
+        ],
+      ),
+    );
+
+    final details = Column(
+      crossAxisAlignment: .start,
+      mainAxisSize: .min,
+      children: [
+        _DeviceNameChip(name: name, enabled: isStreaming),
+        const SizedBox(height: 2),
+        Padding(
+          padding: const EdgeInsets.only(left: _nameChipHorizontalPadding),
+          child: Column(
+            crossAxisAlignment: .start,
+            mainAxisSize: .min,
+            children: [
+              // One Text.rich with only the bars glyph in a WidgetSpan keeps
+              // the dBm text on the paragraph's alphabetic baseline and lets
+              // narrow viewports wrap cleanly at word boundaries.
+              Text.rich(
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: subtitleColor,
+                ),
+                TextSpan(
                   children: [
-                    Text.rich(
-                      TextSpan(
-                        children: [
-                          TextSpan(text: visual.label),
-                          if (model != null) TextSpan(text: ' • $model'),
-                          if (connectedRssi != null) ...[
-                            const TextSpan(text: ' • '),
-                            WidgetSpan(
-                              alignment: .middle,
-                              child: RssiIndicator(
-                                rssi: connectedRssi,
-                                color: onContainer,
-                              ),
-                            ),
-                          ],
-                        ],
+                    TextSpan(text: visual.label),
+                    if (model != null) TextSpan(text: ' • $model'),
+                    if (rssi != null) ...[
+                      const TextSpan(text: ' • '),
+                      WidgetSpan(
+                        alignment: .middle,
+                        child: Icon(
+                          rssiIcon(rssi),
+                          size: 15,
+                          color: subtitleColor,
+                        ),
                       ),
-                    ),
-                    FeedHealthIndicator(
-                      health: context.read<FeedHealthTracker>().health,
-                    ),
-                    FirmwareUpdateNotice(onReview: onReviewUpdate),
+                      TextSpan(text: '\u00A0$rssi\u00A0dBm'),
+                    ],
                   ],
                 ),
               ),
-              trailing: wide
-                  ? Padding(
-                      // ListTile also reserves horizontalTitleGap: 8 + 8 = 16.
-                      padding: const EdgeInsets.only(left: 8),
-                      child: actions,
-                    )
-                  : null,
-            );
-            if (wide) return tile;
-            return Column(
-              children: [
-                tile,
-                Padding(
-                  padding: const EdgeInsets.only(right: 24, bottom: 8),
-                  child: Align(alignment: .centerEnd, child: actions),
-                ),
-              ],
-            );
-          },
+              FeedHealthIndicator(
+                health: context.read<FeedHealthTracker>().health,
+              ),
+              FirmwareUpdateNotice(onReview: onReviewUpdate),
+            ],
+          ),
         ),
+      ],
+    );
+
+    return Card(
+      color: status.stateContainer,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth >= _activeRowSingleRowWidth;
+          final mainRow = Row(
+            children: [
+              leading,
+              SizedBox(width: leadingToChipGap),
+              Expanded(child: details),
+              if (wide) ...[const SizedBox(width: 12), actions],
+            ],
+          );
+          return Padding(
+            // Match M3 ListTile's 16 start / 24 end inset and 72px two-line
+            // height (9 top + 3 chip pad = 12 above title, 11 below subtitle).
+            padding: const EdgeInsets.fromLTRB(16, 9, 24, 11),
+            child: wide
+                ? mainRow
+                : Column(
+                    crossAxisAlignment: .stretch,
+                    children: [
+                      mainRow,
+                      const SizedBox(height: 8),
+                      Align(alignment: .centerRight, child: actions),
+                    ],
+                  ),
+          );
+        },
       ),
     );
   }

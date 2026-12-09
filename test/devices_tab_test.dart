@@ -104,8 +104,8 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
 
     final wiring = find.widgetWithText(ListTile, 'Load cell wiring');
-    await tester.scrollUntilVisible(wiring, 200);
     final rig = find.byType(RigSlotsSection);
+    await tester.scrollUntilVisible(rig, 200);
 
     expect(tester.getTopLeft(wiring).dy, lessThan(tester.getTopLeft(rig).dy));
   });
@@ -157,7 +157,7 @@ void main() {
     await tester.pumpWidget(fixture.wrap(const DevicesTab()));
     await tester.pump();
 
-    expect(find.byType(RigSlotsSection), findsOneWidget);
+    expect(find.byType(RigSlotsSection, skipOffstage: false), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('device_details')));
     await tester.pumpAndSettle();
@@ -198,14 +198,38 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
   });
 
-  testWidgets('connected device name can be edited from its row', (
+  testWidgets('connected device row aligns text and edits name', (
     tester,
   ) async {
     final fixture = await _DevicesFixture.create();
     addTearDown(fixture.dispose);
     await fixture.link.connectToDemoDevice();
-    await tester.pumpWidget(fixture.wrap(const DevicesTab()));
-    await tester.pump();
+
+    // Active-row text must share its left X with standard ListTile rows under
+    // both mobile (standard) and desktop (compact) visual densities, and
+    // Disconnect must stay locked to Scan's right edge.
+    for (final density in [VisualDensity.standard, VisualDensity.compact]) {
+      await tester.pumpWidget(
+        fixture.wrap(
+          const DevicesTab(),
+          theme: AppTheme.light.copyWith(visualDensity: density),
+        ),
+      );
+      await tester.pump();
+
+      final name = find.text('Demo Device');
+      final connected = find.text(
+        'Connected • Dynamite Sampler Demo',
+        findRichText: true,
+      );
+      final wiringTitle = find.text('Load cell wiring');
+      expect(tester.getRect(name).left, tester.getRect(connected).left);
+      expect(tester.getRect(name).left, tester.getRect(wiringTitle).left);
+
+      final scan = find.widgetWithText(FilledButton, 'Scan');
+      final disconnect = find.widgetWithText(OutlinedButton, 'Disconnect');
+      expect(tester.getRect(disconnect).right, tester.getRect(scan).right);
+    }
 
     final nameEditor = find.byKey(const Key('edit_device_name'));
     expect(
@@ -215,35 +239,17 @@ void main() {
       ),
       findsOneWidget,
     );
-    final editor = tester.widget<OutlinedButton>(nameEditor);
-    expect(editor.style?.shape?.resolve({}), isA<RoundedRectangleBorder>());
-    expect(
-      editor.style?.side?.resolve({})?.color,
-      AppTheme.light.extension<StatusColors>()!.onStateContainer,
-    );
-
-    final name = find.text('Demo Device');
-    final connected = find.text(
-      'Connected • Dynamite Sampler Demo',
-      findRichText: true,
-    );
-    expect(tester.getRect(name).left, tester.getRect(connected).left);
-    final editorBounds = tester.getRect(nameEditor);
-    final infoBounds = tester.getRect(find.byKey(const Key('device_details')));
-    expect(infoBounds.left - editorBounds.right, closeTo(16, 0.01));
 
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pump();
+    final scan = find.widgetWithText(FilledButton, 'Scan');
     final disconnect = find.widgetWithText(OutlinedButton, 'Disconnect');
-    expect(tester.getRect(nameEditor).right, tester.getRect(disconnect).right);
+    expect(tester.getRect(disconnect).right, tester.getRect(scan).right);
     expect(tester.takeException(), isNull);
 
-    // The name, not just its trailing pencil, opens the dialog.
-    final narrowEditorBounds = tester.getRect(nameEditor);
-    await tester.tapAt(
-      Offset(narrowEditorBounds.left + 12, narrowEditorBounds.center.dy),
-    );
+    // The name text itself, not just its trailing pencil, opens the dialog.
+    await tester.tap(find.text('Demo Device'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'Bench 2');
     await tester.pump();
