@@ -8,25 +8,26 @@ import '../services/ble_link_manager.dart';
 import '../services/demo_device.dart';
 import '../services/feed_health_tracker.dart';
 import '../services/recording_controller.dart';
+import '../services/rig_state.dart';
 import '../utils/format.dart';
 import '../widgets/bt_icon.dart';
+import '../widgets/device_name_dialog.dart';
 import '../widgets/empty_placeholder.dart';
 import '../widgets/feed_health_indicator.dart';
 import '../widgets/firmware_update_notice.dart';
 import '../widgets/middle_click_autoscroll.dart';
+import '../widgets/rig_slots_section.dart';
 import '../widgets/rssi_indicator.dart';
 import '../widgets/section_header.dart';
 import '../widgets/snackbars.dart';
 import '../status_colors.dart';
 import '../widgets/wide_layout.dart';
+import 'device_details_screen.dart';
 import 'firmware_update_screen.dart';
 import 'load_cell_wiring_screen.dart';
 
 class DevicesTab extends StatefulWidget {
-  const new({super.key, required this.onGoToSettings});
-
-  /// The active row's gear action; the app shell owns the tab index.
-  final VoidCallback onGoToSettings;
+  const new({super.key});
 
   @override
   State<DevicesTab> createState() => _DevicesTabState();
@@ -174,12 +175,11 @@ class _DevicesTabState extends State<DevicesTab> {
               for (final row in [...freshRows, ...staleRows])
                 row.device.deviceId == activeId
                     ? _ActiveDeviceRow(
-                        name: row.device.name ?? 'Unknown device',
+                        name: bt.connectedDeviceName,
                         model: bt.connectedDeviceInfo?.model,
                         linkState: bt.linkState,
                         connectedRssi: bt.connectedRssi,
                         onDisconnect: bt.disconnectSelectedDevice,
-                        onGoToSettings: widget.onGoToSettings,
                         // Already on Devices, the tab a completed flash lands
                         // on, so "Done" has nowhere to jump.
                         onReviewUpdate: () =>
@@ -201,13 +201,12 @@ class _DevicesTabState extends State<DevicesTab> {
               const SizedBox(height: 8),
               if (activeId == demoDeviceId)
                 _ActiveDeviceRow(
-                  name: 'Demo Device',
+                  name: bt.connectedDeviceName,
                   icon: Icons.science,
                   model: bt.connectedDeviceInfo?.model,
                   linkState: bt.linkState,
                   connectedRssi: null,
                   onDisconnect: bt.disconnectSelectedDevice,
-                  onGoToSettings: widget.onGoToSettings,
                   onReviewUpdate: () =>
                       openFirmwareUpdate(context, onDone: () {}),
                 )
@@ -231,7 +230,7 @@ class _DevicesTabState extends State<DevicesTab> {
                 ),
               const SizedBox(height: 16),
 
-              const SectionHeader('Hardware'),
+              const SectionHeader('Load cells'),
               const SizedBox(height: 8),
               Card(
                 child: ListTile(
@@ -248,6 +247,13 @@ class _DevicesTabState extends State<DevicesTab> {
                   ),
                 ),
               ),
+              if (bt.linkState == BtLinkState.streaming) ...[
+                const SizedBox(height: 16),
+                RigSlotsSection(
+                  rig: context.read<RigState>(),
+                  recording: recording,
+                ),
+              ],
             ],
           ),
         ),
@@ -361,9 +367,9 @@ typedef InactiveRowVisual = ({
 const double deviceActionButtonWidth = 136;
 
 /// Card width below which the active row moves its buttons onto their own row.
-/// Approximate: the tile's fixed chrome (edge padding, leading + gaps, the gear
-/// and the fixed-width Disconnect) sums to ~260px, leaving ~220px for the name.
-const double _activeRowSingleRowWidth = 480;
+/// Approximate: fixed chrome and both action buttons take ~306px, leaving
+/// ~214px for the name and status text.
+const double _activeRowSingleRowWidth = 520;
 
 /// Map platform/liveness/failure state to the inactive row's visual.
 @visibleForTesting
@@ -521,24 +527,89 @@ class _InactiveDeviceRow extends StatelessWidget {
   }
 }
 
-/// The active row's Cancel/Disconnect style: OutlinedButtons don't inherit the
-/// tile's themed foreground, so declare it; reduced padding fits the label.
-ButtonStyle activeRowActionButtonStyle({required Color onContainer}) =>
+/// Active-row button chrome on [StatusColors.stateContainer]; reduced padding
+/// fits the labels.
+ButtonStyle activeRowActionButtonStyle({required Color color}) =>
     OutlinedButton.styleFrom(
-      foregroundColor: onContainer,
-      disabledForegroundColor: onContainer.withValues(alpha: 0.5),
+      foregroundColor: color,
+      disabledForegroundColor: color.withValues(alpha: 0.5),
       padding: const EdgeInsets.symmetric(horizontal: 12),
     ).copyWith(
       side: WidgetStateProperty.resolveWith(
         (states) => BorderSide(
           color: states.contains(WidgetState.disabled)
-              ? onContainer.withValues(alpha: 0.5)
-              : onContainer,
+              ? color.withValues(alpha: 0.5)
+              : color,
         ),
       ),
     );
 
-/// The active device row.
+/// Horizontal padding inside [_DeviceNameChip]; subtracted from the icon-to-text
+/// gap and mirrored on the subtitle so the chip's tint breathes left of the
+/// glyphs while both text columns still start at [ListTile]'s title X.
+const double _nameChipHorizontalPadding = 6;
+
+/// Intrinsic-width pill that opens [showDeviceNameEditor].
+class _DeviceNameChip extends StatelessWidget {
+  const new({required this.name, required this.enabled});
+
+  final String name;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final onContainer = theme.extension<StatusColors>()!.onStateContainer;
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: 'Edit device name',
+      child: Tooltip(
+        message: 'Edit device name',
+        child: Material(
+          color: onContainer.withValues(alpha: enabled ? 0.12 : 0.0),
+          borderRadius: BorderRadius.circular(6),
+          clipBehavior: .antiAlias,
+          child: InkWell(
+            key: const Key('edit_device_name'),
+            onTap: enabled ? () => showDeviceNameEditor(context) : null,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: _nameChipHorizontalPadding,
+                vertical: 3,
+              ),
+              child: Row(
+                mainAxisSize: .min,
+                children: [
+                  Flexible(
+                    child: Text(
+                      name,
+                      maxLines: 1,
+                      overflow: .ellipsis,
+                      style: theme.textTheme.bodyLarge?.copyWith(
+                        color: onContainer,
+                        fontWeight: .w600,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Icon(
+                    Icons.edit_outlined,
+                    size: 15,
+                    color: onContainer.withValues(alpha: enabled ? 0.85 : 0.5),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The active device row. Built without [ListTile] so [_DeviceNameChip]'s
+/// vertical padding cannot trip [ListTile]'s baseline-overflow fallback.
 class _ActiveDeviceRow extends StatelessWidget {
   const new({
     required this.name,
@@ -547,7 +618,6 @@ class _ActiveDeviceRow extends StatelessWidget {
     required this.linkState,
     required this.connectedRssi,
     required this.onDisconnect,
-    required this.onGoToSettings,
     required this.onReviewUpdate,
   });
 
@@ -566,33 +636,44 @@ class _ActiveDeviceRow extends StatelessWidget {
 
   final VoidCallback onDisconnect;
 
-  /// The gear button's action.
-  final VoidCallback onGoToSettings;
-
   /// Opens the firmware update screen from the notice line.
   final VoidCallback onReviewUpdate;
 
   @override
   Widget build(BuildContext context) {
-    final status = Theme.of(context).extension<StatusColors>()!;
+    final theme = Theme.of(context);
+    final status = theme.extension<StatusColors>()!;
     final visual = btActiveLinkVisual(linkState: linkState, status: status);
     final onContainer = status.onStateContainer;
+    final subtitleColor = onContainer.withValues(alpha: 0.85);
     final isConnecting = linkState == BtLinkState.connecting;
     final isDisconnecting = linkState == BtLinkState.disconnecting;
+    final isStreaming = linkState == BtLinkState.streaming;
+    final rssi = connectedRssi;
 
-    final actions = Row(
-      mainAxisSize: .min,
+    // Match M3 ListTile's effective horizontalTitleGap (16 + density.dx * 2)
+    // once [_nameChipHorizontalPadding] is added back inside the column.
+    final leadingToChipGap =
+        16.0 +
+        theme.visualDensity.horizontal * 2.0 -
+        _nameChipHorizontalPadding;
+
+    final actions = Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      alignment: .end,
       children: [
-        IconButton(
-          icon: const Icon(Icons.settings_outlined),
-          tooltip: 'Device settings',
-          visualDensity: .compact,
-          onPressed: onGoToSettings,
+        OutlinedButton.icon(
+          key: const Key('device_details'),
+          style: activeRowActionButtonStyle(color: onContainer),
+          icon: const Icon(Icons.info_outline, size: 18),
+          label: const Text('Info'),
+          onPressed: isStreaming ? () => openDeviceDetails(context) : null,
         ),
         SizedBox(
           width: deviceActionButtonWidth,
           child: OutlinedButton(
-            style: activeRowActionButtonStyle(onContainer: onContainer),
+            style: activeRowActionButtonStyle(color: onContainer),
             onPressed: isDisconnecting ? null : onDisconnect,
             child: Text(
               isDisconnecting
@@ -606,81 +687,102 @@ class _ActiveDeviceRow extends StatelessWidget {
       ],
     );
 
-    return ListTileTheme(
-      data: ListTileThemeData(selectedColor: onContainer),
-      child: Card(
-        color: status.stateContainer,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            // Wide: buttons ride in the tile's trailing. Narrow: the trailing
-            // would leave no text lane, so they move to their own row.
-            final wide = constraints.maxWidth >= _activeRowSingleRowWidth;
-            final tile = ListTile(
-              selected: true,
-              minLeadingWidth: 28,
-              horizontalTitleGap: 8,
-              leading: Stack(
-                alignment: .center,
-                children: [
-                  Icon(icon ?? visual.icon, color: visual.color),
-                  if (visual.showSpinner)
-                    SizedBox(
-                      width: 28,
-                      height: 28,
-                      // Spinners don't participate in tile theming; color it
-                      // explicitly or it defaults to primary on the dark surface.
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        valueColor: AlwaysStoppedAnimation(onContainer),
-                      ),
-                    ),
-                ],
+    final leading = SizedBox.square(
+      dimension: 24,
+      child: Stack(
+        clipBehavior: .none,
+        alignment: .center,
+        children: [
+          Icon(icon ?? visual.icon, color: visual.color),
+          if (visual.showSpinner)
+            SizedBox.square(
+              dimension: 28,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                valueColor: AlwaysStoppedAnimation(onContainer),
               ),
-              title: Text(name),
-              // One Text.rich so the label wraps at word boundaries; a Row would
-              // squeeze it to near-zero width on a phone.
-              subtitle: Column(
-                crossAxisAlignment: .start,
-                mainAxisSize: .min,
-                children: [
-                  Text.rich(
-                    TextSpan(
-                      children: [
-                        TextSpan(text: visual.label),
-                        if (model != null) TextSpan(text: ' • $model'),
-                        if (connectedRssi != null) ...[
-                          const TextSpan(text: ' • '),
-                          WidgetSpan(
-                            alignment: .middle,
-                            child: RssiIndicator(
-                              rssi: connectedRssi,
-                              color: onContainer,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  FeedHealthIndicator(
-                    health: context.read<FeedHealthTracker>().health,
-                  ),
-                  FirmwareUpdateNotice(onReview: onReviewUpdate),
-                ],
-              ),
-              trailing: wide ? actions : null,
-            );
-            if (wide) return tile;
-            return Column(
-              children: [
-                tile,
-                Padding(
-                  padding: const EdgeInsets.only(right: 24, bottom: 8),
-                  child: Align(alignment: .centerEnd, child: actions),
+            ),
+        ],
+      ),
+    );
+
+    final details = Column(
+      crossAxisAlignment: .start,
+      mainAxisSize: .min,
+      children: [
+        _DeviceNameChip(name: name, enabled: isStreaming),
+        const SizedBox(height: 2),
+        Padding(
+          padding: const EdgeInsets.only(left: _nameChipHorizontalPadding),
+          child: Column(
+            crossAxisAlignment: .start,
+            mainAxisSize: .min,
+            children: [
+              // One Text.rich with only the bars glyph in a WidgetSpan keeps
+              // the dBm text on the paragraph's alphabetic baseline and lets
+              // narrow viewports wrap cleanly at word boundaries.
+              Text.rich(
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: subtitleColor,
                 ),
-              ],
-            );
-          },
+                TextSpan(
+                  children: [
+                    TextSpan(text: visual.label),
+                    if (model != null) TextSpan(text: ' • $model'),
+                    if (rssi != null) ...[
+                      const TextSpan(text: ' • '),
+                      WidgetSpan(
+                        alignment: .middle,
+                        child: Icon(
+                          rssiIcon(rssi),
+                          size: 15,
+                          color: subtitleColor,
+                        ),
+                      ),
+                      TextSpan(text: '\u00A0$rssi\u00A0dBm'),
+                    ],
+                  ],
+                ),
+              ),
+              FeedHealthIndicator(
+                health: context.read<FeedHealthTracker>().health,
+              ),
+              FirmwareUpdateNotice(onReview: onReviewUpdate),
+            ],
+          ),
         ),
+      ],
+    );
+
+    return Card(
+      color: status.stateContainer,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth >= _activeRowSingleRowWidth;
+          final mainRow = Row(
+            children: [
+              leading,
+              SizedBox(width: leadingToChipGap),
+              Expanded(child: details),
+              if (wide) ...[const SizedBox(width: 12), actions],
+            ],
+          );
+          return Padding(
+            // Match M3 ListTile's 16 start / 24 end inset and 72px two-line
+            // height (9 top + 3 chip pad = 12 above title, 11 below subtitle).
+            padding: const EdgeInsets.fromLTRB(16, 9, 24, 11),
+            child: wide
+                ? mainRow
+                : Column(
+                    crossAxisAlignment: .stretch,
+                    children: [
+                      mainRow,
+                      const SizedBox(height: 8),
+                      Align(alignment: .centerRight, child: actions),
+                    ],
+                  ),
+          );
+        },
       ),
     );
   }

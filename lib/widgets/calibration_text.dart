@@ -110,7 +110,7 @@ String? calibrationAge(String? isoDate) {
   return years == 1 ? '1 year ago' : '$years years ago';
 }
 
-/// The Settings row's one-line board-calibration state.
+/// The device-details row's one-line board-calibration state.
 String boardCalibrationStatusLine(BoardCalibration? board) {
   switch (board) {
     case null:

@@ -94,9 +94,6 @@ class AppShellState extends State<AppShell> {
   /// Jump to the Devices tab.
   void goToDevices() => switchToTab(2);
 
-  /// Jump to the Settings tab.
-  void goToSettings() => switchToTab(3);
-
   /// Tab-activation side effects, driven from here (the owner of the tab
   /// index) so the tabs themselves stay stateless:
   ///  * Devices tab visible: start the on-screen-only device-row freshness
@@ -132,8 +129,8 @@ class AppShellState extends State<AppShell> {
               children: [
                 LiveTab(onGoToDevices: goToDevices),
                 const SessionsTab(),
-                DevicesTab(onGoToSettings: goToSettings),
-                SettingsTab(onGoToDevices: goToDevices),
+                const DevicesTab(),
+                const SettingsTab(),
               ],
             ),
           ),

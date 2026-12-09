@@ -1,23 +1,34 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:universal_ble/universal_ble.dart';
 
 import 'package:dynamite_app/app_theme.dart';
 import 'package:dynamite_app/models/device_info.dart';
+import 'package:dynamite_app/models/load_cell.dart';
+import 'package:dynamite_app/screens/device_details_screen.dart';
 import 'package:dynamite_app/screens/devices_tab.dart';
 import 'package:dynamite_app/screens/load_cell_wiring_screen.dart';
 import 'package:dynamite_app/services/app_events.dart';
 import 'package:dynamite_app/services/ble_link_manager.dart';
 import 'package:dynamite_app/services/data_hub.dart';
 import 'package:dynamite_app/services/demo_device.dart';
+import 'package:dynamite_app/services/feed_health_tracker.dart';
+import 'package:dynamite_app/services/firmware_catalog.dart';
+import 'package:dynamite_app/services/firmware_update_service.dart';
 import 'package:dynamite_app/services/recording_controller.dart';
+import 'package:dynamite_app/services/rig_link_guard.dart';
+import 'package:dynamite_app/services/rig_state.dart';
 import 'package:dynamite_app/services/session_metadata.dart';
+import 'package:dynamite_app/status_colors.dart';
+import 'package:dynamite_app/widgets/rig_slots_section.dart';
 
 import 'helpers/mockble.dart';
 
 void main() {
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
     UniversalBle.setInstance(MockBlePlatform.instance);
     MockBlePlatform.instance.resetKnobs();
   });
@@ -69,7 +80,7 @@ void main() {
         ],
         child: MaterialApp(
           theme: AppTheme.light,
-          home: Scaffold(body: DevicesTab(onGoToSettings: () {})),
+          home: const Scaffold(body: DevicesTab()),
         ),
       ),
     );
@@ -81,6 +92,174 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(LoadCellWiringScreen), findsOneWidget);
+  });
+
+  testWidgets('load cell wiring precedes the connected rig editor', (
+    tester,
+  ) async {
+    final fixture = await _DevicesFixture.create();
+    addTearDown(fixture.dispose);
+    await fixture.link.connectToDemoDevice();
+    await tester.pumpWidget(fixture.wrap(const DevicesTab()));
+    await tester.pump(const Duration(seconds: 5));
+
+    final wiring = find.widgetWithText(ListTile, 'Load cell wiring');
+    final rig = find.byType(RigSlotsSection);
+    await tester.scrollUntilVisible(rig, 200);
+
+    expect(tester.getTopLeft(wiring).dy, lessThan(tester.getTopLeft(rig).dy));
+  });
+
+  testWidgets('narrow rig status gives the message room and stacks actions', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final fixture = await _DevicesFixture.create();
+    addTearDown(fixture.dispose);
+    await fixture.link.connectToDemoDevice();
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(textScaler: TextScaler.linear(1.3)),
+        child: fixture.wrap(const DevicesTab()),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 5));
+
+    final cleanMessage = find.text('Read from device.');
+    await tester.scrollUntilVisible(cleanMessage, 200);
+    expect(tester.getSize(cleanMessage).width, greaterThan(160));
+    expect(tester.takeException(), isNull);
+
+    fixture.rig.setSlot(
+      0,
+      const LoadCellProfile(capacityKg: 50, sensitivityMvV: 2),
+    );
+    await tester.pump();
+
+    final dirtyMessage = find.text(
+      'Changes not saved to device — readings in this app already use them.',
+    );
+    final save = find.widgetWithText(FilledButton, 'Save to device');
+    expect(
+      tester.getTopLeft(save).dy,
+      greaterThan(tester.getBottomLeft(dirtyMessage).dy),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('connected device info opens the device-details page', (
+    tester,
+  ) async {
+    final fixture = await _DevicesFixture.create();
+    addTearDown(fixture.dispose);
+    await fixture.link.connectToDemoDevice();
+    await tester.pumpWidget(fixture.wrap(const DevicesTab()));
+    await tester.pump();
+
+    expect(find.byType(RigSlotsSection, skipOffstage: false), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('device_details')));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(DeviceDetailsScreen), findsOneWidget);
+    expect(find.text('Device info'), findsOneWidget);
+    expect(find.text('Connection info'), findsOneWidget);
+    expect(find.text('Board calibration'), findsOneWidget);
+    expect(find.widgetWithText(ListTile, 'Firmware'), findsOneWidget);
+  });
+
+  testWidgets('connected device actions use their intended styles', (
+    tester,
+  ) async {
+    final fixture = await _DevicesFixture.create();
+    addTearDown(fixture.dispose);
+    await fixture.link.connectToDemoDevice();
+
+    for (final theme in [AppTheme.light, AppTheme.dark]) {
+      await tester.pumpWidget(fixture.wrap(const DevicesTab(), theme: theme));
+      await tester.pump();
+
+      final info = find.widgetWithText(OutlinedButton, 'Info');
+      expect(
+        find.descendant(of: info, matching: find.byIcon(Icons.info_outline)),
+        findsOneWidget,
+      );
+      final disconnect = find.widgetWithText(OutlinedButton, 'Disconnect');
+      for (final button in [info, disconnect]) {
+        final color = tester
+            .widget<OutlinedButton>(button)
+            .style
+            ?.foregroundColor
+            ?.resolve({});
+        expect(color, theme.extension<StatusColors>()!.onStateContainer);
+      }
+    }
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('connected device row aligns text and edits name', (
+    tester,
+  ) async {
+    final fixture = await _DevicesFixture.create();
+    addTearDown(fixture.dispose);
+    await fixture.link.connectToDemoDevice();
+
+    // Active-row text must share its left X with standard ListTile rows under
+    // both mobile (standard) and desktop (compact) visual densities, and
+    // Disconnect must stay locked to Scan's right edge.
+    for (final density in [VisualDensity.standard, VisualDensity.compact]) {
+      await tester.pumpWidget(
+        fixture.wrap(
+          const DevicesTab(),
+          theme: AppTheme.light.copyWith(visualDensity: density),
+        ),
+      );
+      await tester.pump();
+
+      final name = find.text('Demo Device');
+      final connected = find.text(
+        'Connected • Dynamite Sampler Demo',
+        findRichText: true,
+      );
+      final wiringTitle = find.text('Load cell wiring');
+      expect(tester.getRect(name).left, tester.getRect(connected).left);
+      expect(tester.getRect(name).left, tester.getRect(wiringTitle).left);
+
+      final scan = find.widgetWithText(FilledButton, 'Scan');
+      final disconnect = find.widgetWithText(OutlinedButton, 'Disconnect');
+      expect(tester.getRect(disconnect).right, tester.getRect(scan).right);
+    }
+
+    final nameEditor = find.byKey(const Key('edit_device_name'));
+    expect(
+      find.descendant(
+        of: nameEditor,
+        matching: find.byIcon(Icons.edit_outlined),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pump();
+    final scan = find.widgetWithText(FilledButton, 'Scan');
+    final disconnect = find.widgetWithText(OutlinedButton, 'Disconnect');
+    expect(tester.getRect(disconnect).right, tester.getRect(scan).right);
+    expect(tester.takeException(), isNull);
+
+    // The name text itself, not just its trailing pencil, opens the dialog.
+    await tester.tap(find.text('Demo Device'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Bench 2');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('device_name_save')));
+    await tester.pumpAndSettle();
+
+    expect(fixture.link.connectedStoredDeviceName, 'Bench 2');
+    expect(fixture.link.connectedDeviceName, 'Bench 2');
+    expect(find.text('Bench 2'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
   });
 
   testWidgets(
@@ -110,4 +289,100 @@ void main() {
       await tester.binding.setSurfaceSize(null);
     },
   );
+}
+
+class _DevicesFixture {
+  new _(this.prefs) {
+    streaming = ValueNotifier(false);
+    recording = RecordingController(
+      dataHub: hub,
+      streamingChanges: streaming,
+      streamingNow: () => streaming.value,
+      deviceMetadataSnapshot: () => toSessionDeviceMetadata(
+        name: link.connectedDeviceName,
+        info: link.connectedDeviceInfo!,
+      ),
+      deviceKvsSnapshot: () => rig.kvsSnapshot,
+      onSessionBoundary: () {},
+      events: events,
+    );
+    link = BleLinkManager(
+      events: events,
+      demo: demo,
+      onDeviceFlash: (flash) => rig.onFlashRead(
+        link.connectedDeviceId,
+        link.connectedDeviceName,
+        flash,
+      ),
+      onAdcData: (_) {},
+      onSampleRate: hub.setSampleRate,
+      isRecording: () => recording.sessionInProgress,
+    );
+    rig = RigState(
+      backend: () => link.backend,
+      connectedDeviceName: () => link.connectedDeviceName,
+      prefs: prefs,
+      events: events,
+      isRecording: () => recording.sessionInProgress,
+    );
+    guard = RigLinkGuard(
+      rig: rig,
+      linkChanges: link,
+      linkUpNow: () => link.isLinkUp,
+    );
+    feedHealth = FeedHealthTracker(
+      hub: hub,
+      streamingChanges: link,
+      streamingNow: () => link.isStreaming,
+    );
+    firmware = FirmwareUpdateService(
+      prefs: prefs,
+      link: link,
+      events: events,
+      catalog: GithubReleaseCatalog(),
+    );
+  }
+
+  static Future<_DevicesFixture> create() async =>
+      _DevicesFixture._(await SharedPreferences.getInstance());
+
+  final events = AppEvents();
+  final hub = DataHub();
+  final demo = DemoDevice();
+  final SharedPreferences prefs;
+  late final ValueNotifier<bool> streaming;
+  late final RecordingController recording;
+  late final BleLinkManager link;
+  late final RigState rig;
+  late final RigLinkGuard guard;
+  late final FeedHealthTracker feedHealth;
+  late final FirmwareUpdateService firmware;
+
+  Widget wrap(Widget child, {ThemeData? theme}) => MultiProvider(
+    providers: [
+      Provider.value(value: feedHealth),
+      ChangeNotifierProvider.value(value: hub),
+      ChangeNotifierProvider.value(value: link),
+      ChangeNotifierProvider.value(value: rig),
+      ChangeNotifierProvider.value(value: recording),
+      ChangeNotifierProvider.value(value: firmware),
+    ],
+    child: MaterialApp(
+      theme: theme ?? AppTheme.light,
+      home: Scaffold(body: child),
+    ),
+  );
+
+  Future<void> dispose() async {
+    await link.disconnectSelectedDevice();
+    feedHealth.dispose();
+    guard.dispose();
+    firmware.dispose();
+    rig.dispose();
+    recording.dispose();
+    streaming.dispose();
+    link.dispose();
+    demo.dispose();
+    hub.dispose();
+  }
 }

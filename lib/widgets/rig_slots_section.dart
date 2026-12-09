@@ -323,9 +323,7 @@ class _ChannelGutter extends StatelessWidget {
   }
 }
 
-/// The always-present save-state bar. One layout for both states — the buttons
-/// keep their space while hidden, so the bar (and the slot list below) never
-/// moves when the dirty state flips.
+/// The rig's save state and edit actions.
 class _StatusBar extends StatelessWidget {
   const new({
     required this.dirty,
@@ -349,54 +347,71 @@ class _StatusBar extends StatelessWidget {
     final colors = theme.colorScheme;
     final fg = dirty ? colors.onErrorContainer : colors.outline;
 
+    final message = Row(
+      children: [
+        Icon(
+          dirty ? Icons.warning_amber : Icons.check_circle_outline,
+          size: 18,
+          color: fg,
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            recording
+                ? 'Stop the active recording to edit load cells.'
+                : dirty
+                ? 'Changes not saved to device — readings in this app '
+                      'already use them.'
+                // The clean state also covers a revert and a stale-edit
+                // discard, so it can't claim "saved".
+                : 'Read from device.',
+            style: theme.textTheme.bodySmall?.copyWith(color: fg),
+          ),
+        ),
+      ],
+    );
+    final actions = Wrap(
+      spacing: 4,
+      runSpacing: 4,
+      alignment: .end,
+      children: [
+        TextButton(
+          onPressed: saving || recording ? null : onRevert,
+          style: TextButton.styleFrom(foregroundColor: colors.onErrorContainer),
+          child: const Text('Revert'),
+        ),
+        FilledButton(
+          onPressed: canSave ? onSave : null,
+          child: Text(saving ? 'Saving…' : 'Save to device'),
+        ),
+      ],
+    );
+
     return Card(
       color: dirty ? colors.errorContainer : null,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
-        child: Row(
-          children: [
-            Icon(
-              dirty ? Icons.warning_amber : Icons.check_circle_outline,
-              size: 18,
-              color: fg,
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                recording
-                    ? 'Stop the active recording to edit load cells.'
-                    : dirty
-                    ? 'Changes not saved to device — readings in this app '
-                          'already use them.'
-                    // The clean state also covers a revert and a stale-edit
-                    // discard, so it can't claim "saved".
-                    : 'Settings shown are read from the device.',
-                style: theme.textTheme.bodySmall?.copyWith(color: fg),
-              ),
-            ),
-            Visibility(
-              visible: dirty,
-              maintainSize: true,
-              maintainAnimation: true,
-              maintainState: true,
-              child: Row(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            if (constraints.maxWidth < 560) {
+              return Column(
+                crossAxisAlignment: .stretch,
                 children: [
-                  TextButton(
-                    onPressed: saving || recording ? null : onRevert,
-                    style: TextButton.styleFrom(
-                      foregroundColor: colors.onErrorContainer,
-                    ),
-                    child: const Text('Revert'),
-                  ),
-                  const SizedBox(width: 4),
-                  FilledButton(
-                    onPressed: canSave ? onSave : null,
-                    child: Text(saving ? 'Saving…' : 'Save to device'),
-                  ),
+                  message,
+                  if (dirty) ...[
+                    const SizedBox(height: 4),
+                    Align(alignment: .centerRight, child: actions),
+                  ],
                 ],
-              ),
-            ),
-          ],
+              );
+            }
+            return Row(
+              children: [
+                Expanded(child: message),
+                if (dirty) actions,
+              ],
+            );
+          },
         ),
       ),
     );

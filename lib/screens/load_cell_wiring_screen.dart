@@ -170,6 +170,13 @@ class _PinoutCard extends StatelessWidget {
               'clamps can cause intermittent contact or lost signal.',
               style: theme.textTheme.bodyMedium,
             ),
+            const SizedBox(height: 8),
+            Text(
+              'If signal inversion is desired, you can use the Inverted '
+              'setting in the load cell editor instead of having to swap '
+              'SIG+ and SIG-',
+              style: theme.textTheme.bodyMedium,
+            ),
           ],
         ),
       ),

@@ -60,6 +60,8 @@ class StatusColors extends ThemeExtension<StatusColors> {
     stateAccent: Color(0xFF89B2C5),
     linkActive: Color(0xFF81D4FA), // lightBlue 300
     linkConnected: Color(0xFF82B1FF), // blueAccent 100
+    // TODO: Red 400 has only 1.15:1 contrast against this light-teal
+    // stateContainer.
     onConnectedWarning: Color(0xFFEF5350), // red 400
     warningContainer: Color(0xFFFFCA28), // amber 400
     onWarningContainer: Colors.black,
