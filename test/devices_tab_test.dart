@@ -148,6 +148,36 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('tonne presets enter their values in the kg field', (
+    tester,
+  ) async {
+    final fixture = await _DevicesFixture.create();
+    addTearDown(fixture.dispose);
+    await fixture.link.connectToDemoDevice();
+    await tester.pumpWidget(fixture.wrap(const DevicesTab()));
+    await tester.pump(const Duration(seconds: 5));
+
+    await tester.scrollUntilVisible(find.byType(RigSlotsSection), 200);
+    final emptySlot = find.text('Empty slot').first;
+    await tester.ensureVisible(emptySlot);
+    await tester.pumpAndSettle();
+    await tester.tap(emptySlot);
+    await tester.pumpAndSettle();
+
+    final capacityField = tester
+        .widgetList<TextField>(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byType(TextField),
+          ),
+        )
+        .elementAt(1);
+    await tester.tap(find.widgetWithText(ActionChip, '1T'));
+    expect(capacityField.controller!.text, '1000');
+    await tester.tap(find.widgetWithText(ActionChip, '10T'));
+    expect(capacityField.controller!.text, '10000');
+  });
+
   testWidgets('connected device info opens the device-details page', (
     tester,
   ) async {
