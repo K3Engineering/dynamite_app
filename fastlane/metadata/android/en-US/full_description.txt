@@ -1,1 +1,9 @@
-An app for the K3 Engineering Dynamite Sampler devices.
+Dynamite Sampler connects over Bluetooth to the K3 Engineering Dynamite Sampler load cell interfaces (https://k3engineering.com/collections/load-cell-interfaces). 
+View real-time load cell sensor measurements and record sessions for later analysis.
+
+Features:
+- Live multi-channel values, peaks, and zoomable signal history
+- Device OTA updates, calibration info, other device details
+- Record data and view past recordings. Export to CSV and share data
+- Also supports a built-in demo device to test out the app
+- No account required. Network access is used only for firmware OTA checks and downloads. Goes through just the k3engineering.com domain

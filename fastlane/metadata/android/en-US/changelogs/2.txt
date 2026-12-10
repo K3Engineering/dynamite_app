@@ -1,0 +1,4 @@
+v1.1.0-b2
+- Improve the live graph's vertical range and statistics controls
+- Clarify load-cell channel configuration and missing-cell indications
+- Remove tare offset from the live statistics table
