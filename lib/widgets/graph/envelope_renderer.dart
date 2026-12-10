@@ -28,75 +28,6 @@ int joinBlockEnd(int end, int blockSize) =>
   joinBlockEnd(viewEnd.ceil(), blockSize),
 );
 
-/// Fixed-capacity vertex buffer with a continuous-primitive carryover tail.
-/// The 4096-float cap stays within the Skwasm/Emscripten per-draw stack limit.
-class VertexBatcher {
-  new({
-    required this.preserveFloats,
-    required this.drawThreshold,
-    required this.onFlush,
-    int capacity = 4096,
-  }) : _buf = Float32List(capacity);
-
-  final Float32List _buf;
-  final int preserveFloats;
-  final int drawThreshold;
-  final void Function(Float32List view) onFlush;
-  int _len = 0;
-
-  void add(double x, double y) {
-    _buf[_len++] = x;
-    _buf[_len++] = y;
-  }
-
-  bool wouldOverflow(int extraFloats) => _len + extraFloats > _buf.length;
-
-  void flush() {
-    if (_len > drawThreshold) {
-      onFlush(Float32List.sublistView(_buf, 0, _len));
-      for (int i = 0; i < preserveFloats; i++) {
-        _buf[i] = _buf[_len - preserveFloats + i];
-      }
-      _len = preserveFloats;
-    }
-  }
-
-  void reset() => _len = 0;
-}
-
-({VertexBatcher meanLine, VertexBatcher minMaxBand}) _envelopeBatchers(
-  Canvas canvas, {
-  required Color avgColor,
-  required double avgStrokeWidth,
-  required Color envColor,
-}) {
-  final pen = Paint();
-  final meanLine = VertexBatcher(
-    preserveFloats: 2,
-    drawThreshold: 2,
-    onFlush: (view) {
-      pen
-        ..color = avgColor
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = avgStrokeWidth;
-      canvas.drawRawPoints(ui.PointMode.polygon, view, pen);
-    },
-  );
-  final minMaxBand = VertexBatcher(
-    preserveFloats: 4,
-    drawThreshold: 4,
-    onFlush: (view) {
-      final vertices = ui.Vertices.raw(ui.VertexMode.triangleStrip, view);
-      pen
-        ..color = envColor
-        ..style = PaintingStyle.fill;
-      canvas.drawVertices(vertices, ui.BlendMode.srcOver, pen);
-      vertices.dispose();
-    },
-  );
-  return (meanLine: meanLine, minMaxBand: minMaxBand);
-}
-
 /// Render one channel's absolute-grid min/average/max envelope.
 void drawChannelEnvelope(
   Canvas canvas, {
@@ -116,19 +47,49 @@ void drawChannelEnvelope(
   int avgAlpha = 255,
   int envAlpha = 60,
 }) {
-  final batchers = _envelopeBatchers(
-    canvas,
-    avgColor: color.withAlpha(avgAlpha),
-    avgStrokeWidth: avgStrokeWidth,
-    envColor: color.withAlpha(envAlpha),
-  );
-  final meanLine = batchers.meanLine;
-  final minMaxBand = batchers.minMaxBand;
   final buckets = series.buckets;
   final useBuckets = blockSize >= 2 * buckets.bucketSize;
   final startBlock = (math.max(viewStart, firstUsableSample) / blockSize)
       .floor();
   final endBlock = (renderEnd / blockSize).ceil();
+  final blockCount = math.max(0, endBlock - startBlock);
+  final meanPositions = Float32List(blockCount * 2);
+  final bandPositions = Float32List(blockCount * 8);
+  var meanLength = 0;
+  var bandLength = 0;
+  final pen = Paint();
+  final avgColor = color.withAlpha(avgAlpha);
+  final envColor = color.withAlpha(envAlpha);
+
+  void flushMean() {
+    if (meanLength > 2) {
+      pen
+        ..color = avgColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = avgStrokeWidth;
+      canvas.drawRawPoints(
+        ui.PointMode.polygon,
+        Float32List.sublistView(meanPositions, 0, meanLength),
+        pen,
+      );
+    }
+    meanLength = 0;
+  }
+
+  void flushBand() {
+    if (bandLength > 4) {
+      final vertices = ui.Vertices.raw(
+        ui.VertexMode.triangleStrip,
+        Float32List.sublistView(bandPositions, 0, bandLength),
+      );
+      pen
+        ..color = envColor
+        ..style = PaintingStyle.fill;
+      canvas.drawVertices(vertices, ui.BlendMode.srcOver, pen);
+      vertices.dispose();
+    }
+    bandLength = 0;
+  }
 
   for (int k = startBlock; k < endBlock; k++) {
     final sStart = k * blockSize;
@@ -145,10 +106,8 @@ void drawChannelEnvelope(
           : reduceBlockExact(series.sampleAt, drawStart, sEnd),
     );
     if (r.count == 0) {
-      minMaxBand.flush();
-      minMaxBand.reset();
-      meanLine.flush();
-      meanLine.reset();
+      flushBand();
+      flushMean();
       continue;
     }
 
@@ -157,18 +116,21 @@ void drawChannelEnvelope(
     final maxY = valueToY(r.max);
     final xPos = (sStart - viewStart) * graphW / viewSamples;
     final nextXPos = (sEnd - viewStart) * graphW / viewSamples;
-    meanLine.add(xPos, avgY);
+    meanPositions[meanLength++] = xPos;
+    meanPositions[meanLength++] = avgY;
 
     // One-sample blocks have coincident extrema: zero-area fill is useless.
     if (blockSize > 1 && sStart < clipEnvelopeSamples) {
-      minMaxBand.add(xPos, maxY);
-      minMaxBand.add(xPos, minY);
-      minMaxBand.add(nextXPos, maxY);
-      minMaxBand.add(nextXPos, minY);
-      if (minMaxBand.wouldOverflow(8)) minMaxBand.flush();
+      bandPositions[bandLength++] = xPos;
+      bandPositions[bandLength++] = maxY;
+      bandPositions[bandLength++] = xPos;
+      bandPositions[bandLength++] = minY;
+      bandPositions[bandLength++] = nextXPos;
+      bandPositions[bandLength++] = maxY;
+      bandPositions[bandLength++] = nextXPos;
+      bandPositions[bandLength++] = minY;
     }
-    if (meanLine.wouldOverflow(2)) meanLine.flush();
   }
-  minMaxBand.flush();
-  meanLine.flush();
+  flushBand();
+  flushMean();
 }
