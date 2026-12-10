@@ -305,8 +305,12 @@ String connectFailureHint(ConnectFailureKind kind, {required bool isWeb}) =>
 
 /// The empty block's hint for [BtAvailability.unsupported], per platform.
 String unsupportedHint({required bool isWeb}) => isWeb
-    ? "This browser can't use Bluetooth. Try Chrome or Edge on a computer, Chrome on Android, or the native Android/iOS app."
-    : 'This device reports no Bluetooth support. The app is available for Android and iOS, as a web app in Chrome on Android, and in Chrome or Edge on a computer.';
+    ? "This browser doesn't support Web Bluetooth.\n"
+          'Use one of these instead:\n'
+          '• Windows / macOS: Chrome, Edge, or native app\n'
+          '• Android: Chrome or native app\n'
+          '• iOS / iPadOS: Bluefy browser or native app'
+    : 'No Bluetooth hardware detected on this device. Connect a USB Bluetooth adapter or use another device.';
 
 /// The liveness subtitle for inactive BLE rows (RSSI when fresh, else "Last
 /// seen" age).
