@@ -196,15 +196,17 @@ class _MinimapState extends State<_Minimap> {
   /// plot too narrow to divide by). The window is the same snapshot the
   /// painter draws from (see [_GraphGeometry]), so a gesture maps onto
   /// exactly the scale on screen.
-  (int, (double, double))? _mapWindow(double graphWidth) {
+  (int, (double, double))? _mapWindow() {
+    final graphWidth = _graphPlotWidth(context.size!.width);
     final totalSamples = widget.dataSource.totalSamples;
     if (totalSamples == 0 || graphWidth <= 0) return null;
     final geo = widget.geometry.value;
     return (totalSamples, (geo.mapStart, geo.mapSpan));
   }
 
-  void _onMinimapTap(TapDownDetails d, double graphWidth) {
-    final window = _mapWindow(graphWidth);
+  void _onMinimapTap(TapDownDetails d) {
+    final graphWidth = _graphPlotWidth(context.size!.width);
+    final window = _mapWindow();
     if (window == null) return;
     final (totalSamples, (mapStart, mapSpan)) = window;
     final frac = ((d.localPosition.dx - _kGraphLeftSpace) / graphWidth).clamp(
@@ -219,8 +221,9 @@ class _MinimapState extends State<_Minimap> {
     );
   }
 
-  void _onMinimapDrag(DragUpdateDetails d, double graphWidth) {
-    final window = _mapWindow(graphWidth);
+  void _onMinimapDrag(DragUpdateDetails d) {
+    final graphWidth = _graphPlotWidth(context.size!.width);
+    final window = _mapWindow();
     if (window == null) return;
     final (totalSamples, (_, mapSpan)) = window;
     widget.graphCtrl.pan(
@@ -235,47 +238,42 @@ class _MinimapState extends State<_Minimap> {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final graphWidth = _graphPlotWidth(constraints.maxWidth);
-        return SizedBox(
-          height: 32,
-          // The tap/drag pan affordance is synthesized as semantics actions by
-          // the GestureDetector; without a label it is an anonymous control.
-          child: Semantics(
-            container: true,
-            label: 'Graph history overview',
-            hint: 'Tap or drag to move the visible window',
-            child: Listener(
-              behavior: .opaque,
-              onPointerSignal: (e) => _handleGraphPointerScroll(
-                e,
+    return SizedBox(
+      height: 32,
+      // The tap/drag pan affordance is synthesized as semantics actions by
+      // the GestureDetector; without a label it is an anonymous control.
+      child: Semantics(
+        container: true,
+        label: 'Graph history overview',
+        hint: 'Tap or drag to move the visible window',
+        child: Listener(
+          behavior: .opaque,
+          onPointerSignal: (e) => _handleGraphPointerScroll(
+            e,
+            widget.dataSource,
+            widget.graphCtrl,
+            _graphPlotWidth(context.size!.width),
+          ),
+          child: GestureDetector(
+            behavior: .opaque,
+            onTapDown: _onMinimapTap,
+            onHorizontalDragUpdate: _onMinimapDrag,
+            child: CustomPaint(
+              foregroundPainter: _MinimapPainter(
                 widget.dataSource,
-                widget.graphCtrl,
-                graphWidth,
+                widget.unit,
+                widget.geometry,
+                widget.channels,
+                colorScheme,
+                dpr,
+                _cache,
+                _bakePump,
               ),
-              child: GestureDetector(
-                behavior: .opaque,
-                onTapDown: (d) => _onMinimapTap(d, graphWidth),
-                onHorizontalDragUpdate: (d) => _onMinimapDrag(d, graphWidth),
-                child: CustomPaint(
-                  foregroundPainter: _MinimapPainter(
-                    widget.dataSource,
-                    widget.unit,
-                    widget.geometry,
-                    widget.channels,
-                    colorScheme,
-                    dpr,
-                    _cache,
-                    _bakePump,
-                  ),
-                  size: Size.infinite,
-                ),
-              ),
+              size: Size.infinite,
             ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }
@@ -453,7 +451,8 @@ class _InteractiveGraphAreaState extends State<_InteractiveGraphArea> {
     );
   }
 
-  void _onScaleUpdate(ScaleUpdateDetails details, double graphWidth) {
+  void _onScaleUpdate(ScaleUpdateDetails details) {
+    final graphWidth = _graphPlotWidth(context.size!.width);
     final total = widget.data.totalSamples;
     final session = _session;
     if (total == 0 || session == null || graphWidth <= 0) return;
@@ -489,25 +488,20 @@ class _InteractiveGraphAreaState extends State<_InteractiveGraphArea> {
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final graphWidth = _graphPlotWidth(constraints.maxWidth);
-        return Listener(
-          behavior: .opaque,
-          onPointerSignal: (e) => _handleGraphPointerScroll(
-            e,
-            widget.data,
-            widget.ctrl,
-            graphWidth,
-          ),
-          child: GestureDetector(
-            behavior: .opaque,
-            onScaleStart: _onScaleStart,
-            onScaleUpdate: (d) => _onScaleUpdate(d, graphWidth),
-            child: widget.child,
-          ),
-        );
-      },
+    return Listener(
+      behavior: .opaque,
+      onPointerSignal: (e) => _handleGraphPointerScroll(
+        e,
+        widget.data,
+        widget.ctrl,
+        _graphPlotWidth(context.size!.width),
+      ),
+      child: GestureDetector(
+        behavior: .opaque,
+        onScaleStart: _onScaleStart,
+        onScaleUpdate: _onScaleUpdate,
+        child: widget.child,
+      ),
     );
   }
 }
@@ -647,14 +641,6 @@ class _GraphWorkspaceState extends State<GraphWorkspace>
     ];
     // The canvas exposes no semantics of its own; explicitChildNodes keeps
     // the overlay button as its own node rather than merging into this label.
-    // No LayoutBuilder here (unlike _GraphPane/_Minimap): nothing reads the
-    // constraints, and a LayoutBuilder's isolated build scope escalates any
-    // descendant setState into an unconditional markNeedsLayout walk to the
-    // nearest relayout boundary (the Scaffold on the live tab) plus a
-    // layout-phase rebuild of the dirtied elements (runLayoutCallback flushes
-    // its build scope) -- even when the rebuild changes nothing render-side;
-    // ancestor rebuilds do the same and rebuild the entire subtree during
-    // layout (updateShouldRebuild is always true).
     return Semantics(
       container: true,
       explicitChildNodes: true,
