@@ -493,8 +493,8 @@ void main() {
         d.onDataPacket(makePacket(1040, (s, c) => 2));
         expect(hub.totalLostSamples, 1020);
 
-        // The monitoring-pause seam marker (MonitorPause) injects through
-        // addDroppedFrames directly — a synthetic gap, not RF loss.
+        // The monitoring-pause seam marker injects through addDroppedFrames
+        // directly — a synthetic gap, not RF loss.
         hub.addDroppedFrames(1);
         expect(hub.totalLostSamples, 1020);
 

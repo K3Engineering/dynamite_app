@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:dynamite_app/models/channel_calibration.dart';
 import 'package:dynamite_app/models/device_flash.dart';
 import 'package:dynamite_app/services/live_session_writer.dart';
+import 'package:dynamite_app/services/session_data.dart';
 import 'package:dynamite_app/services/session_id.dart';
 import 'package:dynamite_app/services/session_journal.dart';
 import 'package:dynamite_app/services/session_preparation.dart';
@@ -350,13 +351,16 @@ void main() {
     Uint8List packFrames(List<List<int>> frames) =>
         codec.pack(frames.length, (s, ch) => frames[s][ch]);
 
-    PreparedSessionData decode(Uint8List bytes) => decodeAndPrepareSession(
+    SessionData decode(Uint8List bytes) => decodeAndPrepareSession(
       codec: codec,
       bytes: bytes,
       calibrations: List.filled(
         channels,
         const ChannelCalibration(board: null),
       ),
+      sampleRate: 1000,
+      tares: List.filled(channels, null),
+      ssnOrigin: 0,
     );
 
     group('pack enforces the 24-bit contract', () {

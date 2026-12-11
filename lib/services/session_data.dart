@@ -7,7 +7,6 @@ import '../models/device_flash.dart';
 import '../models/display_unit.dart';
 import '../models/gap_list.dart';
 import '../models/graph_data_source.dart';
-import 'session_preparation.dart';
 
 /// Loaded session data for playback/review.
 class SessionData implements GraphDataSource {
@@ -61,21 +60,20 @@ class SessionData implements GraphDataSource {
   /// live hub uses.
   final List<BucketAccumulator> _diffBuckets;
 
-  /// Assemble the graph source after [decodeAndPrepareSession] has built its
-  /// channel-derived state. This constructor deliberately does no sample work.
-  new fromPrepared({
-    required PreparedSessionData prepared,
+  /// Assemble the graph source from decoded channels and aggregates. This
+  /// constructor deliberately does no sample work.
+  new({
+    required this.channels,
     required this.sampleRate,
+    required this.calibrations,
     required this.tares,
     required this.ssnOrigin,
     this.deviceKvs,
-  }) : channels = prepared.channels,
-       calibrations = prepared.calibrations,
-       sampleCount = prepared.sampleCount,
-       gaps = prepared.gaps,
-       _extremes = prepared.extremes,
-       _valueBuckets = prepared.valueBuckets,
-       _diffBuckets = prepared.diffBuckets;
+    required this.gaps,
+    required this._extremes,
+    required this._valueBuckets,
+    required this._diffBuckets,
+  }) : sampleCount = channels.first.length;
 
   // -- GraphDataSource --------------------------------------------------------
 

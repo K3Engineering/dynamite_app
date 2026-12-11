@@ -21,10 +21,8 @@ import 'services/firmware_update_service.dart';
 // restart, so each generation registers a cleanup the next one runs first.
 import 'services/hot_restart_cleanup_stub.dart'
     if (dart.library.js_interop) 'services/hot_restart_cleanup_web.dart';
-import 'services/monitor_pause.dart';
 import 'services/recording_controller.dart';
 import 'services/rig_state.dart';
-import 'services/rig_link_guard.dart';
 import 'widgets/scroll_affordances.dart';
 import 'services/session_files.dart';
 import 'services/session_metadata.dart';
@@ -63,13 +61,7 @@ void main() async {
   );
 
   final dataHub = DataHub();
-  // The monitoring pause (see MonitorPause): decoder-side packet gate, wired
-  // before the decoder so the gate closure exists at first packet.
-  final monitorPause = MonitorPause(dataHub);
-  final decoder = AdcPacketDecoder(
-    dataHub,
-    isPaused: () => monitorPause.paused,
-  );
+  final decoder = AdcPacketDecoder(dataHub, isPaused: () => dataHub.paused);
   late final BleLinkManager linkManager;
   late final RigState rigState;
   late final RecordingController recording;
@@ -89,14 +81,6 @@ void main() async {
     isRecording: () => recording.sessionInProgress,
   );
   final feedHealth = FeedHealthTracker(
-    hub: dataHub,
-    streamingChanges: linkManager,
-    streamingNow: () => linkManager.isStreaming,
-    pauseChanges: monitorPause,
-    pausedNow: () => monitorPause.paused,
-  );
-  // Clear the live hub on each new stream.
-  StreamResetCoordinator(
     hub: dataHub,
     streamingChanges: linkManager,
     streamingNow: () => linkManager.isStreaming,
@@ -122,11 +106,14 @@ void main() async {
     events: appEvents,
     isRecording: () => recording.sessionInProgress,
   );
-  // A link loss ends the rig session; a dirty discard is surfaced.
-  RigLinkGuard(
-    rig: rigState,
+  // A new stream clears the live hub; link loss ends the rig session and
+  // surfaces a dirty discard.
+  StreamResetCoordinator(
+    hub: dataHub,
     linkChanges: linkManager,
+    streamingNow: () => linkManager.isStreaming,
     linkUpNow: () => linkManager.isLinkUp,
+    onLinkDropped: rigState.onLinkDropped,
   );
   final appSettings = AppSettings(prefs: prefs);
   // Release checks + once-per-link update banner; holds the flash wake lock.
@@ -181,7 +168,6 @@ void main() async {
         Provider.value(value: feedHealth),
         ChangeNotifierProvider.value(value: dataHub),
         ChangeNotifierProvider.value(value: linkManager),
-        ChangeNotifierProvider.value(value: monitorPause),
         ChangeNotifierProvider.value(value: rigState),
         ChangeNotifierProvider.value(value: recording),
         ChangeNotifierProvider.value(value: firmwareUpdates),

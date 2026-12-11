@@ -18,7 +18,6 @@ import 'package:dynamite_app/services/data_hub.dart';
 import 'package:dynamite_app/services/demo_device.dart';
 import 'package:dynamite_app/services/kvs_protocol.dart';
 import 'package:dynamite_app/services/ota_client.dart';
-import 'package:dynamite_app/services/rig_link_guard.dart';
 import 'package:dynamite_app/services/rig_state.dart';
 import 'package:dynamite_app/services/stream_reset_coordinator.dart';
 
@@ -1115,13 +1114,13 @@ void main() {
         MockBlePlatform.instance.isEnabled = false;
         final (link, _) = wire();
         settleStartup(async);
-        expect(link.bluetoothState, BtAvailability.poweredOff);
+        expect(link.bluetoothState, AvailabilityState.poweredOff);
 
         unawaited(link.toggleScan());
         async.elapse(const Duration(seconds: 1));
 
         expect(MockBlePlatform.instance.requestPermissionsCalls, 1);
-        expect(link.bluetoothState, BtAvailability.poweredOn);
+        expect(link.bluetoothState, AvailabilityState.poweredOn);
         expect(link.isScanning, isTrue);
 
         unawaited(link.toggleScan()); // stop scanning
@@ -1140,7 +1139,7 @@ void main() {
         async.elapse(const Duration(seconds: 1));
 
         expect(MockBlePlatform.instance.requestPermissionsCalls, 1);
-        expect(link.bluetoothState, BtAvailability.poweredOff);
+        expect(link.bluetoothState, AvailabilityState.poweredOff);
         expect(link.isScanning, isFalse);
       });
     });
@@ -2349,7 +2348,7 @@ void main() {
       SharedPreferences.setMockInitialValues({});
     });
 
-    (DataHub, BleLinkManager, VoidCallback) wire({
+    (DataHub, BleLinkManager, RigState, VoidCallback) wire({
       required FakeAsync async,
       required SharedPreferences prefs,
     }) {
@@ -2375,7 +2374,6 @@ void main() {
         onAdcData: decoder.onDataPacket,
         onSampleRate: hub.setSampleRate,
       );
-      RigLinkGuard(rig: rig, linkChanges: link, linkUpNow: () => link.isLinkUp);
       void syncRigToHub() {
         hub.updateLoadCells(rig.channelCells);
         hub.updateBoardCalibration(rig.boardCalibration);
@@ -2384,13 +2382,16 @@ void main() {
       rig.addListener(syncRigToHub);
       final reset = StreamResetCoordinator(
         hub: hub,
-        streamingChanges: link,
+        linkChanges: link,
         streamingNow: () => link.isStreaming,
+        linkUpNow: () => link.isLinkUp,
+        onLinkDropped: rig.onLinkDropped,
       );
 
       return (
         hub,
         link,
+        rig,
         () {
           rig.removeListener(syncRigToHub);
           reset.dispose();
@@ -2402,10 +2403,28 @@ void main() {
       );
     }
 
+    test('a streaming snapshot without a link fails before either effect', () {
+      final hub = DataHub();
+      addTearDown(hub.dispose);
+      final linkChanges = _CoordinatorListenable();
+      final reset = StreamResetCoordinator(
+        hub: hub,
+        linkChanges: linkChanges,
+        streamingNow: () => true,
+        linkUpNow: () => false,
+        onLinkDropped: () => fail('invalid snapshot reached onLinkDropped'),
+      );
+      addTearDown(reset.dispose);
+
+      final generation = hub.generation;
+      expect(linkChanges.poke, throwsA(isA<AssertionError>()));
+      expect(hub.generation, generation);
+    });
+
     test('reconnecting resets the hub (no splice, no spurious gap)', () async {
       final prefs = await SharedPreferences.getInstance();
       fakeAsync((async) {
-        final (hub, link, teardown) = wire(async: async, prefs: prefs);
+        final (hub, link, _, teardown) = wire(async: async, prefs: prefs);
 
         unawaited(link.connectToDevice(deviceId));
         // connect(1s) + discoverServices(1s) + KVS flash read (instant in
@@ -2440,16 +2459,18 @@ void main() {
     test('a link drop forgets the dead device\'s board calibration', () async {
       final prefs = await SharedPreferences.getInstance();
       fakeAsync((async) {
-        final (hub, link, teardown) = wire(async: async, prefs: prefs);
+        final (hub, link, rig, teardown) = wire(async: async, prefs: prefs);
 
         unawaited(link.connectToDevice(deviceId));
         async.elapse(const Duration(seconds: 4));
         expect(link.isStreaming, isTrue);
 
+        expect(rig.hasDeviceDoc, isTrue);
         expect(hub.boardCalibration, isNotNull);
 
         unawaited(link.disconnectSelectedDevice());
         async.elapse(const Duration(seconds: 4));
+        expect(rig.hasDeviceDoc, isFalse);
         expect(hub.boardCalibration, isNull);
 
         teardown();
@@ -2459,7 +2480,7 @@ void main() {
     test('a failed setup keeps the old rate; success changes it at stream entry', () async {
       final prefs = await SharedPreferences.getInstance();
       fakeAsync((async) {
-        final (hub, link, teardown) = wire(async: async, prefs: prefs);
+        final (hub, link, _, teardown) = wire(async: async, prefs: prefs);
         final streamEntries = <({int sampleRateHz, int totalSamples})>[];
         var generation = hub.generation;
         hub.addListener(() {
@@ -2508,16 +2529,34 @@ void main() {
         final prefs = await SharedPreferences.getInstance();
         fakeAsync((async) {
           MockBlePlatform.instance.failFeedSubscribe = true;
-          final (hub, link, teardown) = wire(async: async, prefs: prefs);
+          final (hub, link, rig, teardown) = wire(async: async, prefs: prefs);
+          var hadDeviceDoc = false;
+          rig.addListener(() => hadDeviceDoc |= rig.hasDeviceDoc);
 
           unawaited(link.connectToDevice(deviceId));
           async.elapse(const Duration(seconds: 4));
 
           expect(link.linkState, BtLinkState.idle);
+          expect(hadDeviceDoc, isTrue);
+          expect(rig.hasDeviceDoc, isFalse);
           expect(hub.boardCalibration, isNull);
           teardown();
         });
       },
     );
   });
+}
+
+class _CoordinatorListenable implements Listenable {
+  VoidCallback? _listener;
+
+  @override
+  void addListener(VoidCallback listener) => _listener = listener;
+
+  @override
+  void removeListener(VoidCallback listener) {
+    if (identical(_listener, listener)) _listener = null;
+  }
+
+  void poke() => _listener!();
 }

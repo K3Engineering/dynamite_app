@@ -92,9 +92,10 @@ extension SampleStorageQueries on SampleStorage {
   }
 }
 
-/// Per-channel aggregates over [SampleStorage]: the bucket accelerators and
-/// whole-ingest extremes.
-abstract interface class ChannelAggregates {
+/// Data interface for the shared graph components: storage, aggregates,
+/// conversion, and a repaint identity. Implemented directly by [DataHub] (live)
+/// and [SessionData] (static).
+abstract interface class GraphDataSource implements SampleStorage {
   /// Bucket aggregates of the raw value series, for the force graph's
   /// bucket fast path.
   BucketSeries valueBucketsFor(int channelIndex);
@@ -107,10 +108,7 @@ abstract interface class ChannelAggregates {
   /// stream/session. Never shrinks: the live hub's stream-lifetime peak, a
   /// loaded session's whole-session peak.
   (double, double)? channelExtremes(int channelIndex);
-}
 
-/// Per-channel conversion of raw counts to display units.
-abstract interface class ChannelConversion {
   /// The channel's calibration. Read directly for snapshots and metadata;
   /// conversion goes through [converterFor].
   ChannelCalibration calibrationFor(int channelIndex);
@@ -130,13 +128,7 @@ abstract interface class ChannelConversion {
   /// bind time, so consumers rebind on this edge. Static sources return a
   /// constant.
   int get tareVersion;
-}
 
-/// Data interface for the shared graph components: storage, aggregates,
-/// conversion, and a repaint identity. Implemented directly by [DataHub] (live)
-/// and [SessionData] (static).
-abstract interface class GraphDataSource
-    implements SampleStorage, ChannelAggregates, ChannelConversion {
   Listenable get repaint;
 
   /// When the newest samples arrived (live sources); null for static sources.

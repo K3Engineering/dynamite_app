@@ -1,3 +1,7 @@
+/// @docImport 'rig_state.dart';
+/// @docImport 'stream_reset_coordinator.dart';
+library;
+
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -10,7 +14,6 @@ import '../models/channel_converter.dart';
 import '../models/hub_event.dart';
 import '../models/load_cell.dart';
 import '../models/display_unit.dart';
-import '../models/feed_health.dart';
 import '../models/gap_list.dart';
 import '../models/graph_data_source.dart';
 import '../models/sample_slice.dart';
@@ -25,8 +28,7 @@ import 'device_clock.dart';
 ///
 /// Channel count is [kAdcChannelCount]; channel index == storage index ==
 /// display index.
-class DataHub extends ChangeNotifier
-    implements GraphDataSource, AdcSink, FeedHealthSource {
+class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
   /// Ring capacity in samples (~10 min at 1 kHz). A fixed capacity, not derived
   /// from the device rate.
   static const int maxDataSz = 600 * 1000;
@@ -119,17 +121,15 @@ class DataHub extends ChangeNotifier
   int _calibrationVersion = 0;
 
   /// Bumped whenever a tare offset changes (window commit, reset, manual
-  /// set, stream reset). See `ChannelConversion.tareVersion`.
+  /// set, stream reset). See `GraphDataSource.tareVersion`.
   int _tareVersion = 0;
 
   /// Time and byte length of the most recent malformed packet the decoder
   /// dropped; reset by [clear].
-  @override
   DateTime? lastMalformedPacketAt;
   int? lastMalformedPacketLen;
 
   /// When the current stream began accumulating (set by [clear]).
-  @override
   DateTime? streamStartedAt;
 
   /// Time of the last completed packet batch ([commitBatch]); null before the
@@ -169,7 +169,6 @@ class DataHub extends ChangeNotifier
   void addEventListener(void Function(HubEvent) listener) =>
       _eventListeners.add(listener);
 
-  @override
   void removeEventListener(void Function(HubEvent) listener) =>
       _eventListeners.remove(listener);
 
@@ -187,8 +186,9 @@ class DataHub extends ChangeNotifier
   /// Runs from the constructor and on each new device stream, so two
   /// connections never splice into one trace. Does NOT touch
   /// [boardCalibration] (read before the streaming reset; the disconnect side
-  /// is cleared by [RigLinkGuard] through [RigState.onLinkDropped]).
+  /// is cleared by [StreamResetCoordinator] through [RigState.onLinkDropped]).
   void clear() {
+    _paused = false;
     _pendingTare = null;
     totalSamples = 0;
     totalLostSamples = 0;
@@ -242,20 +242,30 @@ class DataHub extends ChangeNotifier
   double? projectedEndAt() =>
       _paused ? null : _deviceClock.projectedEndAt(sampleRateHz);
 
-  /// The monitoring pause (see `MonitorPause`): while true the edge pins to
-  /// [totalSamples], like a loaded session, and [commitBatch] must not rerun
-  /// the projection.
+  /// The user-initiated monitoring pause. The decoder discards packets while
+  /// true, so the retained buffer freezes and the projected live edge pins to
+  /// [totalSamples]. The link itself stays active.
+  bool get paused => _paused;
   bool _paused = false;
-  void pauseLiveEdge() {
-    assert(!_paused);
+
+  /// Freeze the buffer where it is. The freeze point gets a one-sample gap:
+  /// without it the renderer would join the pre-pause and post-resume traces
+  /// with a straight line across the discarded span. One held sample breaks
+  /// the polyline and makes the stats table's live row stale. No data arrived
+  /// yet means there is no freeze point to mark.
+  void pause() {
+    if (_paused) return;
     _paused = true;
     _deviceClock.clear();
+    if (totalSamples > 0) addDroppedFrames(1);
     notifyListeners();
   }
 
-  void resumeLiveEdge() {
-    assert(_paused);
+  /// Let packets through again; new data appends after the pause marker.
+  void resume() {
+    if (!_paused) return;
     _paused = false;
+    notifyListeners();
   }
 
   bool get taring => _pendingTare != null;

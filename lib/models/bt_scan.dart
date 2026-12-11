@@ -36,16 +36,6 @@ enum BtLinkState {
   disconnecting,
 }
 
-/// Adapter availability, one-to-one with universal_ble's `AvailabilityState`.
-enum BtAvailability {
-  poweredOn,
-  poweredOff,
-  unknown,
-  resetting,
-  unsupported,
-  unauthorized,
-}
-
 /// A scanned device: identity, name, and the freshest advert's RSSI and time.
 @immutable
 class const DiscoveredDevice({

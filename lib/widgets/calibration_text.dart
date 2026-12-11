@@ -29,7 +29,7 @@ const String kUvVToPpmNote =
 String fmtUvV(double? uvV) =>
     uvV == null ? '—' : '${uvV > 0 ? '+' : ''}${uvV.toStringAsFixed(3)} µV/V';
 
-/// A table cell in µV/V, signed, without the unit (the units row has it).
+/// Signed, three-decimal µV/V text without the unit.
 String fmtSignedUvV(double uvV) =>
     '${uvV > 0 ? '+' : ''}${uvV.toStringAsFixed(3)}';
 

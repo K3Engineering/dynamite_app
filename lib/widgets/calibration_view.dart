@@ -4,6 +4,7 @@ import '../models/board_calibration.dart';
 import '../models/load_cell.dart';
 import 'cal_deviation_plot.dart';
 import 'calibration_text.dart';
+import 'info_cards.dart';
 
 /// The factory calibration view: identity/traceability, the trust statement,
 /// and each channel's measured corrections. Renders the board it's handed —
@@ -191,18 +192,18 @@ class _ChannelCalCard extends StatelessWidget {
               ),
             ],
             const SizedBox(height: 12),
-            _row('Source', switch (channel) {
+            infoRow('Source', switch (channel) {
               CalibratedChannelBoard() => 'Factory',
               NominalChannelBoard() => 'Nominal fallback',
             }),
             if (channel case final CalibratedChannelBoard c) ...[
-              _row('Zero offset', fmtUvV(c.zeroOffsetUvV)),
-              _row(
+              infoRow('Zero offset', fmtUvV(c.zeroOffsetUvV)),
+              infoRow(
                 'Gain vs nominal',
                 '${fmtGain(c.sensitivityVsNominal)} '
                     '(±FS cal points ÷ nominal chain)',
               ),
-              _row(
+              infoRow(
                 'End-point linearity',
                 '±${c.maxDeviationUvV.toStringAsFixed(3)} µV/V '
                     'max deviation',
@@ -262,18 +263,6 @@ class _ChannelCalCard extends StatelessWidget {
     );
   }
 }
-
-Widget _row(String label, String value) => Padding(
-  padding: const EdgeInsets.symmetric(vertical: 1),
-  child: Row(
-    mainAxisAlignment: .spaceBetween,
-    children: [
-      Text(label),
-      const SizedBox(width: 16),
-      Flexible(child: Text(value, textAlign: TextAlign.end)),
-    ],
-  ),
-);
 
 Widget _th(BuildContext context, String text) => Padding(
   padding: const EdgeInsets.symmetric(vertical: 2),

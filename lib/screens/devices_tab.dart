@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+import 'package:universal_ble/universal_ble.dart';
 
 import '../models/bt_scan.dart';
 import '../services/ble_link_manager.dart';
@@ -264,7 +265,7 @@ class _DevicesTabState extends State<DevicesTab> {
   /// The state-aware empty block.
   Widget _buildEmptyBlock(
     BtStatusVisual visual,
-    BtAvailability availability,
+    AvailabilityState availability,
     bool isWeb,
   ) {
     final (title, hint) = switch (availability) {
@@ -281,7 +282,7 @@ class _DevicesTabState extends State<DevicesTab> {
       .unknown ||
       .resetting => (visual.label, 'This should only take a moment'),
     };
-    final poweredOn = availability == BtAvailability.poweredOn;
+    final poweredOn = availability == AvailabilityState.poweredOn;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 24),
       child: EmptyPlaceholder(
@@ -303,7 +304,7 @@ String connectFailureHint(ConnectFailureKind kind, {required bool isWeb}) =>
       .timeout => 'Timed out — check that the device is on, nearby, and not connected to another device',
     };
 
-/// The empty block's hint for [BtAvailability.unsupported], per platform.
+/// The empty block's hint for [AvailabilityState.unsupported], per platform.
 String unsupportedHint({required bool isWeb}) => isWeb
     ? "This browser doesn't support Web Bluetooth.\n"
           'Use one of these instead:\n'

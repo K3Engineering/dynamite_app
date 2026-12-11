@@ -2,8 +2,6 @@
 /// decodable, derived live by [deriveFeedHealth]. Nothing is stored or latched.
 library;
 
-import 'hub_event.dart';
-
 enum FeedHealth {
   /// The stream just started; its first packet is still due (within the
   /// freshness window of the stream's start stamp).
@@ -31,20 +29,6 @@ enum FeedHealth {
       this == FeedHealth.stopped ||
       this == FeedHealth.blocked ||
       this == FeedHealth.silent;
-}
-
-/// The stream measurements [deriveFeedHealth] consumes, as a read port
-/// implemented by `DataHub`. [totalSamples] > 0 means "ever flowed".
-abstract interface class FeedHealthSource {
-  int get totalSamples;
-  DateTime? get lastDataAt;
-  DateTime? get lastMalformedPacketAt;
-  DateTime? get streamStartedAt;
-
-  /// Subscribe/unsubscribe to lifecycle events. [HubCleared] rewrites every
-  /// getter above back to "stream just started".
-  void addEventListener(void Function(HubEvent) listener);
-  void removeEventListener(void Function(HubEvent) listener);
 }
 
 /// Classify the feed from stream measurements (passed rather than the hub to

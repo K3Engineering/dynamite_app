@@ -22,40 +22,20 @@ enum FirmwareChannel {
       values.asNameMap()[name] ?? FirmwareChannel.stable;
 }
 
-/// A version parsed from a release tag (`v1.2.3`, `v1.2.3-beta.4`). The
-/// leading `v` is optional on parse, always rendered.
-@immutable
-class const FirmwareVersion(
-  final int major,
-  final int minor,
-  final int patch, [
-  // The trailing prerelease (`beta.4`); null for a release version.
-  final String? prerelease,
-]) implements Comparable<FirmwareVersion> {
-  static FirmwareVersion? tryParse(String tag) {
-    try {
-      final v = semver.Version.parse(_stripV(tag.trim()));
-      return FirmwareVersion(
-        v.major,
-        v.minor,
-        v.patch,
-        v.preRelease.isEmpty ? null : v.preRelease.join('.'),
-      );
-    } on FormatException {
-      return null;
-    }
+/// Parses a firmware release tag, or returns null for a non-semver tag.
+/// Build metadata is discarded because it does not affect release precedence.
+semver.Version? tryParseFirmwareVersion(String tag) {
+  try {
+    final parsed = semver.Version.parse(_stripV(tag.trim()));
+    return semver.Version(
+      parsed.major,
+      parsed.minor,
+      parsed.patch,
+      pre: parsed.preRelease.isEmpty ? null : parsed.preRelease.join('.'),
+    );
+  } on FormatException {
+    return null;
   }
-
-  semver.Version get _semver =>
-      semver.Version(major, minor, patch, pre: prerelease);
-
-  String get label => 'v$_semver';
-
-  @override
-  int compareTo(FirmwareVersion other) => _semver.compareTo(other._semver);
-
-  @override
-  String toString() => label;
 }
 
 /// A flashable firmware release (carries both its `.bin` image and `.sha256`
@@ -64,7 +44,7 @@ class const FirmwareVersion(
 class const FirmwareRelease({
   /// The release tag as published, e.g. `0.4.0`.
   required final String tag,
-  required final FirmwareVersion version,
+  required final semver.Version version,
 
   /// GitHub's "Set as a pre-release" flag; excluded on [FirmwareChannel.stable].
   final bool prerelease = false,
@@ -135,7 +115,7 @@ String firmwareImageName(String tag) =>
 /// right after tagging) a release whose image or `.sha256` sidecar is missing.
 FirmwareRelease? flashableRelease(GithubRelease release) {
   if (release.draft) return null;
-  final version = FirmwareVersion.tryParse(release.tag);
+  final version = tryParseFirmwareVersion(release.tag);
   if (version == null) return null;
   final imageName = firmwareImageName(release.tag);
   GithubAsset? image;
@@ -184,9 +164,8 @@ List<FirmwareRelease> flashableReleases(List<GithubRelease> releases) {
   return out;
 }
 
-/// Pick the release a device on [channel] should run: the semver-newest
-/// candidate (stable excludes [FirmwareRelease.prerelease]). Null when nothing
-/// qualifies.
+/// Pick the semver-newest release eligible for [channel].
+/// Stable excludes prereleases; null means nothing qualifies.
 FirmwareRelease? selectFirmwareTarget(
   List<FirmwareRelease> candidates, {
   required FirmwareChannel channel,
