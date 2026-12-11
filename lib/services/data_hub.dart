@@ -14,7 +14,6 @@ import '../models/channel_converter.dart';
 import '../models/hub_event.dart';
 import '../models/load_cell.dart';
 import '../models/display_unit.dart';
-import '../models/feed_health.dart';
 import '../models/gap_list.dart';
 import '../models/graph_data_source.dart';
 import '../models/sample_slice.dart';
@@ -29,8 +28,7 @@ import 'device_clock.dart';
 ///
 /// Channel count is [kAdcChannelCount]; channel index == storage index ==
 /// display index.
-class DataHub extends ChangeNotifier
-    implements GraphDataSource, AdcSink, FeedHealthSource {
+class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
   /// Ring capacity in samples (~10 min at 1 kHz). A fixed capacity, not derived
   /// from the device rate.
   static const int maxDataSz = 600 * 1000;
@@ -123,17 +121,15 @@ class DataHub extends ChangeNotifier
   int _calibrationVersion = 0;
 
   /// Bumped whenever a tare offset changes (window commit, reset, manual
-  /// set, stream reset). See `ChannelConversion.tareVersion`.
+  /// set, stream reset). See `GraphDataSource.tareVersion`.
   int _tareVersion = 0;
 
   /// Time and byte length of the most recent malformed packet the decoder
   /// dropped; reset by [clear].
-  @override
   DateTime? lastMalformedPacketAt;
   int? lastMalformedPacketLen;
 
   /// When the current stream began accumulating (set by [clear]).
-  @override
   DateTime? streamStartedAt;
 
   /// Time of the last completed packet batch ([commitBatch]); null before the
@@ -173,7 +169,6 @@ class DataHub extends ChangeNotifier
   void addEventListener(void Function(HubEvent) listener) =>
       _eventListeners.add(listener);
 
-  @override
   void removeEventListener(void Function(HubEvent) listener) =>
       _eventListeners.remove(listener);
 

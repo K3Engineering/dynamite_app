@@ -1176,8 +1176,6 @@ void main() {
         hub: hub,
         streamingChanges: streaming,
         streamingNow: () => streaming.value,
-        pauseChanges: hub,
-        pausedNow: () => hub.paused,
       );
     });
 

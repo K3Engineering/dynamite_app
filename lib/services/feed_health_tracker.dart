@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../models/feed_health.dart';
 import '../models/hub_event.dart';
 import '../utils/edge_watcher.dart';
+import 'data_hub.dart';
 
 /// The shared 1 Hz feed-health derivation (see [deriveFeedHealth]): one owner
 /// for every surface wanting the live classification (the Devices row's chip,
@@ -21,11 +22,9 @@ class FeedHealthTracker {
     required this._hub,
     required Listenable streamingChanges,
     required bool Function() streamingNow,
-    this._pauseChanges,
-    bool Function()? pausedNow,
-  }) : _pausedNow = pausedNow ?? (() => false) {
+  }) {
     _hub.addEventListener(_onHubEvent);
-    _pauseChanges?.addListener(_onPauseEdge);
+    _hub.addListener(_onPauseEdge);
     _watcher = EdgeWatcher<bool>(
       sources: [streamingChanges],
       now: streamingNow,
@@ -36,15 +35,7 @@ class FeedHealthTracker {
     );
   }
 
-  /// The tracker's narrow read port onto the hub (main wires it in as
-  /// [FeedHealthSource]): polled, so it needs no notify side, and it can't
-  /// reach the hub's command surface.
-  final FeedHealthSource _hub;
-
-  /// While [_pausedNow] the feed's silence is expected, so classification
-  /// reports nothing (null).
-  final Listenable? _pauseChanges;
-  final bool Function() _pausedNow;
+  final DataHub _hub;
 
   late final EdgeWatcher<bool> _watcher;
 
@@ -80,7 +71,7 @@ class FeedHealthTracker {
   /// eager tick would flash "Stream stopped"; the first resumed batch
   /// reclassifies instead (see [_onHubEvent]).
   void _onPauseEdge() {
-    if (_timer != null && _pausedNow()) _tick();
+    if (_timer != null && _hub.paused) _tick();
   }
 
   void _tick() {
@@ -90,7 +81,7 @@ class FeedHealthTracker {
       lastDataAt: _hub.lastDataAt,
       lastMalformedPacketAt: _hub.lastMalformedPacketAt,
       streamStartedAt: _hub.streamStartedAt,
-      paused: _pausedNow(),
+      paused: _hub.paused,
     );
     if (next != health.value) health.value = next;
   }
@@ -103,7 +94,7 @@ class FeedHealthTracker {
     _timer = null;
     _watcher.dispose();
     _hub.removeEventListener(_onHubEvent);
-    _pauseChanges?.removeListener(_onPauseEdge);
+    _hub.removeListener(_onPauseEdge);
     health.dispose();
   }
 }

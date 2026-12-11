@@ -84,8 +84,6 @@ void main() async {
     hub: dataHub,
     streamingChanges: linkManager,
     streamingNow: () => linkManager.isStreaming,
-    pauseChanges: dataHub,
-    pausedNow: () => dataHub.paused,
   );
   recording = RecordingController(
     dataHub: dataHub,
