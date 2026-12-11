@@ -18,8 +18,8 @@ import 'package:dynamite_app/services/feed_health_tracker.dart';
 import 'package:dynamite_app/services/firmware_catalog.dart';
 import 'package:dynamite_app/services/firmware_update_service.dart';
 import 'package:dynamite_app/services/recording_controller.dart';
-import 'package:dynamite_app/services/rig_link_guard.dart';
 import 'package:dynamite_app/services/rig_state.dart';
+import 'package:dynamite_app/services/stream_reset_coordinator.dart';
 import 'package:dynamite_app/services/session_metadata.dart';
 import 'package:dynamite_app/status_colors.dart';
 import 'package:dynamite_app/widgets/rig_slots_section.dart';
@@ -355,10 +355,12 @@ class _DevicesFixture {
       events: events,
       isRecording: () => recording.sessionInProgress,
     );
-    guard = RigLinkGuard(
-      rig: rig,
+    reset = StreamResetCoordinator(
+      hub: hub,
       linkChanges: link,
+      streamingNow: () => link.isStreaming,
       linkUpNow: () => link.isLinkUp,
+      onLinkDropped: rig.onLinkDropped,
     );
     feedHealth = FeedHealthTracker(
       hub: hub,
@@ -384,7 +386,7 @@ class _DevicesFixture {
   late final RecordingController recording;
   late final BleLinkManager link;
   late final RigState rig;
-  late final RigLinkGuard guard;
+  late final StreamResetCoordinator reset;
   late final FeedHealthTracker feedHealth;
   late final FirmwareUpdateService firmware;
 
@@ -406,7 +408,7 @@ class _DevicesFixture {
   Future<void> dispose() async {
     await link.disconnectSelectedDevice();
     feedHealth.dispose();
-    guard.dispose();
+    reset.dispose();
     firmware.dispose();
     rig.dispose();
     recording.dispose();

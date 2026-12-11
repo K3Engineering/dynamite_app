@@ -1,3 +1,7 @@
+/// @docImport 'rig_state.dart';
+/// @docImport 'stream_reset_coordinator.dart';
+library;
+
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -187,7 +191,7 @@ class DataHub extends ChangeNotifier
   /// Runs from the constructor and on each new device stream, so two
   /// connections never splice into one trace. Does NOT touch
   /// [boardCalibration] (read before the streaming reset; the disconnect side
-  /// is cleared by [RigLinkGuard] through [RigState.onLinkDropped]).
+  /// is cleared by [StreamResetCoordinator] through [RigState.onLinkDropped]).
   void clear() {
     _paused = false;
     _pendingTare = null;

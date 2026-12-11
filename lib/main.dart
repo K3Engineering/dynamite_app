@@ -23,7 +23,6 @@ import 'services/hot_restart_cleanup_stub.dart'
     if (dart.library.js_interop) 'services/hot_restart_cleanup_web.dart';
 import 'services/recording_controller.dart';
 import 'services/rig_state.dart';
-import 'services/rig_link_guard.dart';
 import 'widgets/scroll_affordances.dart';
 import 'services/session_files.dart';
 import 'services/session_metadata.dart';
@@ -88,12 +87,6 @@ void main() async {
     pauseChanges: dataHub,
     pausedNow: () => dataHub.paused,
   );
-  // Clear the live hub on each new stream.
-  StreamResetCoordinator(
-    hub: dataHub,
-    streamingChanges: linkManager,
-    streamingNow: () => linkManager.isStreaming,
-  );
   recording = RecordingController(
     dataHub: dataHub,
     streamingChanges: linkManager,
@@ -115,11 +108,14 @@ void main() async {
     events: appEvents,
     isRecording: () => recording.sessionInProgress,
   );
-  // A link loss ends the rig session; a dirty discard is surfaced.
-  RigLinkGuard(
-    rig: rigState,
+  // A new stream clears the live hub; link loss ends the rig session and
+  // surfaces a dirty discard.
+  StreamResetCoordinator(
+    hub: dataHub,
     linkChanges: linkManager,
+    streamingNow: () => linkManager.isStreaming,
     linkUpNow: () => linkManager.isLinkUp,
+    onLinkDropped: rigState.onLinkDropped,
   );
   final appSettings = AppSettings(prefs: prefs);
   // Release checks + once-per-link update banner; holds the flash wake lock.
