@@ -16,6 +16,7 @@ class StreamResetCoordinator {
     required Listenable linkChanges,
 
     /// Polled on [linkChanges] to detect stream-entry edges.
+    /// Must imply [linkUpNow].
     required bool Function() streamingNow,
 
     /// Polled on [linkChanges] to detect link-loss edges. Unlike
@@ -26,7 +27,14 @@ class StreamResetCoordinator {
     required void Function() onLinkDropped,
   }) : _watcher = EdgeWatcher<({bool isStreaming, bool isLinkUp})>(
          sources: [linkChanges],
-         now: () => (isStreaming: streamingNow(), isLinkUp: linkUpNow()),
+         now: () {
+           final state = (isStreaming: streamingNow(), isLinkUp: linkUpNow());
+           assert(
+             !state.isStreaming || state.isLinkUp,
+             'A streaming link must be link-up',
+           );
+           return state;
+         },
          // Seeding both down preserves construction-time behavior: no immediate
          // effect, while a coordinator built mid-stream clears on its first poll.
          seed: (isStreaming: false, isLinkUp: false),

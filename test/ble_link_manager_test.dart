@@ -2403,6 +2403,24 @@ void main() {
       );
     }
 
+    test('a streaming snapshot without a link fails before either effect', () {
+      final hub = DataHub();
+      addTearDown(hub.dispose);
+      final linkChanges = _CoordinatorListenable();
+      final reset = StreamResetCoordinator(
+        hub: hub,
+        linkChanges: linkChanges,
+        streamingNow: () => true,
+        linkUpNow: () => false,
+        onLinkDropped: () => fail('invalid snapshot reached onLinkDropped'),
+      );
+      addTearDown(reset.dispose);
+
+      final generation = hub.generation;
+      expect(linkChanges.poke, throwsA(isA<AssertionError>()));
+      expect(hub.generation, generation);
+    });
+
     test('reconnecting resets the hub (no splice, no spurious gap)', () async {
       final prefs = await SharedPreferences.getInstance();
       fakeAsync((async) {
@@ -2527,4 +2545,18 @@ void main() {
       },
     );
   });
+}
+
+class _CoordinatorListenable implements Listenable {
+  VoidCallback? _listener;
+
+  @override
+  void addListener(VoidCallback listener) => _listener = listener;
+
+  @override
+  void removeListener(VoidCallback listener) {
+    if (identical(_listener, listener)) _listener = null;
+  }
+
+  void poke() => _listener!();
 }
