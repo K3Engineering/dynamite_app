@@ -1114,13 +1114,13 @@ void main() {
         MockBlePlatform.instance.isEnabled = false;
         final (link, _) = wire();
         settleStartup(async);
-        expect(link.bluetoothState, BtAvailability.poweredOff);
+        expect(link.bluetoothState, AvailabilityState.poweredOff);
 
         unawaited(link.toggleScan());
         async.elapse(const Duration(seconds: 1));
 
         expect(MockBlePlatform.instance.requestPermissionsCalls, 1);
-        expect(link.bluetoothState, BtAvailability.poweredOn);
+        expect(link.bluetoothState, AvailabilityState.poweredOn);
         expect(link.isScanning, isTrue);
 
         unawaited(link.toggleScan()); // stop scanning
@@ -1139,7 +1139,7 @@ void main() {
         async.elapse(const Duration(seconds: 1));
 
         expect(MockBlePlatform.instance.requestPermissionsCalls, 1);
-        expect(link.bluetoothState, BtAvailability.poweredOff);
+        expect(link.bluetoothState, AvailabilityState.poweredOff);
         expect(link.isScanning, isFalse);
       });
     });

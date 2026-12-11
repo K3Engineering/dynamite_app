@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/board_calibration.dart';
 import '../utils/nice_step.dart';
+import 'calibration_text.dart';
 
 /// The calibration "certificate plot": per-point end-point nonlinearity —
 /// deviation from the chord through the ±FS cal points, in µV/V. Gain and
@@ -27,7 +28,7 @@ class CalDeviationPlot extends StatelessWidget {
     final label = extreme == null
         ? 'End-point nonlinearity plot, no measurable deviation'
         : 'End-point nonlinearity plot, maximum deviation '
-              '${_fmtDeviation(deviationsUvV[extreme])} µV/V';
+              '${fmtSignedUvV(deviationsUvV[extreme])} µV/V';
     return Semantics(
       image: true,
       label: label,
@@ -62,10 +63,6 @@ int? _extremeIndex(List<double> values) {
   }
   return best;
 }
-
-/// Signed, three decimals: "+0.125", "-0.040".
-String _fmtDeviation(double uvV) =>
-    '${uvV > 0 ? '+' : ''}${uvV.toStringAsFixed(3)}';
 
 class _DeviationPainter extends CustomPainter {
   new(
@@ -161,7 +158,7 @@ class _DeviationPainter extends CustomPainter {
     final extreme = values[iExt];
     final py = yOf(extreme);
     paintText(
-      '${_fmtDeviation(extreme)} µV/V',
+      '${fmtSignedUvV(extreme)} µV/V',
       (w, h) => Offset(
         (xOf(iExt) - w / 2).clamp(left, right - w),
         extreme > 0 ? py + 6 : py - h - 4,

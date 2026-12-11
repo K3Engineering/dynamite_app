@@ -292,8 +292,8 @@ class BleLinkManager extends ChangeNotifier {
 
   Timer? _reconnectPoke;
 
-  BtAvailability _bluetoothState = BtAvailability.unknown;
-  BtAvailability get bluetoothState => _bluetoothState;
+  AvailabilityState _bluetoothState = AvailabilityState.unknown;
+  AvailabilityState get bluetoothState => _bluetoothState;
 
   final Map<String, DiscoveredDevice> _devices = {};
   List<DiscoveredDevice> get devices => List.unmodifiableOf(_devices.values);
@@ -610,9 +610,7 @@ class BleLinkManager extends ChangeNotifier {
   }
 
   Future<void> _updateBluetoothState() async {
-    _bluetoothState = BtAvailability.values.byName(
-      (await UniversalBle.getBluetoothAvailabilityState()).name,
-    );
+    _bluetoothState = await UniversalBle.getBluetoothAvailabilityState();
     notifyListeners();
   }
 
@@ -655,8 +653,8 @@ class BleLinkManager extends ChangeNotifier {
   }
 
   void _onBluetoothAvailabilityChanged(AvailabilityState state) {
-    _bluetoothState = BtAvailability.values.byName(state.name);
-    if (_bluetoothState == BtAvailability.poweredOff) {
+    _bluetoothState = state;
+    if (_bluetoothState == AvailabilityState.poweredOff) {
       _isScanning = false;
       _devices.clear();
     }
@@ -673,9 +671,9 @@ class BleLinkManager extends ChangeNotifier {
     if (_isRecording()) {
       throw StateError('Cannot scan for devices while recording');
     }
-    if (_bluetoothState != BtAvailability.poweredOn) {
+    if (_bluetoothState != AvailabilityState.poweredOn) {
       await _requestEnableBluetooth();
-      if (_bluetoothState != BtAvailability.poweredOn) {
+      if (_bluetoothState != AvailabilityState.poweredOn) {
         return;
       }
     }

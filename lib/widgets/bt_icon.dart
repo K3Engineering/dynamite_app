@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:universal_ble/universal_ble.dart';
 
-import '../models/bt_scan.dart' show BtAvailability, BtLinkState;
+import '../models/bt_scan.dart' show BtLinkState;
 import '../status_colors.dart';
 
 /// Everything a Bluetooth status readout displays; colors are supplied from
@@ -60,7 +61,7 @@ BtStatusVisual btActiveLinkVisual({
 /// connect" hint: a busy link — including the demo, which occupies the single
 /// link slot — disables every Connect button, so the hint is omitted then.
 BtStatusVisual btAdapterScanVisual({
-  required BtAvailability availability,
+  required AvailabilityState availability,
   required bool isScanning,
   required bool hasConnectableDevices,
   required bool isWeb,
@@ -138,7 +139,7 @@ enum TopIndicatorMode {
 /// draws icon + label only for scanning or an adapter failure; otherwise
 /// text-only.
 TopIndicatorMode topIndicatorMode({
-  required BtAvailability availability,
+  required AvailabilityState availability,
   required bool isScanning,
   required bool emptyBlockVisible,
 }) {
@@ -148,7 +149,7 @@ TopIndicatorMode topIndicatorMode({
   if (isScanning) return TopIndicatorMode.iconAndLabel;
   // Adapter failures: distinct glyphs (off / permission / unsupported /
   // startup).
-  if (availability != BtAvailability.poweredOn) {
+  if (availability != AvailabilityState.poweredOn) {
     return TopIndicatorMode.iconAndLabel;
   }
   return TopIndicatorMode.textOnly;
