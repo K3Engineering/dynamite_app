@@ -292,7 +292,7 @@ void main() {
     expect(start(recording), isA<StartSessionOk>());
     feedFrames(hub, 4);
 
-    final sink = await _firstSink(held);
+    final sink = await held.firstSink;
     final stopping = recording.stopSession();
     await sink.closeRequested.future;
     expect(recording.sessionInProgress, isTrue);
@@ -317,7 +317,7 @@ void main() {
     expect(start(recording), isA<StartSessionOk>());
     feedFrames(hub, 4);
 
-    final sink = await _firstSink(held);
+    final sink = await held.firstSink;
     final stopping = recording.stopSession();
     await sink.closeRequested.future;
     final sealedBytes = sink.dataBytes;
@@ -513,18 +513,6 @@ SessionCatalog _readyCatalog(SessionStore store) =>
       final state => throw StateError('Expected ready catalog, got $state'),
     };
 
-/// Wait for the writer's first-packet create to hand out the held sink (the
-/// append rides the writer's async write queue; the loop is only a bound,
-/// like the auto-stop wait above).
-Future<_HoldCloseSink> _firstSink(_HoldCloseBackend held) async {
-  for (var i = 0; i < 50 && held.lastSink == null; i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-  }
-  final sink = held.lastSink;
-  if (sink == null) throw StateError('the first append never created a sink');
-  return sink;
-}
-
 /// An [IoSessionFilesBackend] whose session sinks count appended bytes and
 /// park [SessionDataSink.close] on a test-released latch — holding
 /// finalization's async window (the controller's _Stopping state) open
@@ -534,9 +522,8 @@ class _HoldCloseBackend implements SessionFilesBackend {
 
   final IoSessionFilesBackend _inner;
 
-  /// The most recent sink handed out (non-null after the writer's first
-  /// packet lands).
-  _HoldCloseSink? lastSink;
+  final _firstSink = Completer<_HoldCloseSink>();
+  Future<_HoldCloseSink> get firstSink => _firstSink.future;
 
   @override
   Future<SessionDataSink> createSession(
@@ -548,7 +535,8 @@ class _HoldCloseBackend implements SessionFilesBackend {
       await _inner.createSession(id, metaBytes, firstData),
     );
     sink.dataBytes = firstData.length;
-    return lastSink = sink;
+    _firstSink.complete(sink);
+    return sink;
   }
 
   @override
