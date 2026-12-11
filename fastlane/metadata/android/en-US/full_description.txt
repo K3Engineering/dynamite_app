@@ -6,4 +6,4 @@ Features:
 - Device OTA updates, calibration info, other device details
 - Record data and view past recordings. Export to CSV and share data
 - Also supports a built-in demo device to test out the app
-- No account required. Network access is used only for firmware OTA checks and downloads. Goes through just the k3engineering.com domain
+- No account required. Network access is used only to check for and download open-source device firmware updates (from GitHub and k3engineering.com)

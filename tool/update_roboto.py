@@ -197,9 +197,15 @@ def _generate() -> bytes:
     font.save(compiled)
     font = TTFont(io.BytesIO(compiled.getvalue()), recalcTimestamp=False)
 
-    subsetter = subset.Subsetter()
+    # Keep default nameIDs (0-6) plus OFL license description (13) and URL (14).
+    subsetter = subset.Subsetter(
+        subset.Options(name_IDs=[0, 1, 2, 3, 4, 5, 6, 13, 14])
+    )
     subsetter.populate(unicodes=sorted(_BASE_CODEPOINTS | _EXTRA_CODEPOINTS))
     subsetter.subset(font)
+
+    name_ids = {record.nameID for record in font["name"].names}
+    _require({0, 13, 14}.issubset(name_ids), "Roboto license nameIDs missing")
 
     cmap = font.getBestCmap()
     required = _BASE_CODEPOINTS | _EXTRA_CODEPOINTS

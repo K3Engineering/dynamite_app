@@ -54,6 +54,13 @@ android {
             signingConfig = signingConfigs.getByName("store")
         }
     }
+
+    // Omit Play's encrypted dependency metadata block so F-Droid's APK scanner
+    // does not flag it as a proprietary signing block.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
 }
 
 flutter {
