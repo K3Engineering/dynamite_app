@@ -490,6 +490,22 @@ void main() {
         );
       });
 
+      test('newest is by version, not by list position', () {
+        final list = [
+          release('0.3.0'),
+          release('0.3.1'),
+          release('0.4.0', prerelease: true),
+        ];
+        expect(
+          selectFirmwareTarget(list, channel: FirmwareChannel.stable)?.tag,
+          '0.3.1',
+        );
+        expect(
+          selectFirmwareTarget(list, channel: FirmwareChannel.beta)?.tag,
+          '0.4.0',
+        );
+      });
+
       test('returns null when the channel has nothing', () {
         expect(
           selectFirmwareTarget([

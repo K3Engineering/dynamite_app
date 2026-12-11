@@ -164,15 +164,17 @@ List<FirmwareRelease> flashableReleases(List<GithubRelease> releases) {
   return out;
 }
 
-/// [candidates] must be newest first. Returns the first channel-eligible
-/// release (stable excludes [FirmwareRelease.prerelease]), or null if none.
+/// Pick the semver-newest release eligible for [channel].
+/// Stable excludes prereleases; null means nothing qualifies.
 FirmwareRelease? selectFirmwareTarget(
   List<FirmwareRelease> candidates, {
   required FirmwareChannel channel,
 }) {
+  FirmwareRelease? best;
   for (final release in candidates) {
     if (channel == FirmwareChannel.stable && release.prerelease) continue;
-    return release;
+    if (best != null && best.version.compareTo(release.version) >= 0) continue;
+    best = release;
   }
-  return null;
+  return best;
 }
