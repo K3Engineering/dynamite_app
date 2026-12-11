@@ -154,6 +154,9 @@ class MockBlePlatform extends UniversalBlePlatform {
   /// When true, [startScan] throws.
   bool failScan = false;
 
+  /// Holds the web picker open until the test completes this.
+  Completer<BleDevice>? pickerCompleter;
+
   /// When false, the adapter reports poweredOff; [enableBluetooth] flips it.
   bool isEnabled = true;
 
@@ -214,6 +217,7 @@ class MockBlePlatform extends UniversalBlePlatform {
     feedUnsubscribeCalls = 0;
     failAvailability = false;
     failScan = false;
+    pickerCompleter = null;
     isEnabled = true;
     refuseEnable = false;
     requestPermissionsCalls = 0;
@@ -332,6 +336,8 @@ class MockBlePlatform extends UniversalBlePlatform {
     PickerPlatformConfig? platformConfig,
   }) async {
     if (failScan) throw StateError('Mock picker failure');
+    final pendingPicker = pickerCompleter;
+    if (pendingPicker != null) return pendingPicker.future;
     return _generateDevices().singleWhere((d) => d.deviceId == '2');
   }
 

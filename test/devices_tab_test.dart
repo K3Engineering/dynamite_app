@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -31,6 +33,36 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     UniversalBle.setInstance(MockBlePlatform.instance);
     MockBlePlatform.instance.resetKnobs();
+  });
+
+  testWidgets('web picker disables its app action until the picker closes', (
+    tester,
+  ) async {
+    final picker = Completer<BleDevice>();
+    MockBlePlatform.instance.pickerCompleter = picker;
+    final fixture = await _DevicesFixture.create(isWeb: true);
+    addTearDown(fixture.dispose);
+    await tester.pumpWidget(fixture.wrap(const DevicesTab()));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Scan'));
+    await tester.pump();
+
+    final pendingButton = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'Select device…'),
+    );
+    expect(pendingButton.onPressed, isNull);
+    expect(find.widgetWithText(FilledButton, 'Stop'), findsNothing);
+
+    picker.completeError(
+      'UserCancelledDialogError: User cancelled the requestDevice() chooser.',
+    );
+    await tester.pump();
+
+    final closedPickerButton = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'Scan'),
+    );
+    expect(closedPickerButton.onPressed, isNotNull);
   });
 
   testWidgets('DevicesTab opens LoadCellWiringScreen without a linked device', (
@@ -322,7 +354,7 @@ void main() {
 }
 
 class _DevicesFixture {
-  new _(this.prefs) {
+  new _(this.prefs, {bool isWeb = false}) {
     streaming = ValueNotifier(false);
     recording = RecordingController(
       dataHub: hub,
@@ -347,6 +379,7 @@ class _DevicesFixture {
       onAdcData: (_) {},
       onSampleRate: hub.setSampleRate,
       isRecording: () => recording.sessionInProgress,
+      isWeb: isWeb,
     );
     rig = RigState(
       backend: () => link.backend,
@@ -375,8 +408,8 @@ class _DevicesFixture {
     );
   }
 
-  static Future<_DevicesFixture> create() async =>
-      _DevicesFixture._(await SharedPreferences.getInstance());
+  static Future<_DevicesFixture> create({bool isWeb = false}) async =>
+      _DevicesFixture._(await SharedPreferences.getInstance(), isWeb: isWeb);
 
   final events = AppEvents();
   final hub = DataHub();

@@ -70,6 +70,8 @@ class _DevicesTabState extends State<DevicesTab> {
 
     final isEmpty = devices.isEmpty;
     final showEmptyBlock = isEmpty && !bt.isScanning;
+    // The browser owns its device picker; only native scans have a Stop action.
+    final webPickerOpen = bt.isWeb && bt.isScanning;
 
     final indicatorMode = topIndicatorMode(
       availability: bt.bluetoothState,
@@ -157,10 +159,18 @@ class _DevicesTabState extends State<DevicesTab> {
                       width: deviceActionButtonWidth,
                       child: FilledButton(
                         onPressed:
-                            bt.isScanning || (!recording && bt.canStartScan)
+                            !webPickerOpen &&
+                                (bt.isScanning ||
+                                    (!recording && bt.canStartScan))
                             ? () => _scanWithFeedback(context, bt)
                             : null,
-                        child: Text(bt.isScanning ? 'Stop' : 'Scan'),
+                        child: Text(
+                          webPickerOpen
+                              ? 'Select device…'
+                              : bt.isScanning
+                              ? 'Stop'
+                              : 'Scan',
+                        ),
                       ),
                     ),
                   ],
