@@ -1,0 +1,2 @@
+v1.2.0-b3
+Some refactors, UX tweaks, and CI changes.
