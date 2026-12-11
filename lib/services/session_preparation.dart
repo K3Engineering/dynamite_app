@@ -2,31 +2,10 @@ import 'dart:typed_data';
 
 import '../models/bucket_series.dart';
 import '../models/channel_calibration.dart';
+import '../models/device_flash.dart';
 import '../models/gap_list.dart';
 import 'live_session_writer.dart';
-
-/// All sample-derived state behind a loaded [SessionData]. The calibration is
-/// retained with it because bucket mV/V sums and SessionData's unit converters
-/// must use the same board maps.
-class PreparedSessionData {
-  const new _({
-    required this.channels,
-    required this.calibrations,
-    required this.gaps,
-    required this.valueBuckets,
-    required this.diffBuckets,
-    required this.extremes,
-  });
-
-  final List<Int32List> channels;
-  final List<ChannelCalibration> calibrations;
-  final GapList gaps;
-  final List<BucketAccumulator> valueBuckets;
-  final List<BucketAccumulator> diffBuckets;
-  final List<(double, double)?> extremes;
-
-  int get sampleCount => channels.first.length;
-}
+import 'session_data.dart';
 
 /// Aggregate construction for the packed-byte decoder. ChannelIngest remains
 /// the definition of value, difference, gap and extrema behavior for both live
@@ -86,30 +65,44 @@ class _AggregateBuilder {
     _ingests[channel].add(sampleIndex, value, prevValue);
   }
 
-  PreparedSessionData complete(List<Int32List> channels, GapList gaps) =>
-      PreparedSessionData._(
-        channels: channels,
-        calibrations: calibrations,
-        gaps: gaps,
-        valueBuckets: _valueBuckets,
-        diffBuckets: _diffBuckets,
-        extremes: [
-          for (final ingest in _ingests)
-            switch (ingest.extremes) {
-              final ext? => (ext.$1.toDouble(), ext.$2.toDouble()),
-              null => null,
-            },
-        ],
-      );
+  SessionData complete(
+    List<Int32List> channels,
+    GapList gaps, {
+    required int sampleRate,
+    required List<double?> tares,
+    required int ssnOrigin,
+    KvsSnapshot? deviceKvs,
+  }) => SessionData(
+    channels: channels,
+    sampleRate: sampleRate,
+    calibrations: calibrations,
+    tares: tares,
+    ssnOrigin: ssnOrigin,
+    deviceKvs: deviceKvs,
+    gaps: gaps,
+    valueBuckets: _valueBuckets,
+    diffBuckets: _diffBuckets,
+    extremes: [
+      for (final ingest in _ingests)
+        switch (ingest.extremes) {
+          final ext? => (ext.$1.toDouble(), ext.$2.toDouble()),
+          null => null,
+        },
+    ],
+  );
 }
 
 /// Strictly decode packed sample frames and build every graph aggregate in the
 /// same frame-major traversal. Invalid bytes discard the local preparation by
 /// throwing; no partially decoded or partially aggregated result escapes.
-PreparedSessionData decodeAndPrepareSession({
+SessionData decodeAndPrepareSession({
   required SessionChunkCodec codec,
   required Uint8List bytes,
   required List<ChannelCalibration> calibrations,
+  required int sampleRate,
+  required List<double?> tares,
+  required int ssnOrigin,
+  KvsSnapshot? deviceKvs,
 }) {
   if (calibrations.length != codec.channelCount) {
     throw ArgumentError.value(
@@ -172,5 +165,12 @@ PreparedSessionData decodeAndPrepareSession({
       aggregates.add(s, ch, channels[ch][s], s > 0 ? channels[ch][s - 1] : 0);
     }
   }
-  return aggregates.complete(channels, gaps);
+  return aggregates.complete(
+    channels,
+    gaps,
+    sampleRate: sampleRate,
+    tares: tares,
+    ssnOrigin: ssnOrigin,
+    deviceKvs: deviceKvs,
+  );
 }

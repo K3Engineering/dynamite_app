@@ -23,12 +23,10 @@ SessionData sessionDataFixture({
   final codec = SessionChunkCodec(channels.length);
   final bytes = codec.pack(count, (s, ch) => channels[ch][s]);
   codec.fillGapSentinels(bytes, gaps?.rangesIn(0, count) ?? const []);
-  return SessionData.fromPrepared(
-    prepared: decodeAndPrepareSession(
-      codec: codec,
-      bytes: bytes,
-      calibrations: calibrations,
-    ),
+  return decodeAndPrepareSession(
+    codec: codec,
+    bytes: bytes,
+    calibrations: calibrations,
     sampleRate: sampleRate,
     tares: tares,
     ssnOrigin: ssnOrigin,

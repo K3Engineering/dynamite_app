@@ -399,13 +399,10 @@ class SessionStore {
         if (data == null) {
           throw StateError('loadSession: no data for session $id');
         }
-        final prepared = decodeAndPrepareSession(
+        return decodeAndPrepareSession(
           codec: SessionChunkCodec(meta.channelCount),
           bytes: data,
           calibrations: meta.calibration,
-        );
-        return SessionData.fromPrepared(
-          prepared: prepared,
           sampleRate: meta.sampleRate,
           tares: meta.tares,
           ssnOrigin: meta.ssnOrigin,
