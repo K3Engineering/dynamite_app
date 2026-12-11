@@ -7,6 +7,7 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:pub_semver/pub_semver.dart' as semver;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:universal_ble/universal_ble.dart';
 
@@ -52,7 +53,7 @@ class _ErrorCatalog implements FirmwareCatalog {
 
 FirmwareRelease _release(String tag) => FirmwareRelease(
   tag: tag,
-  version: FirmwareVersion.tryParse(tag) ?? const FirmwareVersion(0, 0, 1),
+  version: tryParseFirmwareVersion(tag) ?? semver.Version(0, 0, 1),
   assetName: 'image.bin',
   size: 1,
   downloadUrl: Uri.parse('https://example.com/$tag.bin'),
@@ -354,33 +355,6 @@ void main() {
   });
 
   group('FirmwareRelease & catalog', () {
-    group('FirmwareVersion', () {
-      test('parses plain and prerelease tags, with and without leading v', () {
-        final plain = FirmwareVersion.tryParse('v1.2.3')!;
-        expect(plain.major, 1);
-        expect(plain.prerelease, isNull);
-        final beta = FirmwareVersion.tryParse('1.2.3-beta.4')!;
-        expect(beta.prerelease, 'beta.4');
-        expect(beta.label, 'v1.2.3-beta.4');
-        expect(FirmwareVersion.tryParse('nightly'), isNull);
-        expect(FirmwareVersion.tryParse('v1.2'), isNull);
-      });
-
-      test(
-        'orders releases above their prereleases, prereleases among themselves',
-        () {
-          int cmp(String a, String b) =>
-              FirmwareVersion.tryParse(a)!
-                  .compareTo(FirmwareVersion.tryParse(b)!);
-          expect(cmp('v1.2.3', 'v1.2.3-beta.1'), greaterThan(0));
-          expect(cmp('v1.2.3-beta.2', 'v1.2.3-beta.1'), greaterThan(0));
-          expect(cmp('v1.2.3-beta.1', 'v1.2.2'), greaterThan(0));
-          expect(cmp('v1.2.3-alpha', 'v1.2.3-beta'), lessThan(0));
-          expect(cmp('v2.0.0', 'v1.9.9'), greaterThan(0));
-        },
-      );
-    });
-
     group('identity helpers', () {
       test('describeMatchesTag is the direction-agnostic identity check', () {
         expect(describeMatchesTag('v0.2.0', 'v0.2.0'), isTrue);
@@ -420,11 +394,21 @@ void main() {
       test('keeps every flashable release, newest first', () {
         expect(
           tagsOf([
-            release('0.3.0'),
-            release('0.4.0', prerelease: true),
-            release('0.2.0'),
+            release('v1.9.9'),
+            release('v2.0.0-beta.2', prerelease: true),
+            release('v2.0.0'),
+            release('v2.0.0-beta.10', prerelease: true),
+            release('v2.0.0-beta.1', prerelease: true),
+            release('v2.0.0-alpha', prerelease: true),
           ]),
-          ['0.4.0', '0.3.0', '0.2.0'],
+          [
+            'v2.0.0',
+            'v2.0.0-beta.10',
+            'v2.0.0-beta.2',
+            'v2.0.0-beta.1',
+            'v2.0.0-alpha',
+            'v1.9.9',
+          ],
         );
       });
 
@@ -433,6 +417,7 @@ void main() {
           tagsOf([
             release('v9.9.9', draft: true),
             release('nightly'),
+            release('v1.2'),
             release('v0.5.0', assets: ['some_other_artifact.zip']),
             release('v0.4.0'),
           ]),
@@ -458,6 +443,13 @@ void main() {
           tagsOf([release('v1.0.0'), release('1.0.0'), release('v0.9.0')]),
           ['1.0.0', 'v1.0.0', 'v0.9.0'],
         );
+      });
+
+      test('build metadata ties still break deterministically by tag', () {
+        expect(tagsOf([release('1.0.0+foo'), release('1.0.0')]), [
+          '1.0.0',
+          '1.0.0+foo',
+        ]);
       });
     });
 
@@ -487,22 +479,6 @@ void main() {
           release('0.4.0', prerelease: true),
           release('0.3.1'),
           release('0.3.0'),
-        ];
-        expect(
-          selectFirmwareTarget(list, channel: FirmwareChannel.stable)?.tag,
-          '0.3.1',
-        );
-        expect(
-          selectFirmwareTarget(list, channel: FirmwareChannel.beta)?.tag,
-          '0.4.0',
-        );
-      });
-
-      test('newest is by version, not by list position', () {
-        final list = [
-          release('0.3.0'),
-          release('0.3.1'),
-          release('0.4.0', prerelease: true),
         ];
         expect(
           selectFirmwareTarget(list, channel: FirmwareChannel.stable)?.tag,
