@@ -21,7 +21,6 @@ import 'services/firmware_update_service.dart';
 // restart, so each generation registers a cleanup the next one runs first.
 import 'services/hot_restart_cleanup_stub.dart'
     if (dart.library.js_interop) 'services/hot_restart_cleanup_web.dart';
-import 'services/monitor_pause.dart';
 import 'services/recording_controller.dart';
 import 'services/rig_state.dart';
 import 'services/rig_link_guard.dart';
@@ -63,13 +62,7 @@ void main() async {
   );
 
   final dataHub = DataHub();
-  // The monitoring pause (see MonitorPause): decoder-side packet gate, wired
-  // before the decoder so the gate closure exists at first packet.
-  final monitorPause = MonitorPause(dataHub);
-  final decoder = AdcPacketDecoder(
-    dataHub,
-    isPaused: () => monitorPause.paused,
-  );
+  final decoder = AdcPacketDecoder(dataHub, isPaused: () => dataHub.paused);
   late final BleLinkManager linkManager;
   late final RigState rigState;
   late final RecordingController recording;
@@ -92,8 +85,8 @@ void main() async {
     hub: dataHub,
     streamingChanges: linkManager,
     streamingNow: () => linkManager.isStreaming,
-    pauseChanges: monitorPause,
-    pausedNow: () => monitorPause.paused,
+    pauseChanges: dataHub,
+    pausedNow: () => dataHub.paused,
   );
   // Clear the live hub on each new stream.
   StreamResetCoordinator(
@@ -181,7 +174,6 @@ void main() async {
         Provider.value(value: feedHealth),
         ChangeNotifierProvider.value(value: dataHub),
         ChangeNotifierProvider.value(value: linkManager),
-        ChangeNotifierProvider.value(value: monitorPause),
         ChangeNotifierProvider.value(value: rigState),
         ChangeNotifierProvider.value(value: recording),
         ChangeNotifierProvider.value(value: firmwareUpdates),

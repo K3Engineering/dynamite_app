@@ -189,6 +189,7 @@ class DataHub extends ChangeNotifier
   /// [boardCalibration] (read before the streaming reset; the disconnect side
   /// is cleared by [RigLinkGuard] through [RigState.onLinkDropped]).
   void clear() {
+    _paused = false;
     _pendingTare = null;
     totalSamples = 0;
     totalLostSamples = 0;
@@ -242,20 +243,30 @@ class DataHub extends ChangeNotifier
   double? projectedEndAt() =>
       _paused ? null : _deviceClock.projectedEndAt(sampleRateHz);
 
-  /// The monitoring pause (see `MonitorPause`): while true the edge pins to
-  /// [totalSamples], like a loaded session, and [commitBatch] must not rerun
-  /// the projection.
+  /// The user-initiated monitoring pause. The decoder discards packets while
+  /// true, so the retained buffer freezes and the projected live edge pins to
+  /// [totalSamples]. The link itself stays active.
+  bool get paused => _paused;
   bool _paused = false;
-  void pauseLiveEdge() {
-    assert(!_paused);
+
+  /// Freeze the buffer where it is. The freeze point gets a one-sample gap:
+  /// without it the renderer would join the pre-pause and post-resume traces
+  /// with a straight line across the discarded span. One held sample breaks
+  /// the polyline and makes the stats table's live row stale. No data arrived
+  /// yet means there is no freeze point to mark.
+  void pause() {
+    if (_paused) return;
     _paused = true;
     _deviceClock.clear();
+    if (totalSamples > 0) addDroppedFrames(1);
     notifyListeners();
   }
 
-  void resumeLiveEdge() {
-    assert(_paused);
+  /// Let packets through again; new data appends after the pause marker.
+  void resume() {
+    if (!_paused) return;
     _paused = false;
+    notifyListeners();
   }
 
   bool get taring => _pendingTare != null;

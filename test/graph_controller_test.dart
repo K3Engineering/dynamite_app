@@ -10,7 +10,6 @@ import 'package:dynamite_app/models/display_unit.dart';
 import 'package:dynamite_app/models/graph_data_source.dart';
 import 'package:dynamite_app/models/load_cell.dart';
 import 'package:dynamite_app/services/data_hub.dart';
-import 'package:dynamite_app/services/monitor_pause.dart';
 import 'package:dynamite_app/widgets/graph_components.dart';
 
 void main() {
@@ -827,7 +826,6 @@ void main() {
       final hub = DataHub(
         now: () => Duration(microseconds: (nowMs * 1000).round()),
       );
-      final pause = MonitorPause(hub);
       final frame = Int32List(channels)..fillRange(0, channels, 100);
 
       void linkEvent() {
@@ -868,7 +866,7 @@ void main() {
       // Hit pause: the pinning commit cannot rely on the ticker stopping
       // (lastDataAt is still fresh inside the 100 ms budget), so the hub must
       // force projectedEndAt to null / totalSamples immediately.
-      pause.pause();
+      hub.pause();
       expect(hub.projectedEndAt(), isNull);
 
       // Any geometry computed after the click must be frozen at totalSamples:
@@ -890,7 +888,7 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 500));
 
-      pause.resume();
+      hub.resume();
       // Resume drops the paused flag, but the protection is the same null
       // state until the next committed packet re-observes the device clock.
       expect(hub.projectedEndAt(), isNull);

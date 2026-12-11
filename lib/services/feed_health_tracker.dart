@@ -41,8 +41,8 @@ class FeedHealthTracker {
   /// reach the hub's command surface.
   final FeedHealthSource _hub;
 
-  /// The monitoring pause (`MonitorPause`): while [_pausedNow] the feed's
-  /// silence is expected, so classification reports nothing (null).
+  /// While [_pausedNow] the feed's silence is expected, so classification
+  /// reports nothing (null).
   final Listenable? _pauseChanges;
   final bool Function() _pausedNow;
 

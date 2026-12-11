@@ -25,9 +25,9 @@ class AdcPacketDecoder {
 
   final AdcSink hub;
 
-  /// The monitoring pause (`MonitorPause`): while true, packets keep the
-  /// continuity bookkeeping current but are discarded before the sink, so the
-  /// hub's buffer stays frozen.
+  /// While monitoring is paused, packets keep the continuity bookkeeping
+  /// current but are discarded before the sink, so the hub's buffer stays
+  /// frozen.
   final bool Function() _isPaused;
 
   /// Monotonic clock for the cross-check (site-managed time invites NTP-slew

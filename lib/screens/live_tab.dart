@@ -18,7 +18,6 @@ import '../services/data_hub.dart';
 import '../services/feed_health_tracker.dart';
 import '../models/feed_health.dart';
 import '../widgets/feed_health_text.dart';
-import '../services/monitor_pause.dart';
 import '../services/recording_controller.dart';
 import '../services/rig_state.dart';
 import '../widgets/bt_icon.dart';
@@ -77,8 +76,8 @@ class _LiveTabState extends State<LiveTab> {
   }
 
   void _onTogglePause() {
-    final pause = context.read<MonitorPause>();
-    pause.paused ? pause.resume() : pause.pause();
+    final hub = context.read<DataHub>();
+    hub.paused ? hub.resume() : hub.pause();
   }
 
   Future<void> _onToggleRecord() async {
@@ -162,7 +161,7 @@ class _LiveTabState extends State<LiveTab> {
       (l) => l.connectedDeviceName,
     );
     final recording = context.watch<RecordingController>();
-    final monitorPause = context.watch<MonitorPause>();
+    final paused = context.select<DataHub, bool>((h) => h.paused);
     final rig = context.watch<RigState>();
     // read (not watch): LiveStats/graph subscribe to the hub themselves.
     final hub = context.read<DataHub>();
@@ -238,7 +237,7 @@ class _LiveTabState extends State<LiveTab> {
             ActionButtons(
               isRecording: recording.sessionInProgress,
               sessionStartTime: recording.sessionStartTime,
-              isPaused: monitorPause.paused,
+              isPaused: paused,
               onToggleRecord: _onToggleRecord,
               onTogglePause: _onTogglePause,
               onTare: _onTare,
@@ -690,7 +689,7 @@ class ActionButtons extends StatelessWidget {
   final DateTime? sessionStartTime;
 
   /// The monitoring pause: incoming samples are being discarded and the
-  /// buffer is frozen (see `MonitorPause`).
+  /// buffer is frozen (see [DataHub.pause]).
   final bool isPaused;
 
   final VoidCallback onToggleRecord;

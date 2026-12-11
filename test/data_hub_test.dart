@@ -13,7 +13,6 @@ import 'package:dynamite_app/models/hub_event.dart';
 import 'package:dynamite_app/models/load_cell.dart';
 import 'package:dynamite_app/services/data_hub.dart';
 import 'package:dynamite_app/services/feed_health_tracker.dart';
-import 'package:dynamite_app/services/monitor_pause.dart';
 
 import 'helpers/flash_docs.dart';
 
@@ -957,25 +956,27 @@ void main() {
     });
   });
 
-  /// [MonitorPause] itself is only the flag plus the freeze-point marker; the
-  /// decoder gate honoring the flag lives in adc_packet_decoder_test.dart.
-  group('MonitorPause', () {
+  /// The decoder gate honoring [DataHub.paused] lives in
+  /// adc_packet_decoder_test.dart.
+  group('monitoring pause', () {
     late DataHub hub;
-    late MonitorPause pause;
 
-    setUp(() {
-      hub = DataHub();
-      pause = MonitorPause(hub);
-    });
+    setUp(() => hub = DataHub());
 
-    test('pause/resume flip the flag and notify', () {
+    test('pause/resume flip the flag and notify after all state changes', () {
+      hub.addSampleFrame(frameOf(1));
       var notifies = 0;
-      pause.addListener(() => notifies++);
+      hub.addListener(() {
+        notifies++;
+        expect(hub.paused, notifies == 1);
+        if (hub.paused) expect(hub.totalSamples, 2);
+      });
 
-      pause.pause();
-      expect(pause.paused, isTrue);
-      pause.resume();
-      expect(pause.paused, isFalse);
+      hub.pause();
+      expect(hub.paused, isTrue);
+      expect(hub.totalSamples, 2);
+      hub.resume();
+      expect(hub.paused, isFalse);
       expect(notifies, 2);
     });
 
@@ -984,7 +985,7 @@ void main() {
       hub.commitBatch(0);
       final frozen = hub.totalSamples;
 
-      pause.pause();
+      hub.pause();
 
       expect(hub.totalSamples, frozen + 1);
       expect(hub.gaps.contains(frozen), isTrue);
@@ -995,31 +996,31 @@ void main() {
     });
 
     test('pause with no data injects no marker', () {
-      pause.pause();
+      hub.pause();
       expect(hub.totalSamples, 0);
-      expect(pause.paused, isTrue);
+      expect(hub.paused, isTrue);
     });
 
     test('repeat calls of the same transition are inert', () {
       hub.addSampleFrame(frameOf(1));
       var notifies = 0;
-      pause.addListener(() => notifies++);
+      hub.addListener(() => notifies++);
 
-      pause.pause();
-      pause.pause();
+      hub.pause();
+      hub.pause();
       expect(hub.totalSamples, 2); // one marker only
-      pause.resume();
-      pause.resume();
+      hub.resume();
+      hub.resume();
       expect(notifies, 2);
     });
 
     test('a hub clear (new stream) ends the pause: nothing left to freeze', () {
       hub.addSampleFrame(frameOf(1));
-      pause.pause();
+      hub.pause();
 
       hub.clear();
 
-      expect(pause.paused, isFalse);
+      expect(hub.paused, isFalse);
     });
   });
 
@@ -1175,6 +1176,8 @@ void main() {
         hub: hub,
         streamingChanges: streaming,
         streamingNow: () => streaming.value,
+        pauseChanges: hub,
+        pausedNow: () => hub.paused,
       );
     });
 
@@ -1199,24 +1202,25 @@ void main() {
       expect(tracker.health.value, isNull);
     });
 
+    test('a clear while paused re-derives with unpaused state', () {
+      streaming.value = true;
+      hub.pause();
+      expect(tracker.health.value, isNull);
+
+      hub.clear();
+
+      expect(tracker.health.value, FeedHealth.starting);
+    });
+
     test('a monitoring pause nulls the health at once; the first resumed '
         'batch reclassifies', () {
-      final paused = ValueNotifier(false);
-      tracker = FeedHealthTracker(
-        hub: hub,
-        streamingChanges: streaming,
-        streamingNow: () => streaming.value,
-        pauseChanges: paused,
-        pausedNow: () => paused.value,
-      );
-
       streaming.value = true;
       expect(tracker.health.value, FeedHealth.starting);
 
-      paused.value = true; // the pause edge classifies in the same dispatch
+      hub.pause(); // the pause edge classifies in the same dispatch
       expect(tracker.health.value, isNull);
 
-      paused.value = false;
+      hub.resume();
       // Resume is deliberately not an eager tick: lastDataAt sat stale through
       // the pause, so classifying now would flash "Stream stopped". The first
       // resumed batch re-classifies well ahead of the 1 Hz ticker.
