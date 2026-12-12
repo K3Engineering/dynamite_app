@@ -219,7 +219,7 @@ jobs:
   # production deploys on main, and same-repository PRs get a Pages preview.
   web:
     name: Build web
-    needs: [analyze_and_test, version]
+    needs: [version] # don't wait for tests to speed things up. Note that this also applies to releases, not just PRs
     permissions:
       contents: write # attach the web archive to published GitHub Releases
       deployments: write # wrangler-action creates GitHub Deployments for previews
