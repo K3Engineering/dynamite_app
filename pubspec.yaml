@@ -11,7 +11,7 @@ version: 0.0.0+1
 
 environment:
   sdk: ">=3.14.0 <4.0.0"
-  flutter: ">=3.50.0 < 3.53.0"
+  flutter: "3.50.3"
 
 # Dependencies specify other packages that your package needs in order to work.
 # To automatically upgrade your package dependencies to the latest versions

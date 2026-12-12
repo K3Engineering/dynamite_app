@@ -36,7 +36,7 @@ jobs:
           fetch-depth: 1
       - uses: subosito/flutter-action@v2
         with:
-          channel: stable
+          flutter-version-file: pubspec.yaml
           cache: true
       - id: select
         shell: bash
@@ -61,7 +61,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
         with:
-          channel: stable
+          flutter-version-file: pubspec.yaml
           cache: true
       - run: flutter pub get --enforce-lockfile
       - name: Analyze code
@@ -92,13 +92,13 @@ jobs:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
         with:
-          channel: stable
+          flutter-version-file: pubspec.yaml
           cache: true
       - run: flutter pub get --enforce-lockfile
       - name: Reachable-state invariants
         run: flutter test --tags slow test/graph_cache_model_check_test.dart
 
-  # Platform builds. Full set on push/schedule/dispatch.
+  # Native platform builds. Full set on push/schedule/dispatch.
   # On PRs only when labeled "build-all-platforms". Required status is only ever Analyze & Test.
   build:
     name: Build ${{ matrix.platform }}
@@ -125,13 +125,11 @@ jobs:
               artifact: build/app/outputs/apk/store/release/app-store-release.apk }
           - { platform: android-fdroid, os: ubuntu-latest, cmd: "flutter build apk --release --flavor fdroid",
               artifact: build/app/outputs/flutter-apk/app-fdroid-release.apk }
-          - { platform: web,     os: ubuntu-latest,  cmd: "flutter build web --wasm --release --no-deprecated-js-interop",
-              artifact: build/web }
     steps:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
         with:
-          channel: stable
+          flutter-version-file: pubspec.yaml
           cache: true
       - name: Install Linux build deps
         if: matrix.platform == 'linux'
@@ -192,10 +190,6 @@ jobs:
               asset="$asset-unsigned.zip"
               ditto -c -k --keepParent "$artifact" "$asset"
               ;;
-            web)
-              asset="$asset.zip"
-              (cd "$artifact" && zip -qr "$OLDPWD/$asset" .)
-              ;;
             *)
               echo "Unsupported release platform: ${{ matrix.platform }}" >&2
               exit 1
@@ -221,6 +215,55 @@ jobs:
           gh release upload "${{ github.event.release.tag_name }}"
           "${{ steps.package.outputs.asset }}" --clobber
 
+  # Web has a different cadence than native builds: every PR gets a build,
+  # production deploys on main, and same-repository PRs get a Pages preview.
+  web:
+    name: Build web
+    needs: [analyze_and_test, version]
+    permissions:
+      contents: write # attach the web archive to published GitHub Releases
+      deployments: write # wrangler-action creates GitHub Deployments for previews
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version-file: pubspec.yaml
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - name: Build web
+        run: >-
+          flutter build web --wasm --release --no-deprecated-js-interop
+          --build-name="${{ needs.version.outputs.build_name }}"
+          --build-number="${{ needs.version.outputs.build_number }}"
+      - run: cp web/_headers build/web/_headers
+      - name: Package web
+        run: (cd build/web && zip -qr "$OLDPWD/release-web.zip" .)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-web
+          path: release-web.zip
+      - name: Publish web to GitHub Release
+        if: github.event_name == 'release' && needs.version.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ github.event.release.tag_name }}" release-web.zip --clobber
+      - name: Deploy Cloudflare Pages
+        # Fork PRs receive no secrets. They still build and upload an artifact.
+        if: >-
+          (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+          (github.event_name == 'pull_request' &&
+           github.event.pull_request.head.repo.full_name == github.repository)
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: >-
+            pages deploy build/web
+            --project-name=${{ vars.CF_PAGES_PROJECT }}
+            --branch=${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'main' }}
+          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
+
   # Play Store artifact. Separate job (not a matrix row) because it runs on a
   # different cadence than the build matrix, and a per-row conditional inside a
   # matrix job is awkward YAML. Triggers: published GitHub Releases (attach the
@@ -244,7 +287,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
         with:
-          channel: stable
+          flutter-version-file: pubspec.yaml
           cache: true
       # Same reasoning as the android matrix row: without this, every run
       # re-downloads ~1 GB of AGP/Kotlin/plugin jars.
