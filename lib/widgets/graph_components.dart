@@ -17,6 +17,7 @@ import '../models/gap_list.dart';
 import '../models/graph_data_source.dart';
 import '../models/load_cell.dart';
 import 'channel_palette.dart';
+import 'display_unit_picker.dart';
 import 'graph/axis_math.dart';
 import 'graph/block_reduction_cache.dart';
 import 'graph/envelope_renderer.dart';
@@ -522,12 +523,16 @@ class GraphWorkspace extends StatefulWidget {
   final List<int> activeChannels;
   final bool showDerivative;
 
+  /// Persist a unit picked from the force axis's chip.
+  final ValueChanged<DisplayUnit> onUnitChanged;
+
   const new({
     super.key,
     required this.data,
     required this.ctrl,
     required this.unit,
     required this.activeChannels,
+    required this.onUnitChanged,
     this.showDerivative = false,
   });
 
@@ -547,6 +552,12 @@ class _GraphWorkspaceState extends State<GraphWorkspace>
   final AxisLabelCache _forceLabels = AxisLabelCache();
   final AxisLabelCache _derivLabels = AxisLabelCache();
 
+  /// The force painter's top tick label, also shown by the widget-based unit
+  /// chip. This carries automatic prefixes and offset notation out of the
+  /// canvas without recomputing the visible data range in the widget tree.
+  late final ValueNotifier<String> _axisTopLabel;
+  String? _pendingAxisTopLabel;
+
   /// The one window snapshot every chart surface paints from (see
   /// [_GraphGeometry]); its notifier also drives the painters' repaints for
   /// window changes (data content repaints ride [GraphDataSource.repaint]).
@@ -559,6 +570,7 @@ class _GraphWorkspaceState extends State<GraphWorkspace>
   @override
   void initState() {
     super.initState();
+    _axisTopLabel = ValueNotifier(widget.unit.symbol);
     _geometry = ValueNotifier(_computeGeometry(widget.data, widget.ctrl));
     _ticker = createTicker((_) {
       _updateGeometry();
@@ -569,9 +581,30 @@ class _GraphWorkspaceState extends State<GraphWorkspace>
     _syncTicker();
   }
 
+  void _resetAxisTopLabel() {
+    _pendingAxisTopLabel = null;
+    _axisTopLabel.value = widget.unit.symbol;
+  }
+
+  /// Painting cannot notify the chip's ValueListenableBuilder directly: that
+  /// schedules a build during paint. Keep only the latest requested label and
+  /// publish it after the frame; equal labels schedule nothing.
+  void _publishAxisTopLabel(String label) {
+    if (_axisTopLabel.value == label || _pendingAxisTopLabel == label) return;
+    _pendingAxisTopLabel = label;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _pendingAxisTopLabel != label) return;
+      _pendingAxisTopLabel = null;
+      _axisTopLabel.value = label;
+    });
+  }
+
   @override
   void didUpdateWidget(GraphWorkspace oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.unit != widget.unit) {
+      _resetAxisTopLabel();
+    }
     if (oldWidget.ctrl != widget.ctrl || oldWidget.data != widget.data) {
       oldWidget.ctrl.removeListener(_onGeometrySourceChanged);
       oldWidget.data.repaint.removeListener(_onGeometrySourceChanged);
@@ -594,6 +627,9 @@ class _GraphWorkspaceState extends State<GraphWorkspace>
   }
 
   void _onGeometrySourceChanged() {
+    if (widget.data.totalSamples == 0) {
+      _resetAxisTopLabel();
+    }
     _updateGeometry();
     _syncTicker();
   }
@@ -627,6 +663,7 @@ class _GraphWorkspaceState extends State<GraphWorkspace>
     _derivCache.dispose();
     _forceLabels.dispose();
     _derivLabels.dispose();
+    _axisTopLabel.dispose();
     super.dispose();
   }
 
@@ -669,6 +706,7 @@ class _GraphWorkspaceState extends State<GraphWorkspace>
                     colorScheme: colorScheme,
                     dpr: dpr,
                     labels: _forceLabels,
+                    onAxisTopLabel: _publishAxisTopLabel,
                     bakePump: _bakePump,
                   ),
                 ),
@@ -701,9 +739,70 @@ class _GraphWorkspaceState extends State<GraphWorkspace>
               ),
             ],
           ),
+          Positioned(
+            right: 0,
+            top: 0,
+            child: _UnitChip(
+              label: _axisTopLabel,
+              onPressed: () => showDisplayUnitPicker(
+                context,
+                selected: unit,
+                availability: widget.data.unitAvailability,
+                onSelected: widget.onUnitChanged,
+              ),
+            ),
+          ),
           if (widget.ctrl.isLiveSource)
             _LiveButton(data: widget.data, ctrl: widget.ctrl),
         ],
+      ),
+    );
+  }
+}
+
+/// The force axis's top label as a button. The painter leaves that tick's text
+/// empty so the numeric value, prefix, and any offset marker appear only here.
+class _UnitChip extends StatelessWidget {
+  const new({required this.label, required this.onPressed});
+
+  final ValueListenable<String> label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return ValueListenableBuilder<String>(
+      valueListenable: label,
+      builder: (context, label, _) => Material(
+        type: .transparency,
+        child: ActionChip(
+          key: const Key('display-unit-chip'),
+          tooltip: 'Change display unit',
+          onPressed: onPressed,
+          visualDensity: .compact,
+          backgroundColor: colors.surface,
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          labelPadding: EdgeInsets.zero,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(6),
+            side: BorderSide(color: colors.outlineVariant),
+          ),
+          label: Row(
+            mainAxisSize: .min,
+            children: [
+              Text(
+                label,
+                style: Theme.of(context).textTheme.labelMedium
+                    ?.copyWith(color: colors.onSurface, fontWeight: .w600),
+              ),
+              Icon(
+                Icons.arrow_drop_down,
+                size: 18,
+                color: colors.onSurfaceVariant,
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -753,7 +852,7 @@ class _LiveButton extends StatelessWidget {
         }
         return Positioned(
           right: 64,
-          top: 8,
+          top: 48,
           child: FilledButton.icon(
             onPressed: () => ctrl.goLive(
               span: end - start,
@@ -1977,6 +2076,9 @@ abstract class _TimeSeriesGraphPainter extends CustomPainter {
   /// Whether to draw time labels below the X axis.
   bool get showXLabels => true;
 
+  /// Whether [_UnitChip] replaces the top Y tick's text.
+  bool get unitLabelInOverlay => false;
+
   /// Offset from [GraphDataSource.oldestSample] of the first sample the
   /// series can be evaluated at (1 for a first difference).
   int get firstSampleOffset => 0;
@@ -2118,7 +2220,7 @@ abstract class _TimeSeriesGraphPainter extends CustomPainter {
               t.value,
               valueToY(t.value),
               labels.prepare(
-                t.label,
+                unitLabelInOverlay && t.value == yRange.yMax ? '' : t.label,
                 color: colorScheme.onSurface,
                 bold: t.bold,
               ),
@@ -2201,9 +2303,13 @@ class _ForceGraphPainter extends _TimeSeriesGraphPainter {
   @override
   final bool showXLabels;
 
+  /// Publishes the top tick's label to [_UnitChip].
+  final ValueChanged<String> onAxisTopLabel;
+
   new(
     super.data, {
     this.showXLabels = true,
+    required this.onAxisTopLabel,
     required super.geometry,
     required super.unit,
     required super.channels,
@@ -2216,6 +2322,9 @@ class _ForceGraphPainter extends _TimeSeriesGraphPainter {
 
   @override
   double get topSpace => 4;
+
+  @override
+  bool get unitLabelInOverlay => true;
 
   @override
   bool get includeTares => true;
@@ -2233,9 +2342,14 @@ class _ForceGraphPainter extends _TimeSeriesGraphPainter {
     );
     // Include every sample the block-aligned renderer can put into a bake.
     final ext = _foldNetExtremes(_data, _channels, foldStart, foldEnd);
-    if (ext == null) return null;
+    if (ext == null) {
+      onAxisTopLabel(_unit.symbol);
+      return null;
+    }
 
-    return computeYAxisRange(ext.$1, ext.$2, _unit, graphSz.height);
+    final range = computeYAxisRange(ext.$1, ext.$2, _unit, graphSz.height);
+    onAxisTopLabel(range.ticks.last.label);
+    return range;
   }
 
   /// Limit bars in the right gutter: one column per channel, a rail zone from

@@ -218,6 +218,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
                     if (visibleChannels[i]) i,
                 ],
                 showDerivative: _showDerivative,
+                onUnitChanged: settings.setDisplayUnit,
               ),
             ),
           ),
