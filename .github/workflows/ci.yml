@@ -127,10 +127,6 @@ jobs:
               artifact: build/app/outputs/flutter-apk/app-fdroid-release.apk }
     steps:
       - uses: actions/checkout@v7
-      # The pinned SDK is a zip archive; current Windows runners lack unzip.
-      - name: Install unzip
-        if: matrix.platform == 'windows'
-        run: choco install unzip --yes --no-progress
       - uses: subosito/flutter-action@v2
         with:
           flutter-version-file: pubspec.yaml
