@@ -339,53 +339,52 @@ class BleLinkTransport implements LinkTransport {
   void handleOtaFrame(Uint8List data) => _otaClient?.handleNotification(data);
 
   @override
-  Future<T> runOta<T>(Future<T> Function(OtaClient client) body) =>
-      withFeedPaused(() async {
-        _otaActive = true;
-        OtaClient? session;
-        try {
-          // An earlier feed-maintenance operation or a disconnect during the
-          // subscribe may have disposed this transport.
-          if (_disposed) throw StateError('OTA on a disposed link transport');
-          await _subscribe(otaServiceId, btChrOtaControl);
-          if (_disposed) throw StateError('OTA on a disposed link transport');
+  Future<T> runOta<T>(
+    Future<T> Function(OtaClient client) body,
+  ) => withFeedPaused(() async {
+    _otaActive = true;
+    OtaClient? session;
+    try {
+      // An earlier feed-maintenance operation or a disconnect during the
+      // subscribe may have disposed this transport.
+      if (_disposed) throw StateError('OTA on a disposed link transport');
+      await _subscribe(otaServiceId, btChrOtaControl);
+      if (_disposed) throw StateError('OTA on a disposed link transport');
 
-          // Chunk cap mirrors the reference client (min(mtu - 3, 244)). Web
-          // never reports the negotiated MTU; the platforms in use negotiate
-          // 247, so fall through to the 247 -> 244 cap.
-          final mtu = _mtu;
-          final client = OtaClient(
-            chunkSize: mtu == null ? 244 : min(mtu - 3, 244),
-            writeControl: (bytes, {withoutResponse = false}) =>
-                UniversalBle.write(
-                  deviceId,
-                  otaServiceId,
-                  btChrOtaControl,
-                  bytes,
-                  withoutResponse: withoutResponse,
-                ),
-            writeData: (bytes) =>
-                UniversalBle.write(deviceId, otaServiceId, btChrOtaData, bytes),
-          );
-          session = client;
-          _otaClient = client;
-          return await body(client);
-        } finally {
-          final client = session;
-          if (client != null) {
-            _otaClient = null;
-            client.abort();
-            if (!_disposed) {
-              try {
-                await _unsubscribe(otaServiceId, btChrOtaControl);
-              } catch (_) {
-                // Teardown hygiene only; the session already settled.
-              }
-            }
+      // Fill two DLE payloads: 495 + ATT(3) + L2CAP(4) = 2 * 251.
+      // Web has no reported MTU; keep the single-payload 247 -> 244 fallback.
+      final mtu = _mtu;
+      final client = OtaClient(
+        chunkSize: mtu == null ? 244 : min(mtu - 3, 495),
+        writeControl: (bytes, {withoutResponse = false}) => UniversalBle.write(
+          deviceId,
+          otaServiceId,
+          btChrOtaControl,
+          bytes,
+          withoutResponse: withoutResponse,
+        ),
+        writeData: (bytes) =>
+            UniversalBle.write(deviceId, otaServiceId, btChrOtaData, bytes),
+      );
+      session = client;
+      _otaClient = client;
+      return await body(client);
+    } finally {
+      final client = session;
+      if (client != null) {
+        _otaClient = null;
+        client.abort();
+        if (!_disposed) {
+          try {
+            await _unsubscribe(otaServiceId, btChrOtaControl);
+          } catch (_) {
+            // Teardown hygiene only; the session already settled.
           }
-          _otaActive = false;
         }
-      });
+      }
+      _otaActive = false;
+    }
+  });
 
   @override
   void attachFeedSink(void Function(Uint8List data) sink) {}
