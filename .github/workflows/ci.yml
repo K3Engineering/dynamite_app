@@ -223,7 +223,7 @@ jobs:
     permissions:
       contents: write # attach the web archive to published GitHub Releases
       deployments: write # wrangler-action creates GitHub Deployments for previews
-      issues: write
+      pull-requests: write # create/update preview comments on PRs
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
