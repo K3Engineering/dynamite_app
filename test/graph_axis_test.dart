@@ -59,6 +59,7 @@ void main() {
             '80',
           ]);
           expect(range.unitLabel, 'kgf');
+          expect(range.isOffset, isFalse);
           expectValues(range.minorValues, [25, 35, 45, 55, 65, 75]);
         },
       );
@@ -110,6 +111,7 @@ void main() {
           '+100',
         ]);
         expect(range.unitLabel, 'gf');
+        expect(range.isOffset, isTrue);
         expect(range.ticks[2].bold, isTrue);
         expect(range.ticks[2].major, isTrue);
         expectValues(range.minorValues, [149.925, 149.975, 150.025, 150.075]);

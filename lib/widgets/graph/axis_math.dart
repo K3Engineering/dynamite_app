@@ -41,6 +41,7 @@ typedef YAxisRange = ({
   double yMin,
   double yMax,
   String unitLabel,
+  bool isOffset,
   List<YAxisTick> ticks,
   List<double> minorValues,
 });
@@ -157,6 +158,7 @@ YAxisRange computeYAxisRange(
     yMin: kMin * tickDelta,
     yMax: kMax * tickDelta,
     unitLabel: '${rung.symbol}$rate',
+    isOffset: referenceTick != null,
     ticks: [
       for (var k = kMin; k <= kMax; k++)
         (
