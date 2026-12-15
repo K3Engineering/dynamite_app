@@ -143,7 +143,7 @@ void main() {
         expect(info.hardwareRev, 'v700P');
         expect(info.firmwareRev, 'mock-1.0.0');
         expect(info.frameworkRev, 'ESP-IDF mock-6.1');
-        expect(link.negotiatedMtu, 247);
+        expect(link.negotiatedMtu, 517);
         expect(link.minAdcPacketBytes, 242);
         expect(link.maxAdcPacketBytes, 242);
         expect(seen, isEmpty);
