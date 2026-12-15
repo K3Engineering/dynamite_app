@@ -1553,6 +1553,37 @@ void _drawZeroBaseline(
   }
 }
 
+/// Paint a large vertical unit label behind the force axis's tick labels.
+void _drawUnitWatermark(Canvas canvas, Size graphSz, String label) {
+  final builder = ui.ParagraphBuilder(ui.ParagraphStyle(maxLines: 1))
+    ..pushStyle(
+      ui.TextStyle(
+        // Keep the prototype the same neutral grey in light and dark themes.
+        color: Colors.grey.withAlpha(128),
+        fontSize: kGraphRightSpace,
+        fontWeight: FontWeight.w900,
+      ),
+    )
+    ..addText(label);
+  final paragraph = builder.build()
+    ..layout(const ui.ParagraphConstraints(width: double.infinity));
+
+  canvas.save();
+  canvas.clipRect(
+    Rect.fromLTWH(graphSz.width, 0, kGraphRightSpace, graphSz.height),
+  );
+  canvas.translate(graphSz.width + kGraphRightSpace / 2, graphSz.height / 2);
+  canvas.rotate(math.pi / 2);
+  // Stretch along the baseline; rotation turns this into vertical extent.
+  canvas.scale(1.8, 1);
+  canvas.drawParagraph(
+    paragraph,
+    Offset(-paragraph.longestLine / 2, -paragraph.height / 2),
+  );
+  canvas.restore();
+  paragraph.dispose();
+}
+
 /// Draws a diagonal warning hatch pattern over the [SampleStorage.gaps]
 /// ranges visible in the window (regions where packets were dropped).
 void _drawMissingDataHatching(
@@ -2178,6 +2209,9 @@ abstract class _TimeSeriesGraphPainter extends CustomPainter {
     double Function(double value) valueToY,
   ) {}
 
+  /// Optional unit artwork behind the Y-axis labels.
+  void drawUnitWatermark(Canvas canvas, Size graphSz, YAxisRange yRange) {}
+
   @nonVirtual
   @override
   void paint(Canvas canvas, Size size) {
@@ -2239,6 +2273,7 @@ abstract class _TimeSeriesGraphPainter extends CustomPainter {
 
     // -- Grid and labels --
     drawGutterChrome(canvas, graphSz, valueToY);
+    drawUnitWatermark(canvas, graphSz, yRange);
 
     final gridMinor = Path();
     final gridMajor = Path();
@@ -2417,6 +2452,15 @@ class _ForceGraphPainter extends _TimeSeriesGraphPainter {
     );
     onAxisTopLabel(range.unitLabel);
     return range;
+  }
+
+  @override
+  void drawUnitWatermark(Canvas canvas, Size graphSz, YAxisRange yRange) {
+    _drawUnitWatermark(
+      canvas,
+      graphSz,
+      '${yRange.isOffset ? 'Δ' : ''}${yRange.unitLabel}',
+    );
   }
 
   /// Limit bars in the right gutter: one column per channel, a rail zone from
