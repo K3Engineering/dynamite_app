@@ -215,7 +215,7 @@ class BleLinkTransport implements LinkTransport {
   @override
   Future<int?> negotiateMtu() async {
     if (isWeb) return null;
-    _mtu = await UniversalBle.requestMtu(deviceId, 247);
+    _mtu = await UniversalBle.requestMtu(deviceId, 517);
     return _mtu;
   }
 
