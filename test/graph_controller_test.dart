@@ -377,7 +377,7 @@ void main() {
       excitationV: 4.53,
     );
 
-    DataHub calibratedHub() => DataHub()
+    DataHub nominalHub() => DataHub()
       ..updateBoardCalibration(
         ProvisionedBoardCalibration(
           nominals: BoardNominals(
@@ -403,7 +403,9 @@ void main() {
           home: GraphWorkspace(
             data: data,
             ctrl: GraphController(isLiveSource: isLiveSource),
-            unit: DisplayUnit.mVv.effective(data.unitAvailability),
+            unit: DisplayUnit.mVv.effective(
+              boardHasNominals: data.hasBoardNominals,
+            ),
             activeChannels: const [0, 1],
             onUnitChanged: (_) {},
             showDerivative: showDerivative,
@@ -411,7 +413,7 @@ void main() {
         ),
       );
 
-      await pumpGraph(calibratedHub());
+      await pumpGraph(nominalHub());
       expect(
         find.bySemanticsLabel(
           'Live force graph. Channels: CH 0, CH 1. Unit: mV/V.',
@@ -419,11 +421,7 @@ void main() {
         findsOneWidget,
       );
 
-      await pumpGraph(
-        calibratedHub(),
-        isLiveSource: false,
-        showDerivative: true,
-      );
+      await pumpGraph(nominalHub(), isLiveSource: false, showDerivative: true);
       expect(
         find.bySemanticsLabel(
           'Recorded force graph. Channels: CH 0, CH 1. Unit: mV/V. '
@@ -456,11 +454,12 @@ void main() {
       semantics.dispose();
     });
 
-    testWidgets('axis chip applies units and preserves availability', (
+    testWidgets('axis chip applies units with a provisioned nominal board', (
       tester,
     ) async {
-      final hub = calibratedHub();
+      final hub = nominalHub();
       final selected = <DisplayUnit>[];
+      var configureCalled = 0;
       await tester.pumpWidget(
         MaterialApp(
           home: GraphWorkspace(
@@ -469,6 +468,60 @@ void main() {
             unit: .mVv,
             activeChannels: const [0],
             onUnitChanged: selected.add,
+            onConfigureLoadCells: () => configureCalled++,
+          ),
+        ),
+      );
+
+      expect(
+        tester.getSize(find.byKey(const Key('display-unit-chip'))).width,
+        lessThanOrEqualTo(kGraphRightSpace),
+      );
+
+      await tester.tap(find.byKey(const Key('display-unit-chip')));
+      await tester.pumpAndSettle();
+
+      for (final unit in DisplayUnit.pickerValues) {
+        expect(
+          tester
+              .widget<ListTile>(
+                find.byKey(ValueKey('display-unit-option-${unit.name}')),
+              )
+              .enabled,
+          isTrue,
+          reason: unit.symbol,
+        );
+      }
+      expect(find.byKey(const Key('display-unit-option-kN')), findsNothing);
+      expect(find.byKey(const Key('no-load-cell-warning')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('configure-load-cells-button')));
+      await tester.pumpAndSettle();
+      expect(configureCalled, 1);
+      expect(find.byType(AlertDialog), findsNothing);
+
+      await tester.tap(find.byKey(const Key('display-unit-chip')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('display-unit-option-kgf'), skipOffstage: false),
+      );
+      await tester.pumpAndSettle();
+      expect(selected, [DisplayUnit.kgf]);
+      expect(find.byType(AlertDialog), findsNothing);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+    });
+
+    testWidgets('missing board constants allow Raw only', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: GraphWorkspace(
+            data: DataHub(),
+            ctrl: GraphController(),
+            unit: .raw,
+            activeChannels: const [0],
+            onUnitChanged: (_) {},
           ),
         ),
       );
@@ -476,28 +529,19 @@ void main() {
       await tester.tap(find.byKey(const Key('display-unit-chip')));
       await tester.pumpAndSettle();
 
-      final options = tester
-          .widgetList<RadioListTile<DisplayUnit>>(
-            find.byType(RadioListTile<DisplayUnit>),
-          )
-          .toList();
-      expect(
-        options.singleWhere((option) => option.value == .mV).enabled,
-        isTrue,
-      );
-      expect(
-        options.singleWhere((option) => option.value == .kgf).enabled,
-        isFalse,
-      );
-
-      final mvOption = find.widgetWithText(RadioListTile<DisplayUnit>, 'mV');
-      await tester.ensureVisible(mvOption);
-      await tester.pumpAndSettle();
-      await tester.tap(mvOption);
-      await tester.pumpAndSettle();
-      expect(selected, [DisplayUnit.mV]);
-      expect(find.byType(AlertDialog), findsNothing);
-
+      expect(find.byKey(const Key('board-unavailable-notice')), findsOneWidget);
+      expect(find.byKey(const Key('no-load-cell-warning')), findsNothing);
+      for (final unit in DisplayUnit.pickerValues) {
+        expect(
+          tester
+              .widget<ListTile>(
+                find.byKey(ValueKey('display-unit-option-${unit.name}')),
+              )
+              .enabled,
+          unit == DisplayUnit.raw,
+          reason: unit.symbol,
+        );
+      }
       await tester.pumpWidget(const SizedBox());
       await tester.pump();
     });

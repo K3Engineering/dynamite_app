@@ -511,6 +511,10 @@ class GraphWorkspace extends StatefulWidget {
   /// Persist a unit picked from the force axis's chip.
   final ValueChanged<DisplayUnit> onUnitChanged;
 
+  /// Navigate to load-cell assignment from the picker's no-cell warning (live
+  /// view only; recorded sessions freeze their calibration).
+  final VoidCallback? onConfigureLoadCells;
+
   const new({
     super.key,
     required this.data,
@@ -518,6 +522,7 @@ class GraphWorkspace extends StatefulWidget {
     required this.unit,
     required this.activeChannels,
     required this.onUnitChanged,
+    this.onConfigureLoadCells,
     this.showDerivative = false,
   });
 
@@ -537,9 +542,8 @@ class _GraphWorkspaceState extends State<GraphWorkspace>
   final AxisLabelCache _forceLabels = AxisLabelCache();
   final AxisLabelCache _derivLabels = AxisLabelCache();
 
-  /// The force painter's top tick label, also shown by the widget-based unit
-  /// chip. This carries automatic prefixes and offset notation out of the
-  /// canvas without recomputing the visible data range in the widget tree.
+  /// The force painter's resolved unit symbol (including SI prefix), shown by
+  /// [_UnitChip] without recomputing the visible data range in the widget tree.
   late final ValueNotifier<String> _axisTopLabel;
   String? _pendingAxisTopLabel;
 
@@ -732,8 +736,10 @@ class _GraphWorkspaceState extends State<GraphWorkspace>
               onPressed: () => showDisplayUnitPicker(
                 context,
                 selected: unit,
-                availability: widget.data.unitAvailability,
+                hasBoardNominals: widget.data.hasBoardNominals,
+                hasAnyLoadCell: widget.data.hasAnyLoadCell,
                 onSelected: widget.onUnitChanged,
+                onConfigureLoadCells: widget.onConfigureLoadCells,
               ),
             ),
           ),
@@ -745,8 +751,8 @@ class _GraphWorkspaceState extends State<GraphWorkspace>
   }
 }
 
-/// The force axis's top label as a button. The painter leaves that tick's text
-/// empty so the numeric value, prefix, and any offset marker appear only here.
+/// The force axis's unit label as a button, sized to fit inside
+/// [kGraphRightSpace] even for `mV/V`.
 class _UnitChip extends StatelessWidget {
   const new({required this.label, required this.onPressed});
 
@@ -758,34 +764,44 @@ class _UnitChip extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     return ValueListenableBuilder<String>(
       valueListenable: label,
-      builder: (context, label, _) => Material(
-        type: .transparency,
-        child: ActionChip(
-          key: const Key('display-unit-chip'),
-          tooltip: 'Change display unit',
-          onPressed: onPressed,
-          visualDensity: .compact,
-          backgroundColor: colors.surface,
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          labelPadding: EdgeInsets.zero,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(6),
-            side: BorderSide(color: colors.outlineVariant),
-          ),
-          label: Row(
-            mainAxisSize: .min,
-            children: [
-              Text(
-                label,
-                style: Theme.of(context).textTheme.labelMedium
-                    ?.copyWith(color: colors.onSurface, fontWeight: .w600),
+      builder: (context, label, _) => SizedBox(
+        width: kGraphRightSpace,
+        child: Material(
+          type: .transparency,
+          child: ActionChip(
+            key: const Key('display-unit-chip'),
+            tooltip: 'Change display unit',
+            onPressed: onPressed,
+            visualDensity: .compact,
+            backgroundColor: colors.surface,
+            padding: const EdgeInsets.only(left: 5, right: 2),
+            labelPadding: EdgeInsets.zero,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(6),
+              side: BorderSide(color: colors.outlineVariant),
+            ),
+            label: FittedBox(
+              fit: .scaleDown, // fallback for wider font metrics
+              child: Row(
+                mainAxisSize: .min,
+                children: [
+                  Text(
+                    label,
+                    style: Theme.of(context).textTheme.labelMedium
+                        ?.copyWith(color: colors.onSurface, fontWeight: .w600),
+                  ),
+                  // Trim the glyph's transparent side-bearings.
+                  Align(
+                    widthFactor: 0.6,
+                    child: Icon(
+                      Icons.arrow_drop_down,
+                      size: 16,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                ],
               ),
-              Icon(
-                Icons.arrow_drop_down,
-                size: 18,
-                color: colors.onSurfaceVariant,
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -2261,7 +2277,9 @@ abstract class _TimeSeriesGraphPainter extends CustomPainter {
               t.value,
               valueToY(t.value),
               labels.prepare(
-                unitLabelInOverlay && t.value == yRange.yMax ? '' : t.label,
+                t.value == yRange.yMax
+                    ? (unitLabelInOverlay ? '' : yRange.unitLabel)
+                    : t.label,
                 color: colorScheme.onSurface,
                 bold: t.bold,
               ),
@@ -2342,7 +2360,7 @@ class _ForceGraphPainter extends _TimeSeriesGraphPainter {
   @override
   final bool showXLabels;
 
-  /// Publishes the top tick's label to [_UnitChip].
+  /// Publishes the axis's resolved unit symbol to [_UnitChip].
   final ValueChanged<String> onAxisTopLabel;
 
   new(
@@ -2390,7 +2408,7 @@ class _ForceGraphPainter extends _TimeSeriesGraphPainter {
       graphSz.height,
       perSecond: series.perSecond,
     );
-    onAxisTopLabel(range.ticks.last.label);
+    onAxisTopLabel(range.unitLabel);
     return range;
   }
 

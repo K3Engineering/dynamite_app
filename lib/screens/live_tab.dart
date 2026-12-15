@@ -37,10 +37,13 @@ import 'firmware_update_screen.dart';
 // ---------------------------------------------------------------------------
 
 class LiveTab extends StatefulWidget {
-  const new({super.key, required this.onGoToDevices});
+  const new({super.key, required this.onGoToDevices, this.onGoToLoadCells});
 
   /// The idle prompt's "Connect a device" action; the shell owns the tab index.
   final VoidCallback onGoToDevices;
+
+  /// The unit picker's "Assign load cells" action on the Devices tab.
+  final VoidCallback? onGoToLoadCells;
 
   @override
   State<LiveTab> createState() => _LiveTabState();
@@ -112,7 +115,9 @@ class _LiveTabState extends State<LiveTab> {
         channelLabels: context.read<RigState>().channelTitles,
         visibleChannels: settings.activeChannels,
         // The unit the instrument is drawing, as the export's default.
-        displayUnit: settings.displayUnit.effective(hub.unitAvailability),
+        displayUnit: settings.displayUnit.effective(
+          boardHasNominals: hub.hasBoardNominals,
+        ),
       );
 
       switch (result) {
@@ -144,10 +149,13 @@ class _LiveTabState extends State<LiveTab> {
   Widget build(BuildContext context) {
     final settings = context.watch<AppSettings>();
     final hub = context.read<DataHub>();
-    // Resolve availability only on calibration edges, not on every packet.
-    context.select<DataHub, int>((h) => h.calibrationVersion);
-    final availability = hub.unitAvailability;
-    final unit = settings.displayUnit.effective(availability);
+    // Availability changes only on board-provisioning edges.
+    final hasBoardNominals = context.select<DataHub, bool>(
+      (h) => h.hasBoardNominals,
+    );
+    final unit = settings.displayUnit.effective(
+      boardHasNominals: hasBoardNominals,
+    );
     // Rebind on tare edges: the display maps bake offsets in at bind time.
     context.select<DataHub, int>((h) => h.tareVersion);
     // Narrow selects: the link manager notifies per RSSI poll.
@@ -262,6 +270,7 @@ class _LiveTabState extends State<LiveTab> {
       activeChannels: activeChannels,
       showDerivative: showDerivative,
       onUnitChanged: context.read<AppSettings>().setDisplayUnit,
+      onConfigureLoadCells: widget.onGoToLoadCells,
     );
   }
 }

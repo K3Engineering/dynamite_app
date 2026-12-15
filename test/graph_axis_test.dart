@@ -56,8 +56,9 @@ void main() {
             '50',
             '60',
             '70',
-            'kgf',
+            '80',
           ]);
+          expect(range.unitLabel, 'kgf');
           expectValues(range.minorValues, [25, 35, 45, 55, 65, 75]);
         },
       );
@@ -70,11 +71,8 @@ void main() {
             DisplayUnit.kgf,
             300,
           );
-          expect(
-            range.ticks.last.label,
-            bounds == (0.0, 0.1) ? 'gf' : 'kgf',
-            reason: '$bounds',
-          );
+          expect(range.unitLabel, bounds == (0.0, 0.1) ? 'gf' : 'kgf');
+          expect(range.ticks.last.label, isNot(range.unitLabel));
         }
       });
 
@@ -82,12 +80,14 @@ void main() {
         final range = computeYAxisRange(95, 104, DisplayUnit.kgf, 4);
 
         expectValues(range.ticks.map((t) => t.value), [0, 100, 200]);
-        expect(range.ticks.map((t) => t.label), ['0', '100', 'kgf']);
+        expect(range.ticks.map((t) => t.label), ['0', '100', '200']);
+        expect(range.unitLabel, 'kgf');
       });
 
       test('the activation threshold is inclusive at ten visible spans', () {
         final range = computeYAxisRange(100, 110, DisplayUnit.kgf, 300);
-        expect(range.ticks.last.label, 'Δkgf');
+        expect(range.ticks.last.label, '+6');
+        expect(range.unitLabel, 'kgf');
       });
     });
 
@@ -107,8 +107,9 @@ void main() {
           '-50',
           '150 kgf',
           '+50',
-          'Δgf',
+          '+100',
         ]);
+        expect(range.unitLabel, 'gf');
         expect(range.ticks[2].bold, isTrue);
         expect(range.ticks[2].major, isTrue);
         expectValues(range.minorValues, [149.925, 149.975, 150.025, 150.075]);
@@ -122,8 +123,9 @@ void main() {
           '-50',
           '-150 kgf',
           '+50',
-          'Δgf',
+          '+100',
         ]);
+        expect(range.unitLabel, 'gf');
       });
 
       test('derivative headings, deviations, and references all retain /s', () {
@@ -140,15 +142,17 @@ void main() {
           '-50',
           '150 kgf/s',
           '+50',
-          'Δgf/s',
+          '+100',
         ]);
+        expect(range.unitLabel, 'gf/s');
       });
 
       test('an exact one-kgf deviation selects kgf without cancellation', () {
         final range = computeYAxisRange(30.65, 32.35, DisplayUnit.kgf, 300);
 
         expect(range.ticks.first.label, '-0.8');
-        expect(range.ticks.last.label, 'Δkgf');
+        expect(range.ticks.last.label, '+1.0');
+        expect(range.unitLabel, 'kgf');
       });
 
       test('the central-band preference picks a low-digit reference', () {
@@ -177,7 +181,7 @@ void main() {
           '149.6 kgf',
           '+50',
           '+100',
-          'Δgf',
+          '+150',
         ]);
       });
 
@@ -186,7 +190,8 @@ void main() {
 
         expect(range.ticks[3].value, closeTo(149.6, 1e-12));
         expect(range.ticks[3].label, '149.6 kgf');
-        expect(range.ticks.last.label, 'Δgf');
+        expect(range.ticks.last.label, '+600');
+        expect(range.unitLabel, 'gf');
       });
 
       test('major lines align with round deviations on both sides', () {
@@ -226,10 +231,10 @@ void main() {
         );
       });
 
-      test('the offset reference is an interior tick, never the unit slot', () {
+      test('the offset reference is an interior tick', () {
         final range = computeYAxisRange(149.9, 150.1, DisplayUnit.kgf, 20);
 
-        expect(range.ticks.map((t) => t.label), ['-500', '150 kgf', 'Δgf']);
+        expect(range.ticks.map((t) => t.label), ['-500', '150 kgf', '+500']);
         expect(range.ticks[1].major, isTrue);
         expect(range.ticks[1].bold, isTrue);
       });
@@ -240,7 +245,8 @@ void main() {
         final range = computeYAxisRange(10, 20, DisplayUnit.kgf, 30);
 
         expectValues(range.ticks.map((t) => t.value), [0, 20]);
-        expect(range.ticks.map((t) => t.label), ['0', '20 kgf']);
+        expect(range.ticks.map((t) => t.label), ['0', '20']);
+        expect(range.unitLabel, 'kgf');
         expect(range.ticks.last.bold, isTrue);
       });
 
@@ -248,13 +254,14 @@ void main() {
         final range = computeYAxisRange(149.501, 150, DisplayUnit.kgf, 79);
 
         expectValues(range.ticks.map((t) => t.value), [149.5, 150]);
-        expect(range.ticks.map((t) => t.label), ['149.5', '150.0 kgf']);
+        expect(range.ticks.map((t) => t.label), ['149.5', '150.0']);
+        expect(range.unitLabel, 'kgf');
       });
 
       test('a tiny pane cannot round a reference to an inaccurate label', () {
         final range = computeYAxisRange(149.525, 149.575, DisplayUnit.kgf, 20);
 
-        expect(range.ticks.map((t) => t.label), ['149.5', '149.6 kgf']);
+        expect(range.ticks.map((t) => t.label), ['149.5', '149.6']);
       });
     });
   });
@@ -572,27 +579,26 @@ void main() {
   });
 
   group('DisplayUnit availability and axis scaling', () {
-    const noBoard = (boardHasNominals: false, anyChannelHasLoadCell: false);
-    const boardNoCell = (boardHasNominals: true, anyChannelHasLoadCell: false);
-    const boardAndCell = (boardHasNominals: true, anyChannelHasLoadCell: true);
-
-    test('unavailable preferences fall back to electrical units, then raw', () {
+    test('missing board constants fall back to raw; nominal boards do not', () {
       for (final unit in DisplayUnit.values) {
-        expect(unit.effective(noBoard), DisplayUnit.raw, reason: unit.symbol);
+        expect(
+          unit.effective(boardHasNominals: false),
+          DisplayUnit.raw,
+          reason: unit.symbol,
+        );
+        // Load-cell specs constrain conversion on individual channels, never
+        // which units can be selected or saved in settings.
+        expect(unit.effective(boardHasNominals: true), unit);
+        expect(unit.isAvailable(boardHasNominals: true), isTrue);
       }
-      for (final unit in [
-        DisplayUnit.kN,
-        DisplayUnit.lbf,
-        DisplayUnit.kgf,
+      expect(DisplayUnit.pickerValues, [
         DisplayUnit.n,
-      ]) {
-        expect(unit.effective(boardNoCell), DisplayUnit.mVv);
-        expect(unit.effective(boardAndCell), unit);
-        expect(unit.isAvailable(boardNoCell), isFalse);
-        expect(unit.isAvailable(boardAndCell), isTrue);
-      }
-      expect(DisplayUnit.mVv.effective(boardNoCell), DisplayUnit.mVv);
-      expect(DisplayUnit.mV.effective(boardNoCell), DisplayUnit.mV);
+        DisplayUnit.kgf,
+        DisplayUnit.lbf,
+        DisplayUnit.mVv,
+        DisplayUnit.mV,
+        DisplayUnit.raw,
+      ]);
     });
 
     test('axisRung picks the coarsest scale with magnitude at least one', () {

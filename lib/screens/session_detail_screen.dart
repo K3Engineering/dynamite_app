@@ -161,7 +161,9 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
   ) {
     final visibleChannels = session.visibleChannels;
     final channelLabels = session.channelLabels;
-    final unit = settings.displayUnit.effective(data.unitAvailability);
+    final unit = settings.displayUnit.effective(
+      boardHasNominals: data.hasBoardNominals,
+    );
 
     return SingleChildScrollView(
       child: Column(
