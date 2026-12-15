@@ -680,26 +680,27 @@ void main() {
         expect(hub.valueBucketsFor(0).sumMvV, isNull);
       });
 
-      test('unit availability reflects the board constants and the rig', () {
+      test('unit availability reflects nominal conversion and the rig', () {
         final hub = DataHub();
         const cell = LoadCellProfile(capacityKg: 200, sensitivityMvV: 2);
-        expect(hub.unitAvailability, (
-          boardHasNominals: false,
-          anyChannelHasLoadCell: false,
-        ));
+        expect(hub.hasBoardNominals, isFalse);
+        expect(hub.hasAnyLoadCell, isFalse);
+        expect(
+          DisplayUnit.kgf.effective(boardHasNominals: false),
+          DisplayUnit.raw,
+        );
 
+        // A provisioned but uncalibrated dev board converts through its
+        // nominal chain, with no load-cell fallback.
         hub.updateBoardCalibration(nominalBoard());
-        expect(hub.unitAvailability, (
-          boardHasNominals: true,
-          anyChannelHasLoadCell: false,
-        ));
+        expect(hub.hasBoardNominals, isTrue);
+        expect(
+          DisplayUnit.kgf.effective(boardHasNominals: true),
+          DisplayUnit.kgf,
+        );
 
-        // Visibility is not an input: a cell on any channel counts.
         hub.updateLoadCells([cell, null, null, null]);
-        expect(hub.unitAvailability, (
-          boardHasNominals: true,
-          anyChannelHasLoadCell: true,
-        ));
+        expect(hub.hasAnyLoadCell, isTrue);
       });
 
       test('content-equal board calibration does not bump the version', () {

@@ -29,6 +29,7 @@ class AppShell extends StatefulWidget {
 class AppShellState extends State<AppShell> {
   int _currentIndex = 0;
   StreamSubscription<AppEvent>? _eventsSub;
+  final _devicesKey = GlobalKey<DevicesTabState>();
 
   /// App-lifetime link manager for the tab-visibility poke; captured in
   /// [initState].
@@ -94,6 +95,12 @@ class AppShellState extends State<AppShell> {
   /// Jump to the Devices tab.
   void goToDevices() => switchToTab(2);
 
+  /// Jump to the Devices tab's load-cells section.
+  void goToLoadCells() {
+    switchToTab(2);
+    _devicesKey.currentState?.scrollToLoadCells();
+  }
+
   /// Tab-activation side effects, driven from here (the owner of the tab
   /// index) so the tabs themselves stay stateless:
   ///  * Devices tab visible: start the on-screen-only device-row freshness
@@ -127,9 +134,12 @@ class AppShellState extends State<AppShell> {
             child: IndexedStack(
               index: _currentIndex,
               children: [
-                LiveTab(onGoToDevices: goToDevices),
+                LiveTab(
+                  onGoToDevices: goToDevices,
+                  onGoToLoadCells: goToLoadCells,
+                ),
                 const SessionsTab(),
-                const DevicesTab(),
+                DevicesTab(key: _devicesKey),
                 const SettingsTab(),
               ],
             ),
