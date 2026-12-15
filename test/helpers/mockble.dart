@@ -116,6 +116,9 @@ class MockBlePlatform extends UniversalBlePlatform {
   /// Test spy: write properties used on either OTA characteristic, in order.
   final List<BleOutputProperty> otaWritePropertyLog = [];
 
+  /// Test spy: one entry per OTA Data write, in transfer order.
+  final List<int> otaChunkSizes = [];
+
   /// Test spy: every KVS command received, in order.
   final List<String> kvsCommandLog = [];
 
@@ -243,6 +246,7 @@ class MockBlePlatform extends UniversalBlePlatform {
     suppressOtaReplies = false;
     otaDataBytes = 0;
     otaWritePropertyLog.clear();
+    otaChunkSizes.clear();
     kvsCommandLog.clear();
     gattOpLog.clear();
     seedKvs(demoKvs);
@@ -626,6 +630,7 @@ class MockBlePlatform extends UniversalBlePlatform {
     } else if (characteristic == btChrOtaData) {
       // Chunks are consumed in the write handler; no reply.
       otaDataBytes += value.length;
+      otaChunkSizes.add(value.length);
     }
   }
 
