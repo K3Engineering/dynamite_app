@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/device_profile.dart';
 import '../models/display_unit.dart';
+import '../models/stats_table_options.dart';
 
 /// Application-wide settings, persisted via SharedPreferences.
 ///
@@ -26,12 +27,25 @@ class AppSettings extends ChangeNotifier {
     _wakelockEnabled = _prefs.getBool(_keyWakelock) ?? false;
 
     _showDebugLiveValues = _prefs.getBool(_keyDebugLiveValues) ?? false;
+
+    _statsTableLayout = StatsTableLayout.fromName(
+      _prefs.getString(_keyStatsTableLayout),
+    );
+    _channelHeaderStyle = ChannelHeaderStyle.fromName(
+      _prefs.getString(_keyChannelHeaderStyle),
+    );
+    _clipIndicatorStyle = ClipIndicatorStyle.fromName(
+      _prefs.getString(_keyClipIndicatorStyle),
+    );
   }
 
   static const String _keyUnit = 'display_unit';
   static const String _keyActiveChannels = 'active_channels';
   static const String _keyWakelock = 'wakelock_enabled';
   static const String _keyDebugLiveValues = 'debug_live_values';
+  static const String _keyStatsTableLayout = 'stats_table_layout';
+  static const String _keyChannelHeaderStyle = 'channel_header_style';
+  static const String _keyClipIndicatorStyle = 'clip_indicator_style';
 
   final SharedPreferences _prefs;
 
@@ -58,6 +72,15 @@ class AppSettings extends ChangeNotifier {
   bool _showDebugLiveValues = false;
   bool get showDebugLiveValues => _showDebugLiveValues;
 
+  StatsTableLayout _statsTableLayout = StatsTableLayout.channelsAsColumns;
+  StatsTableLayout get statsTableLayout => _statsTableLayout;
+
+  ChannelHeaderStyle _channelHeaderStyle = ChannelHeaderStyle.eyeIcons;
+  ChannelHeaderStyle get channelHeaderStyle => _channelHeaderStyle;
+
+  ClipIndicatorStyle _clipIndicatorStyle = ClipIndicatorStyle.headerIcon;
+  ClipIndicatorStyle get clipIndicatorStyle => _clipIndicatorStyle;
+
   Future<void> setDisplayUnit(DisplayUnit unit) async {
     _displayUnit = unit;
     notifyListeners();
@@ -83,5 +106,23 @@ class AppSettings extends ChangeNotifier {
     _showDebugLiveValues = enabled;
     notifyListeners();
     await _prefs.setBool(_keyDebugLiveValues, enabled);
+  }
+
+  Future<void> setStatsTableLayout(StatsTableLayout value) async {
+    _statsTableLayout = value;
+    notifyListeners();
+    await _prefs.setString(_keyStatsTableLayout, value.storageName);
+  }
+
+  Future<void> setChannelHeaderStyle(ChannelHeaderStyle value) async {
+    _channelHeaderStyle = value;
+    notifyListeners();
+    await _prefs.setString(_keyChannelHeaderStyle, value.storageName);
+  }
+
+  Future<void> setClipIndicatorStyle(ClipIndicatorStyle value) async {
+    _clipIndicatorStyle = value;
+    notifyListeners();
+    await _prefs.setString(_keyClipIndicatorStyle, value.storageName);
   }
 }
