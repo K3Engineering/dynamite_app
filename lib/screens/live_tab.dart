@@ -723,6 +723,7 @@ class ActionButtons extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Row(
         mainAxisAlignment: .spaceEvenly,
+        crossAxisAlignment: .start,
         children: [
           Row(
             mainAxisSize: .min,
@@ -757,16 +758,18 @@ class ActionButtons extends StatelessWidget {
           Row(
             mainAxisSize: .min,
             children: [
-              OutlinedButton.icon(
+              OutlinedButton(
                 onPressed: isRecording || isPaused ? null : onTare,
-                icon: const Icon(Icons.exposure_zero),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  shape: _splitLeft,
+                ),
                 // Sized to 'TARING' in all states so the split button never
                 // shifts while a tare window fills.
-                label: _FixedWidthText(
+                child: _FixedWidthText(
                   sizingTexts: const ['TARE', 'TARING'],
                   child: Text(taring ? 'TARING' : 'TARE'),
                 ),
-                style: OutlinedButton.styleFrom(shape: _splitLeft),
               ),
               const SizedBox(width: 4),
               // The tooltip carries the name for sighted users; the icon has
@@ -887,7 +890,7 @@ class _FixedWidthText extends StatelessWidget {
     }
     return SizedBox(
       width: width.ceilToDouble(),
-      child: Center(widthFactor: 1, child: child),
+      child: Center(widthFactor: 1, heightFactor: 1, child: child),
     );
   }
 }

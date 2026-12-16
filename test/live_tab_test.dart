@@ -163,6 +163,19 @@ void main() {
       expect((recordCalls, pauseCalls, tareCalls), (1, 1, 1));
     });
 
+    testWidgets('action button centers are vertically aligned', (tester) async {
+      await pumpButtons(tester);
+
+      final monitoringCenter = tester.getCenter(byIcon(Icons.pause)).dy;
+      for (final finder in [
+        byIcon(Icons.fiber_manual_record),
+        tareButton(),
+        tareOptionsButton(),
+      ]) {
+        expect(tester.getCenter(finder).dy, closeTo(monitoringCenter, 0.01));
+      }
+    });
+
     testWidgets('tare options is named on its actionable semantics node', (
       tester,
     ) async {
