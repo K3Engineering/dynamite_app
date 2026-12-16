@@ -34,6 +34,12 @@ _SOURCE_URL = (
     "Roboto%5Bwdth,wght%5D.ttf"
 )
 _SOURCE_SHA256 = "d7598e12c5dbef095ff8272cfc55da0250bd07fbdecbac8a530b9b277872a134"
+_ARROWS_SOURCE_URL = (
+    "https://raw.githubusercontent.com/google/fonts/"
+    "6183fc0d26361f6ddfd6f6b7a736e1467c6d8a43/ofl/robotoflex/"
+    "RobotoFlex%5BGRAD,XOPQ,XTRA,YOPQ,YTAS,YTDE,YTFI,YTLC,YTUC,opsz,slnt,wdth,wght%5D.ttf"
+)
+_ARROWS_SOURCE_SHA256 = "9b523f7d82593df0107173849ebb8c817471a1df4b4fb2c3cbf40cfd810c8281"
 
 # Preserve the codepoint set of the Google Fonts Latin WOFF2 formerly bundled
 # by the app, including its control-character entries.
@@ -81,6 +87,8 @@ _BASE_CODEPOINTS = {
 }
 _EXTRA_CODEPOINTS = {
     0x0394,  # Greek capital delta: offset-axis unit prefix.
+    0x2190,  # Left/right arrows: tare button symbol.
+    0x2192,
 }
 
 
@@ -91,6 +99,43 @@ def _require(condition: bool, message: str) -> None:
 
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _download(url: str, expected_sha256: str) -> bytes:
+    with urlopen(url, timeout=60) as response:
+        data = response.read()
+    _require(_sha256(data) == expected_sha256, f"source SHA-256 mismatch: {url}")
+    return data
+
+
+def _add_tare_arrows(font: TTFont) -> None:
+    # Classic Roboto has no arrows. Roboto Flex's OFL outlines match the family;
+    # freeze them at the button's weight/size inside Roboto's variable font.
+    data = _download(_ARROWS_SOURCE_URL, _ARROWS_SOURCE_SHA256)
+    arrows = TTFont(io.BytesIO(data), recalcTimestamp=False)
+    arrows = instancer.instantiateVariableFont(arrows, {"wght": 500, "opsz": 20})
+    _require(
+        arrows["head"].unitsPerEm == font["head"].unitsPerEm,
+        "Roboto and Roboto Flex units/em differ",
+    )
+    gvar = font["gvar"]  # Load before extending the glyph order.
+    glyph_order = font.getGlyphOrder()
+    cmaps = [table.cmap for table in font["cmap"].tables if table.isUnicode()]
+    for codepoint, glyph_name in ((0x2190, "arrowleft"), (0x2192, "arrowright")):
+        arrow_cmap = arrows.getBestCmap()
+        source_name = arrow_cmap.get(codepoint)
+        _require(source_name is not None, f"Roboto Flex lacks U+{codepoint:04X}")
+        _require(codepoint not in font.getBestCmap(), "arrow would replace a glyph")
+        glyph = arrows["glyf"][source_name]
+        _require(not glyph.isComposite(), "unexpected composite arrow glyph")
+        glyph.coordinates.toInt()
+        font["glyf"].glyphs[glyph_name] = glyph
+        font["hmtx"].metrics[glyph_name] = arrows["hmtx"][source_name]
+        gvar.variations[glyph_name] = []  # Static outlines at this one instance.
+        glyph_order.append(glyph_name)
+        for cmap in cmaps:
+            cmap[codepoint] = glyph_name
+    font.setGlyphOrder(glyph_order)
 
 
 def _comment_end(source: str, index: int) -> int | None:
@@ -182,11 +227,9 @@ def _source_codepoints(source: str) -> set[int]:
 
 
 def _generate() -> bytes:
-    with urlopen(_SOURCE_URL, timeout=60) as response:
-        data = response.read()
-    _require(_sha256(data) == _SOURCE_SHA256, "upstream Roboto SHA-256 mismatch")
-
-    font = TTFont(io.BytesIO(data), recalcTimestamp=False)
+    font = TTFont(
+        io.BytesIO(_download(_SOURCE_URL, _SOURCE_SHA256)), recalcTimestamp=False
+    )
     # The source font's width range is 75..100%; Google's Latin WOFF2 is at 100%.
     font = instancer.instantiateVariableFont(
         font, {"wdth": 100}, updateFontNames=True
@@ -196,6 +239,7 @@ def _generate() -> bytes:
     compiled = io.BytesIO()
     font.save(compiled)
     font = TTFont(io.BytesIO(compiled.getvalue()), recalcTimestamp=False)
+    _add_tare_arrows(font)
 
     # Keep default nameIDs (0-6) plus OFL license description (13) and URL (14).
     subsetter = subset.Subsetter(
