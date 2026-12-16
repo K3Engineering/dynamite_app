@@ -44,8 +44,45 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
   int _sampleRateHz = 1000;
 
   /// Push the sample rate parsed from the device config readback (once per
-  /// link, after the feed subscription succeeds and before streaming).
-  void setSampleRate(int hz) => _sampleRateHz = hz;
+  /// link, after the feed subscription succeeds and before streaming). A 200 ms
+  /// stats block must contain a whole number of 100-sample buckets; unsupported
+  /// low rates fail here rather than selecting a second reduction algorithm.
+  void setSampleRate(int hz) {
+    if (hz <= 0 || hz % (5 * bucketSize) != 0) {
+      throw ArgumentError.value(
+        hz,
+        'hz',
+        'sample rate must give 200 ms blocks of whole $bucketSize-sample '
+            'buckets (a positive multiple of ${5 * bucketSize})',
+      );
+    }
+    _sampleRateHz = hz;
+  }
+
+  /// Stats widgets listen here instead of the per-packet hub notifier. Fires on
+  /// a newly completed Live block, on stream/configuration changes, and on
+  /// pause transitions. Several blocks completed by one burst coalesce.
+  Listenable get statsChanges => _statsChanges;
+  final ChangeNotifier _statsChanges = ChangeNotifier();
+  int _lastStatsBlock = 0;
+
+  void _notifyStats() => _statsChanges.notifyListeners();
+
+  /// Samples in the non-overlapping, absolute-sample-grid Live averaging block.
+  int get liveMeanBlockSamples => sampleRateHz ~/ 5;
+
+  /// End of the newest complete Live block. The partial block after it is never
+  /// published, including when one batch completes several blocks.
+  int get latestCompletedLiveMeanBlockEnd =>
+      (totalSamples ~/ liveMeanBlockSamples) * liveMeanBlockSamples;
+
+  /// Whether `[start, end)` is one complete retained, gap-free Live block.
+  bool liveMeanBlockIsValid(int start, int end) =>
+      end - start == liveMeanBlockSamples &&
+      start >= oldestSample &&
+      start % liveMeanBlockSamples == 0 &&
+      end <= totalSamples &&
+      !gaps.overlaps(start, end);
 
   /// Per-channel tare offset in raw counts; null = no offset. Null is
   /// first-class, not zero counts (the board's physical zero is its dead-short
@@ -204,6 +241,7 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
     streamStartedAt = DateTime.now();
     lastDataAt = null;
     packetAnchor = null;
+    _lastStatsBlock = 0;
     _deviceClock.clear();
     gaps.clear();
     for (int i = 0; i < kAdcChannelCount; ++i) {
@@ -215,6 +253,7 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
     _latestBatchClipMask = 0;
     _tareVersion++;
     _emit(const HubCleared());
+    _notifyStats();
     notifyListeners();
   }
 
@@ -266,6 +305,7 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
     _paused = true;
     _deviceClock.clear();
     if (totalSamples > 0) addDroppedFrames(1);
+    _notifyStats();
     notifyListeners();
   }
 
@@ -273,6 +313,7 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
   void resume() {
     if (!_paused) return;
     _paused = false;
+    _notifyStats();
     notifyListeners();
   }
 
@@ -309,6 +350,7 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
       if (channel == null || channel == i) tare[i] = null;
     }
     _tareVersion++;
+    _notifyStats();
     notifyListeners();
   }
 
@@ -319,6 +361,7 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
     _cancelPendingTare();
     tare[channel] = rawValue;
     _tareVersion++;
+    _notifyStats();
     notifyListeners();
   }
 
@@ -353,6 +396,7 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
     }
     _pendingTare = null;
     _tareVersion++;
+    _notifyStats();
   }
 
   /// Append one decoded sample (one value per channel); [totalSamples] always
@@ -383,26 +427,32 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
   /// counter): append the range to [gaps] and hold each channel's last value
   /// ([_currentRaw]) in the ring buffer so the stored data stays magic-free.
   /// Injection is capped at `maxDataSz - reserve` so a long silent link can't
-  /// turn one callback into an unbounded loop or push a packet batch (gap +
+  /// turn one callback into an unbounded operation or push a packet batch (gap +
   /// [reserve] real samples) past the ring capacity; a longer loss therefore
   /// shortens the timeline by the excess. Held samples are real ring-buffer
   /// time (they advance [totalSamples]) but are NOT real readings, so they are
-  /// never accumulated into an in-progress tare average.
-  ///
-  /// TODO(perf): a full-ring gap injects up to 600k held samples (x4 channels)
-  /// synchronously inside one BLE callback, stalling the UI isolate for a
-  /// beat. If that becomes visible, fast-forward the ring and bucket state
-  /// instead of looping per sample.
+  /// never accumulated into an in-progress tare average. Repeated-value bucket
+  /// appends make the aggregate work proportional to bucket count, not loss
+  /// duration; the ring itself needs at most two contiguous writes per channel.
   @override
   void addDroppedFrames(int count, {int reserve = 0}) {
     final int toInject = math.max(0, math.min(count, maxDataSz - reserve));
-    gaps.append(totalSamples, totalSamples + toInject);
-    for (int d = 0; d < toInject; d++) {
-      for (int i = 0; i < kAdcChannelCount; ++i) {
-        _addData(_currentRaw[i], i);
+    if (toInject == 0) return;
+    final start = totalSamples;
+    final end = start + toInject;
+    gaps.append(start, end);
+    for (int ch = 0; ch < kAdcChannelCount; ++ch) {
+      final value = _currentRaw[ch];
+      final data = _rawData[ch];
+      final first = start % maxDataSz;
+      final firstCount = math.min(toInject, maxDataSz - first);
+      data.fillRange(first, first + firstCount, value);
+      if (firstCount < toInject) {
+        data.fillRange(0, toInject - firstCount, value);
       }
-      totalSamples++;
+      _ingest[ch].addRepeatedGap(start, toInject, value);
     }
+    totalSamples = end;
   }
 
   /// Copy the [count] samples at [startIdx] out of the ring with the span's gap
@@ -462,6 +512,11 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
       _pendingTare = null;
     }
     gaps.pruneBefore(totalSamples - maxDataSz); // ring-wrap hygiene
+    final statsBlock = totalSamples ~/ liveMeanBlockSamples;
+    if (statsBlock != _lastStatsBlock) {
+      _lastStatsBlock = statsBlock;
+      _notifyStats();
+    }
     notifyListeners();
   }
 
@@ -486,6 +541,7 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
       }
     }
     _calibrationVersion++;
+    _notifyStats();
     notifyListeners();
   }
 
@@ -538,6 +594,7 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
     if (listEquals(_loadCells, cells)) return;
     _loadCells = List.of(cells);
     _calibrationVersion++;
+    _notifyStats();
     notifyListeners();
   }
 
@@ -672,6 +729,12 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
     final int prev = rawAt(idx, totalSamples - 1);
     _rawData[idx][totalSamples % maxDataSz] = val;
     _ingest[idx].add(totalSamples, val, prev);
+  }
+
+  @override
+  void dispose() {
+    _statsChanges.dispose();
+    super.dispose();
   }
 }
 

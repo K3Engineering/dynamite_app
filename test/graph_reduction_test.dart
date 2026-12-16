@@ -983,6 +983,64 @@ void main() {
       });
     });
 
+    group('BucketAccumulator repeated values', () {
+      test('matches sequential adds across edges and ring wraps', () {
+        const bucketSize = 10;
+        const numBuckets = 8;
+        BucketAccumulator make() => BucketAccumulator(
+          bucketSize: bucketSize,
+          numBuckets: numBuckets,
+          mvVOf: (raw) => raw * 0.37 + 11,
+        );
+
+        final repeated = make();
+        final sequential = make();
+        for (int i = 0; i < 17; i++) {
+          repeated.add(i, i * 13 - 80);
+          sequential.add(i, i * 13 - 80);
+        }
+        int next = 17;
+        for (final (value, count) in [(-12, 37), (900, 91), (0, 1)]) {
+          repeated.addRepeated(next, count, value);
+          for (int i = 0; i < count; i++) {
+            sequential.add(next + i, value);
+          }
+          next += count;
+        }
+
+        for (int slot = 0; slot < numBuckets; slot++) {
+          expect(
+            repeated.mins[slot],
+            sequential.mins[slot],
+            reason: 'min $slot',
+          );
+          expect(
+            repeated.maxs[slot],
+            sequential.maxs[slot],
+            reason: 'max $slot',
+          );
+          expect(
+            repeated.sums[slot],
+            sequential.sums[slot],
+            reason: 'sum $slot',
+          );
+          expect(
+            repeated.series.sumMvV![slot],
+            closeTo(sequential.series.sumMvV![slot], 1e-9),
+            reason: 'mV/V sum $slot',
+          );
+        }
+        expect(repeated.samples, sequential.samples);
+        // Subsequent real samples must continue in the same slot and offset.
+        repeated.add(next, 42);
+        sequential.add(next, 42);
+        final slot = (next ~/ bucketSize) % numBuckets;
+        expect(repeated.mins[slot], sequential.mins[slot]);
+        expect(repeated.maxs[slot], sequential.maxs[slot]);
+        expect(repeated.sums[slot], sequential.sums[slot]);
+      });
+    });
+
     group('ChannelIngest extremes', () {
       test('track the ingested values and null out on reset', () {
         final ingest = ChannelIngest(

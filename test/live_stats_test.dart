@@ -1,0 +1,205 @@
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:dynamite_app/models/device_profile.dart';
+import 'package:dynamite_app/models/display_unit.dart';
+import 'package:dynamite_app/screens/live_tab.dart';
+import 'package:dynamite_app/services/app_events.dart';
+import 'package:dynamite_app/services/app_settings.dart';
+import 'package:dynamite_app/services/data_hub.dart';
+import 'package:dynamite_app/services/rig_state.dart';
+import 'package:dynamite_app/widgets/graph/graph_controller.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  Future<({DataHub hub, GraphController ctrl, Future<void> Function() unmount})>
+  pumpStats(WidgetTester tester, {required Duration Function() now}) async {
+    final prefs = await SharedPreferences.getInstance();
+    final hub = DataHub();
+    final ctrl = GraphController(minLiveSpan: 200);
+    final stats = LiveStats(
+      settings: AppSettings(prefs: prefs),
+      rig: RigState(
+        backend: () => null,
+        connectedDeviceName: () => 'Bench unit',
+        prefs: prefs,
+        events: AppEvents(),
+      ),
+      hub: hub,
+      ctrl: ctrl,
+      unit: DisplayUnit.raw,
+      now: now,
+    );
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: stats)));
+    addTearDown(ctrl.dispose);
+    return (
+      hub: hub,
+      ctrl: ctrl,
+      unmount: () => tester.pumpWidget(const SizedBox.shrink()),
+    );
+  }
+
+  void feed(DataHub hub, int value, int count) {
+    final start = hub.totalSamples;
+    final frame = Int32List(kAdcChannelCount)
+      ..fillRange(0, kAdcChannelCount, value);
+    for (int i = 0; i < count; i++) {
+      hub.addSampleFrame(frame);
+    }
+    hub.commitBatch(start);
+  }
+
+  Text liveText(WidgetTester tester, String value) =>
+      tester.widget<Text>(find.text(value).first);
+
+  Color? liveColor(WidgetTester tester, String value) =>
+      liveText(tester, value).style?.color;
+
+  testWidgets('Live is the 200 ms mean while Peak stays a window statistic', (
+    tester,
+  ) async {
+    const elapsed = Duration.zero;
+    final fixture = await pumpStats(tester, now: () => elapsed);
+    final hub = fixture.hub;
+
+    feed(hub, 0, 100);
+    await tester.pump();
+    expect(find.text('+50'), findsNothing);
+
+    feed(hub, 100, 100);
+    await tester.pump();
+    expect(liveText(tester, '+50'), isNotNull);
+    expect(find.text('+100'), findsNWidgets(4));
+
+    // The partial next block must not replace the last valid mean.
+    feed(hub, 900, 100);
+    await tester.pump();
+    expect(liveText(tester, '+50'), isNotNull);
+    expect(find.text('+900'), findsNothing);
+
+    await fixture.unmount();
+  });
+
+  testWidgets('short gap recovery never dims, and Peak remains live history', (
+    tester,
+  ) async {
+    var elapsed = Duration.zero;
+    final fixture = await pumpStats(tester, now: () => elapsed);
+    final hub = fixture.hub;
+
+    feed(hub, 100, 200);
+    await tester.pump();
+    final normalColor = liveColor(tester, '+100');
+    elapsed = const Duration(milliseconds: 200);
+    hub.addDroppedFrames(100);
+    feed(
+      hub,
+      200,
+      100,
+    ); // Invalid second block: samples 200..399 contain a gap.
+    await tester.pump();
+
+    expect(liveText(tester, '+100'), isNotNull);
+    expect(liveColor(tester, '+100'), normalColor);
+    expect(find.text('+200'), findsNWidgets(4));
+
+    elapsed = const Duration(milliseconds: 400);
+    feed(hub, 300, 200); // A clean next block arrives before the deadline.
+    await tester.pump();
+    expect(liveText(tester, '+300'), isNotNull);
+    expect(liveColor(tester, '+300'), normalColor);
+
+    await fixture.unmount();
+  });
+
+  testWidgets('invalid blocks do not renew freshness; old numbers dim once', (
+    tester,
+  ) async {
+    var elapsed = Duration.zero;
+    final fixture = await pumpStats(tester, now: () => elapsed);
+    final hub = fixture.hub;
+
+    feed(hub, 100, 200);
+    await tester.pump();
+    final normalColor = liveColor(tester, '+100');
+    for (final t in [200, 400]) {
+      elapsed = Duration(milliseconds: t);
+      hub.addDroppedFrames(100);
+      feed(hub, 200, 100);
+      await tester.pump();
+    }
+    expect(liveText(tester, '+100'), isNotNull);
+
+    elapsed = const Duration(milliseconds: 649);
+    await tester.pump(const Duration(milliseconds: 249));
+    expect(liveColor(tester, '+100'), normalColor);
+
+    elapsed = const Duration(milliseconds: 650);
+    await tester.pump(const Duration(milliseconds: 1));
+    final staleColor = Theme.of(tester.element(find.text('+100').first))
+        .colorScheme
+        .outline;
+    expect(liveColor(tester, '+100'), staleColor);
+    // A later timeout does not blank the held number.
+    await tester.pump(const Duration(seconds: 2));
+    expect(liveText(tester, '+100'), isNotNull);
+
+    await fixture.unmount();
+  });
+
+  testWidgets(
+    'configuration does not renew freshness, and pause dims at once',
+    (tester) async {
+      var elapsed = Duration.zero;
+      final fixture = await pumpStats(tester, now: () => elapsed);
+      final hub = fixture.hub;
+      feed(hub, 100, 200);
+      await tester.pump();
+      final normalColor = liveColor(tester, '+100');
+
+      hub.pause();
+      await tester.pump();
+      expect(liveColor(tester, '+100'), isNot(normalColor));
+      hub.resume();
+      await tester.pump();
+      expect(liveColor(tester, '+100'), normalColor);
+
+      elapsed = const Duration(milliseconds: 600);
+      hub.setTareOffset(
+        0,
+        25,
+      ); // New display mapping, same block and timestamp.
+      await tester.pump();
+      expect(liveText(tester, '+75'), isNotNull);
+      elapsed = const Duration(milliseconds: 650);
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(liveColor(tester, '+75'), isNot(normalColor));
+
+      await fixture.unmount();
+    },
+  );
+
+  testWidgets('a new stream drops the prior mean and cancels its deadline', (
+    tester,
+  ) async {
+    const elapsed = Duration.zero;
+    final fixture = await pumpStats(tester, now: () => elapsed);
+    final hub = fixture.hub;
+    feed(hub, 100, 200);
+    await tester.pump();
+    hub.clear();
+    await tester.pump();
+
+    expect(find.text('+100'), findsNothing);
+    expect(find.text('—'), findsNWidgets(8));
+    await tester.pump(const Duration(seconds: 1));
+
+    await fixture.unmount();
+  });
+}

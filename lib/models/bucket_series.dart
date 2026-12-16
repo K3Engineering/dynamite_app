@@ -120,6 +120,54 @@ class BucketAccumulator {
     }
   }
 
+  /// Append [count] copies of [value]. Used for held gap samples and zero
+  /// derivatives: raw aggregates match sequential [add] calls, without looping
+  /// per missing sample (the mV/V reduction groups repeated additions into one
+  /// multiplication per bucket segment).
+  void addRepeated(int sampleIndex, int count, int value) {
+    assert(sampleIndex == _samples, 'samples must be ingested sequentially');
+    if (count == 0) return;
+    assert(count > 0);
+
+    double? mv;
+    Float64List? sumsMv = _sumMvV;
+    if (sumsMv != null) {
+      mv = _mvVOf!(value);
+      if (mv == null) {
+        // Same one-way latch as [add]: a vanished board map invalidates every
+        // partially accumulated converted sum.
+        _sumMvV = null;
+        sumsMv = null;
+      }
+    }
+
+    int remaining = count;
+    while (remaining > 0) {
+      final slot = _slot;
+      final n = math.min(bucketSize - _offset, remaining);
+      if (_offset == 0) {
+        mins[slot] = value;
+        maxs[slot] = value;
+        sums[slot] = value * n;
+        if (sumsMv != null) sumsMv[slot] = mv! * n;
+      } else {
+        if (value < mins[slot]) mins[slot] = value;
+        if (value > maxs[slot]) maxs[slot] = value;
+        sums[slot] += value * n;
+        if (sumsMv != null) sumsMv[slot] += mv! * n;
+      }
+
+      _samples += n;
+      _offset += n;
+      remaining -= n;
+      if (_offset == bucketSize) {
+        _offset = 0;
+        _slot++;
+        if (_slot == mins.length) _slot = 0;
+      }
+    }
+  }
+
   /// Stop serving mV/V sums (see the class doc). Re-armed only by [reset]:
   /// a new stream aggregates from scratch under the then-current map.
   void disarmMvV() => _sumMvV = null;
@@ -195,6 +243,21 @@ class ChannelIngest({
       if (value < _min) _min = value;
       if (value > _max) _max = value;
     }
+  }
+
+  /// Append held samples from one gap. Their value contributes to the value
+  /// series, while every difference inside the gap is zero (the gap-exit
+  /// difference remains for the next real sample's [ingestDiff] rule).
+  void addRepeatedGap(int sampleIndex, int count, int value) {
+    if (count == 0) return;
+    if (valueBuckets.samples == 0) {
+      _min = _max = value;
+    } else {
+      if (value < _min) _min = value;
+      if (value > _max) _max = value;
+    }
+    valueBuckets.addRepeated(sampleIndex, count, value);
+    diffBuckets.addRepeated(sampleIndex, count, 0);
   }
 
   /// Whole-ingest (min, max) of the raw values, null before the first

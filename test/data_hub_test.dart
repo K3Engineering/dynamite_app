@@ -312,6 +312,139 @@ void main() {
       });
     });
 
+    group('Live mean blocks', () {
+      test('only rates whose 200 ms block is bucket-aligned are accepted', () {
+        expect(() => DataHub().setSampleRate(250), throwsArgumentError);
+        expect(() => DataHub().setSampleRate(0), throwsArgumentError);
+        for (final hz in [500, 1000, 2000, 64000]) {
+          final hub = DataHub()..setSampleRate(hz);
+          expect(hub.liveMeanBlockSamples, hz ~/ 5);
+          expect(hub.liveMeanBlockSamples % DataHub.bucketSize, 0);
+        }
+      });
+
+      test('stats publish at block boundaries, not packets', () {
+        final hub = DataHub();
+        var publications = 0;
+        hub.statsChanges.addListener(() => publications++);
+
+        for (int packet = 0; packet < 10; packet++) {
+          final start = hub.totalSamples;
+          feed(hub, frameOf(20), 20);
+          hub.commitBatch(start);
+        }
+        expect(publications, 1);
+        expect(hub.latestCompletedLiveMeanBlockEnd, 200);
+
+        final start = hub.totalSamples;
+        feed(hub, frameOf(30), 20);
+        hub.commitBatch(start);
+        expect(publications, 1, reason: 'The next block is still partial');
+      });
+
+      test(
+        'a multi-block burst publishes once and exposes only the newest',
+        () {
+          final hub = DataHub();
+          var publications = 0;
+          hub.statsChanges.addListener(() => publications++);
+          final frame = Int32List(channels);
+          for (int i = 0; i < 600; i++) {
+            frame.fillRange(0, channels, i);
+            hub.addSampleFrame(frame);
+          }
+          hub.commitBatch(0);
+
+          expect(publications, 1);
+          expect(hub.latestCompletedLiveMeanBlockEnd, 600);
+          expect(hub.windowedAlignedMeans(0, 400, 600).raw, 499.5);
+        },
+      );
+
+      test(
+        '64 ksps resolves one complete 128-bucket block per publication',
+        () {
+          final hub = DataHub()..setSampleRate(64000);
+          var publications = 0;
+          hub.statsChanges.addListener(() => publications++);
+          final frame = Int32List(channels);
+          final count = hub.liveMeanBlockSamples;
+          for (int i = 0; i < count; i++) {
+            frame.fillRange(0, channels, i);
+            hub.addSampleFrame(frame);
+          }
+          hub.commitBatch(0);
+
+          expect(count, 12800);
+          expect(publications, 1);
+          expect(hub.latestCompletedLiveMeanBlockEnd, count);
+          expect(hub.windowedAlignedMeans(0, 0, count).raw, (count - 1) / 2);
+        },
+      );
+
+      test(
+        'a block is invalid when partial, missing, or no longer retained',
+        () {
+          final hub = DataHub();
+          expect(hub.liveMeanBlockIsValid(0, 200), isFalse);
+          feed(hub, frameOf(100), 190);
+          expect(hub.latestCompletedLiveMeanBlockEnd, 0);
+          expect(hub.liveMeanBlockIsValid(0, 200), isFalse);
+
+          feed(hub, frameOf(100), 10);
+          expect(hub.liveMeanBlockIsValid(0, 200), isTrue);
+          hub.addDroppedFrames(100);
+          feed(hub, frameOf(200), 100);
+          expect(hub.liveMeanBlockIsValid(200, 400), isFalse);
+
+          hub.addDroppedFrames(DataHub.maxDataSz);
+          expect(
+            hub.liveMeanBlockIsValid(
+              hub.latestCompletedLiveMeanBlockEnd - 200,
+              hub.latestCompletedLiveMeanBlockEnd,
+            ),
+            isFalse,
+          );
+        },
+      );
+
+      test('raw means are exact and armed board sums supply mV/V means', () {
+        final hub = DataHub()..updateBoardCalibration(nominalBoard());
+        // The app reads calibration before the new-stream clear, which arms
+        // converted bucket sums under the map that the stream will use.
+        hub.clear();
+        final frame = Int32List(channels);
+        for (int i = 0; i < 200; i++) {
+          frame.fillRange(0, channels, i);
+          hub.addSampleFrame(frame);
+        }
+        final mean = hub.windowedAlignedMeans(0, 0, 200);
+        expect(mean.raw, 99.5);
+        expect(mean.mvV, isNotNull);
+        expect(
+          mean.mvV,
+          closeTo(hub.calibrationFor(0).board!.mvVFromRaw(99.5), 1e-12),
+        );
+      });
+
+      test(
+        'configuration and pause transitions invalidate stats explicitly',
+        () {
+          final hub = DataHub();
+          var publications = 0;
+          hub.statsChanges.addListener(() => publications++);
+          hub.setTareOffset(0, 10);
+          expect(publications, 1);
+          hub.pause();
+          expect(publications, 2);
+          hub.resume();
+          expect(publications, 3);
+          hub.clear();
+          expect(publications, 4);
+        },
+      );
+    });
+
     group('lastDataAt', () {
       test('commitBatch stamps the wall clock; clear resets it', () {
         final hub = DataHub();
@@ -479,9 +612,9 @@ void main() {
       });
 
       test('the window is one second of the configured rate', () {
-        final hub = DataHub()..setSampleRate(100);
+        final hub = DataHub()..setSampleRate(500);
         hub.requestTare();
-        feed(hub, frameOf(500), 99);
+        feed(hub, frameOf(500), 499);
         expect(hub.taring, isTrue);
         expect(hub.tare[0], isNull);
         feed(hub, frameOf(500), 1);
@@ -953,6 +1086,19 @@ void main() {
         expect(g.rangesIn(20, 30).toList(), isEmpty);
         expect(g.rangesIn(0, 5).toList(), isEmpty);
         expect(g.rangesIn(40, 100).toList(), isEmpty);
+      });
+
+      test('overlaps honors half-open ranges around every gap edge', () {
+        final g = GapList()
+          ..append(10, 20)
+          ..append(30, 40);
+        for (final range in [(0, 10), (20, 30), (40, 50), (25, 25)]) {
+          expect(g.overlaps(range.$1, range.$2), isFalse, reason: '$range');
+        }
+        for (final range in [(0, 11), (10, 20), (19, 30), (35, 35 + 1)]) {
+          expect(g.overlaps(range.$1, range.$2), isTrue, reason: '$range');
+        }
+        expect(() => g.overlaps(2, 1), throwsArgumentError);
       });
 
       test('pruneBefore drops and clamps ranges', () {

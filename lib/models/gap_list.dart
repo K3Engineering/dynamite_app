@@ -12,10 +12,8 @@ class GapList {
 
   bool get isEmpty => _bounds.isEmpty;
 
-  bool contains(int i) {
-    if (_bounds.isEmpty) return false; // common zero-gap fast path
-    // Binary search for the last bound <= i; i is inside a gap iff that bound
-    // is a range start (even index).
+  /// Insertion point after every bound <= [i]. Odd means [i] is inside a range.
+  int _boundInsertionPoint(int i) {
     int lo = 0, hi = _bounds.length;
     while (lo < hi) {
       final mid = (lo + hi) >> 1;
@@ -25,7 +23,23 @@ class GapList {
         hi = mid;
       }
     }
-    return lo.isOdd; // odd insertion point => last bound <= i was a start
+    return lo;
+  }
+
+  bool contains(int i) {
+    if (_bounds.isEmpty) return false; // common zero-gap fast path
+    return _boundInsertionPoint(i).isOdd;
+  }
+
+  /// Whether any missing sample lies in `[start, end)`. Unlike [rangesIn], this
+  /// starts at the overlapping range rather than at the oldest retained gap.
+  bool overlaps(int start, int end) {
+    if (end < start) {
+      throw ArgumentError.value(end, 'end', 'must not precede start');
+    }
+    if (start == end || _bounds.isEmpty) return false;
+    final next = _boundInsertionPoint(start);
+    return next.isOdd || (next < _bounds.length && _bounds[next] < end);
   }
 
   /// The gap ranges overlapping `[start, end)`, clamped to it.
