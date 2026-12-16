@@ -163,6 +163,21 @@ void main() {
       expect((recordCalls, pauseCalls, tareCalls), (1, 1, 1));
     });
 
+    testWidgets('touch long-press on TARE shows help without taring', (
+      tester,
+    ) async {
+      var tareCalls = 0;
+      await pumpButtons(tester, onTare: () => tareCalls++);
+
+      await tester.longPress(tareButton());
+      await tester.pump();
+      expect(tareCalls, 0);
+      expect(find.text('Tare all channels'), findsOneWidget);
+
+      await tester.tap(tareButton());
+      expect(tareCalls, 1);
+    });
+
     testWidgets('action button centers are vertically aligned', (tester) async {
       await pumpButtons(tester);
 

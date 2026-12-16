@@ -758,17 +758,21 @@ class ActionButtons extends StatelessWidget {
           Row(
             mainAxisSize: .min,
             children: [
-              OutlinedButton(
-                onPressed: isRecording || isPaused ? null : onTare,
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  shape: _splitLeft,
-                ),
-                // Sized to 'TARING' in all states so the split button never
-                // shifts while a tare window fills.
-                child: _FixedWidthText(
-                  sizingTexts: const ['TARE', 'TARING'],
-                  child: Text(taring ? 'TARING' : 'TARE'),
+              Tooltip(
+                message: 'Tare all channels',
+                excludeFromSemantics: true,
+                child: OutlinedButton(
+                  onPressed: isRecording || isPaused ? null : onTare,
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    shape: _splitLeft,
+                  ),
+                  // Sized to 'TARING' in all states so the split button never
+                  // shifts while a tare window fills.
+                  child: _FixedWidthText(
+                    sizingTexts: const ['TARE', 'TARING'],
+                    child: Text(taring ? 'TARING' : 'TARE'),
+                  ),
                 ),
               ),
               const SizedBox(width: 4),

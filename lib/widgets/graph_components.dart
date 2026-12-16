@@ -754,19 +754,26 @@ class _LiveButton extends StatelessWidget {
         return Positioned(
           right: 64,
           top: 8,
-          child: FilledButton.icon(
-            onPressed: () => ctrl.goLive(
-              span: end - start,
-              totalSamples: data.totalSamples,
-              oldestSample: data.oldestSample,
-              generation: data.dataGeneration,
-            ),
-            icon: const Icon(Icons.fast_forward, size: 16),
-            label: const Text('LIVE'),
-            style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              minimumSize: Size.zero,
-              tapTargetSize: .shrinkWrap,
+          child: Tooltip(
+            message: 'Return to live data',
+            excludeFromSemantics: true,
+            child: FilledButton.icon(
+              onPressed: () => ctrl.goLive(
+                span: end - start,
+                totalSamples: data.totalSamples,
+                oldestSample: data.oldestSample,
+                generation: data.dataGeneration,
+              ),
+              icon: const Icon(Icons.fast_forward, size: 16),
+              label: const Text('LIVE'),
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 4,
+                ),
+                minimumSize: Size.zero,
+                tapTargetSize: .shrinkWrap,
+              ),
             ),
           ),
         );
