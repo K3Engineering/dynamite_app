@@ -560,9 +560,10 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
   );
 
   @override
-  UnitAvailability get unitAvailability => resolveUnitAvailability([
-    for (int ch = 0; ch < kAdcChannelCount; ch++) calibrationFor(ch),
-  ]);
+  bool get hasBoardNominals => _boardCalibration is ProvisionedBoardCalibration;
+
+  @override
+  bool get hasAnyLoadCell => _loadCells.any((cell) => cell != null);
 
   @override
   int get calibrationVersion => _calibrationVersion;

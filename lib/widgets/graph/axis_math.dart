@@ -34,12 +34,13 @@ String formatAxisTick(double sec, int decimals) {
 /// [label] is the text the painter renders at that tick's screen position.
 typedef YAxisTick = ({double value, String label, bool major, bool bold});
 
-/// The Y-axis mapping and the labels to draw on it. [YAxisTick.value] is always in
-/// absolute display units; the painter never has to translate between an
-/// offset tick coordinate and a data coordinate.
+/// The Y-axis mapping, its unit label, and the tick labels to draw on it.
+/// [YAxisTick.value] is always in absolute display units; the painter never
+/// has to translate between an offset tick coordinate and a data coordinate.
 typedef YAxisRange = ({
   double yMin,
   double yMax,
+  String unitLabel,
   List<YAxisTick> ticks,
   List<double> minorValues,
 });
@@ -105,8 +106,8 @@ int? _referenceTick(int kMin, int kMax, double tickDelta) {
 ///
 /// Offset mode only relabels this same grid: [YAxisTick.value] remains the
 /// absolute sample value while its label is a deviation from the chosen
-/// interior reference tick. On a normal axis the top slot carries the unit;
-/// when only one interval fits, it keeps the upper bound in that label.
+/// interior reference tick. [YAxisRange.unitLabel] carries the axis unit
+/// separately from [YAxisRange.ticks].
 YAxisRange computeYAxisRange(
   double dataMin,
   double dataMax,
@@ -152,22 +153,15 @@ YAxisRange computeYAxisRange(
     return '$compact ${referenceRung.symbol}$rate';
   }
 
-  final topValue = (kMax * tickDelta / rung.factor).toStringAsFixed(decimals);
-  final topUnit = '${reference == null ? '' : 'Δ'}${rung.symbol}$rate';
-  final topLabel = reference == null && kMax - kMin == 1
-      ? '$topValue $topUnit'
-      : topUnit;
-
   return (
     yMin: kMin * tickDelta,
     yMax: kMax * tickDelta,
+    unitLabel: '${rung.symbol}$rate',
     ticks: [
       for (var k = kMin; k <= kMax; k++)
         (
           value: k * tickDelta,
-          label: k == kMax
-              ? topLabel
-              : k == referenceTick
+          label: k == referenceTick
               ? referenceLabel()
               : referenceTick == null
               ? fixed(k * tickDelta / rung.factor, decimals)
