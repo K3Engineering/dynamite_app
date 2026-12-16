@@ -36,13 +36,18 @@ class GraphViewControls extends StatelessWidget {
       ),
       child: Row(
         children: [
-          FilterChip(
-            label: const Text('dF/dt'),
-            selected: showDerivative,
-            onSelected: (_) => onToggleDerivative(),
-            visualDensity: .compact,
-            labelStyle: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: showDerivative ? cs.onSecondaryContainer : null,
+          Tooltip(
+            message:
+                '${showDerivative ? 'Hide' : 'Show'} dF/dt statistics and graph',
+            excludeFromSemantics: true,
+            child: FilterChip(
+              label: const Text('dF/dt'),
+              selected: showDerivative,
+              onSelected: (_) => onToggleDerivative(),
+              visualDensity: .compact,
+              labelStyle: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: showDerivative ? cs.onSecondaryContainer : null,
+              ),
             ),
           ),
           const Spacer(),
