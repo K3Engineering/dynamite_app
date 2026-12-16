@@ -31,11 +31,29 @@ class DevicesTab extends StatefulWidget {
   const new({super.key});
 
   @override
-  State<DevicesTab> createState() => _DevicesTabState();
+  State<DevicesTab> createState() => DevicesTabState();
 }
 
-class _DevicesTabState extends State<DevicesTab> {
+class DevicesTabState extends State<DevicesTab> {
   final _scrollController = ScrollController();
+  final _loadCellsKey = GlobalKey();
+
+  /// Scroll the tab's list down to the load-cells section once laid out.
+  void scrollToLoadCells() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      final target = _loadCellsKey.currentContext;
+      if (target != null) {
+        Scrollable.ensureVisible(
+          target,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOutCubic,
+        );
+      } else {
+        _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -231,7 +249,10 @@ class _DevicesTabState extends State<DevicesTab> {
                 ),
               const SizedBox(height: 16),
 
-              const SectionHeader('Load cells'),
+              KeyedSubtree(
+                key: _loadCellsKey,
+                child: const SectionHeader('Load cells'),
+              ),
               const SizedBox(height: 8),
               Card(
                 child: ListTile(

@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart';
 import 'bucket_series.dart';
 import 'channel_calibration.dart';
 import 'channel_converter.dart';
-import 'display_unit.dart';
 import 'gap_list.dart';
 
 /// Raw sample storage behind the graph components. [rawAt] is the only
@@ -113,9 +112,12 @@ abstract interface class GraphDataSource implements SampleStorage {
   /// conversion goes through [converterFor].
   ChannelCalibration calibrationFor(int channelIndex);
 
-  /// Which units this calibration converts right now (see
-  /// `resolveUnitAvailability`). A property of the source, not the view.
-  UnitAvailability get unitAvailability;
+  /// Whether the board's analog-chain constants are resolved (calibrated or
+  /// nominal). Board data is board-uniform across channels.
+  bool get hasBoardNominals;
+
+  /// Whether any channel on this source has load-cell specs assigned.
+  bool get hasAnyLoadCell;
 
   /// The channel's calibration bound to its current tare offset.
   ChannelConverter converterFor(int channelIndex);
