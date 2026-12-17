@@ -37,6 +37,7 @@ void main() {
         events: AppEvents(),
       ),
       hub: hub,
+      channelIds: [for (int i = 0; i < kAdcChannelCount; i++) i],
       ctrl: ctrl,
       unit: DisplayUnit.raw,
       showDerivative: showDerivative,
