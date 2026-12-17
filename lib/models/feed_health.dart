@@ -23,8 +23,8 @@ enum FeedHealth {
   /// No decodable packet ever, and nothing at all is arriving.
   silent;
 
-  /// Nothing decodable is arriving; the live UI grays out and recording refuses
-  /// to start.
+  /// Nothing decodable is arriving; the status readout grays out and recording
+  /// refuses to start.
   bool get noDataFlowing =>
       this == FeedHealth.stopped ||
       this == FeedHealth.blocked ||

@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -144,10 +143,10 @@ class _LiveTabState extends State<LiveTab> {
   @override
   Widget build(BuildContext context) {
     final settings = context.watch<AppSettings>();
-    // Availability changes only on calibration edges, so this select is cheap.
-    final availability = context.select<DataHub, UnitAvailability>(
-      (h) => h.unitAvailability,
-    );
+    final hub = context.read<DataHub>();
+    // Resolve availability only on calibration edges, not on every packet.
+    context.select<DataHub, int>((h) => h.calibrationVersion);
+    final availability = hub.unitAvailability;
     final unit = settings.displayUnit.effective(availability);
     // Rebind on tare edges: the display maps bake offsets in at bind time.
     context.select<DataHub, int>((h) => h.tareVersion);
@@ -162,8 +161,6 @@ class _LiveTabState extends State<LiveTab> {
     final recording = context.watch<RecordingController>();
     final paused = context.select<DataHub, bool>((h) => h.paused);
     final rig = context.watch<RigState>();
-    // read (not watch): LiveStats/graph subscribe to the hub themselves.
-    final hub = context.read<DataHub>();
     final invalidBoardDetail = context.select<DataHub, String?>(
       (h) => switch (h.boardCalibration) {
         InvalidBoardCalibration(:final detail) => detail,
@@ -203,7 +200,6 @@ class _LiveTabState extends State<LiveTab> {
                       ctrl: _graphCtrl,
                       unit: unit,
                       showDerivative: showDerivative,
-                      healthListenable: healthListenable,
                     ),
                     Expanded(
                       child: _buildGraphArea(
@@ -453,7 +449,7 @@ class _ConnectedRssiIndicator extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 @visibleForTesting
-class LiveStats extends StatelessWidget {
+class LiveStats extends StatefulWidget {
   final AppSettings settings;
   final RigState rig;
   final DataHub hub;
@@ -465,10 +461,6 @@ class LiveStats extends StatelessWidget {
   final DisplayUnit unit;
   final bool showDerivative;
 
-  /// The feed-health classification; when nothing decodable arrives, values
-  /// gray out like a gap.
-  final ValueListenable<FeedHealth?> healthListenable;
-
   const new({
     super.key,
     required this.settings,
@@ -477,113 +469,172 @@ class LiveStats extends StatelessWidget {
     required this.ctrl,
     required this.unit,
     this.showDerivative = false,
-    required this.healthListenable,
   });
 
   @override
+  State<LiveStats> createState() => _LiveStatsState();
+}
+
+class _LiveStatsState extends State<LiveStats> {
+  static const _staleAfter = Duration(milliseconds: 650);
+
+  Timer? _staleTimer;
+  bool _stale = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.hub.statsChanges.addListener(_onStatsChanged);
+    widget.ctrl.addListener(_onViewChanged);
+    _updateStaleness();
+  }
+
+  @override
+  void didUpdateWidget(LiveStats oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final hubChanged = oldWidget.hub != widget.hub;
+    if (hubChanged) {
+      oldWidget.hub.statsChanges.removeListener(_onStatsChanged);
+      widget.hub.statsChanges.addListener(_onStatsChanged);
+    }
+    if (oldWidget.ctrl != widget.ctrl) {
+      oldWidget.ctrl.removeListener(_onViewChanged);
+      widget.ctrl.addListener(_onViewChanged);
+    }
+    if (hubChanged) _updateStaleness();
+  }
+
+  @override
+  void dispose() {
+    widget.hub.statsChanges.removeListener(_onStatsChanged);
+    widget.ctrl.removeListener(_onViewChanged);
+    _staleTimer?.cancel();
+    super.dispose();
+  }
+
+  void _onStatsChanged() => setState(_updateStaleness);
+  void _onViewChanged() => setState(() {});
+
+  void _updateStaleness() {
+    _staleTimer?.cancel();
+    _staleTimer = null;
+    if (widget.hub.paused) {
+      _stale = true;
+      return;
+    }
+
+    final remaining = _staleAfter - widget.hub.liveStatsAge;
+    if (remaining <= Duration.zero) {
+      _stale = true;
+      return;
+    }
+
+    _stale = false;
+    _staleTimer = Timer(remaining, () {
+      if (mounted) setState(() => _stale = true);
+    });
+  }
+
+  double? _liveValue(int channel) {
+    final mean = widget.hub.liveRawMeans?[channel];
+    if (mean == null) return null;
+    return widget.hub.converterFor(channel).net(widget.unit, mean);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<FeedHealth?>(
-      valueListenable: healthListenable,
-      builder: (context, health, _) => ListenableBuilder(
-        listenable: Listenable.merge([hub, ctrl]),
-        builder: (context, _) {
-          // A live gap or no data flowing grays values out as stale.
-          final stale = hub.liveEdgeIsGap || (health?.noDataFlowing ?? false);
+    final hub = widget.hub;
+    final ctrl = widget.ctrl;
+    final settings = widget.settings;
+    final rig = widget.rig;
+    final unit = widget.unit;
+    final clipped = [
+      for (int i = 0; i < kAdcChannelCount; i++) hub.statsClipped(i),
+    ];
+    final (viewStart, viewEnd) = ctrl.effectiveRange(
+      hub.totalSamples,
+      hub.oldestSample,
+      generation: hub.dataGeneration,
+    );
 
-          // TODO: we look at latest packet. Ideally, we'd look at all packets since last frame
-          final clipped = [
+    return Column(
+      children: [
+        ChannelStatsTable(
+          labels: rig.channelTitles,
+          activeChannels: settings.activeChannels,
+          unassignedChannels: [
             for (int i = 0; i < kAdcChannelCount; i++)
-              hub.latestBatchClipped(i),
-          ];
-
-          final (viewStart, viewEnd) = ctrl.effectiveRange(
-            hub.totalSamples,
-            hub.oldestSample,
-            generation: hub.dataGeneration,
-          );
-
-          return Column(
-            children: [
-              ChannelStatsTable(
-                labels: rig.channelTitles,
-                activeChannels: settings.activeChannels,
-                unassignedChannels: [
+              unit.isForce && hub.calibrationFor(i).loadCell == null,
+          ],
+          onToggleChannel: (i) =>
+              settings.setChannelActive(i, !settings.activeChannels[i]),
+          unit: unit,
+          clipped: clipped,
+          rows: [
+            ChannelStatsRow(
+              label: 'Live',
+              values: [
+                for (int i = 0; i < kAdcChannelCount; i++) _liveValue(i),
+              ],
+              emphasized: true,
+              stale: _stale,
+            ),
+            ChannelStatsRow(
+              label: 'Peak',
+              values: [
+                for (int i = 0; i < kAdcChannelCount; i++)
+                  hub.peakValue(i, unit, start: viewStart, end: viewEnd),
+              ],
+            ),
+            if (settings.showDebugLiveValues) ...[
+              ChannelStatsRow(
+                label: 'AC RMS (4 s)',
+                // Sigma about the trailing 4-second mean, in raw space,
+                // through the diff map. A real load step in the window
+                // reads as noise: a wiggle meter, not a spec.
+                values: [
                   for (int i = 0; i < kAdcChannelCount; i++)
-                    unit.isForce && hub.calibrationFor(i).loadCell == null,
+                    switch (hub.windowedStdDev(
+                      i,
+                      hub.totalSamples - 4 * hub.sampleRateHz,
+                      hub.totalSamples,
+                    )) {
+                      final sigma? =>
+                        hub.converterFor(i).diffMap(unit)?.call(sigma),
+                      null => null,
+                    },
                 ],
-                onToggleChannel: (i) =>
-                    settings.setChannelActive(i, !settings.activeChannels[i]),
-                unit: unit,
-                clipped: clipped,
-                rows: [
-                  ChannelStatsRow(
-                    label: 'Live',
-                    values: [
-                      for (int i = 0; i < kAdcChannelCount; i++)
-                        hub.currentValue(i, unit),
-                    ],
-                    emphasized: true,
-                    stale: stale,
-                  ),
-                  ChannelStatsRow(
-                    label: 'Peak',
-                    values: [
-                      for (int i = 0; i < kAdcChannelCount; i++)
-                        hub.peakValue(i, unit, start: viewStart, end: viewEnd),
-                    ],
-                  ),
-                  if (settings.showDebugLiveValues) ...[
-                    ChannelStatsRow(
-                      label: 'AC RMS (4 s)',
-                      // Sigma about the trailing 4-second mean, in raw space,
-                      // through the diff map. A real load step in the window
-                      // reads as noise: a wiggle meter, not a spec.
-                      values: [
-                        for (int i = 0; i < kAdcChannelCount; i++)
-                          switch (hub.windowedStdDev(
-                            i,
-                            hub.totalSamples - 4 * hub.sampleRateHz,
-                            hub.totalSamples,
-                          )) {
-                            final sigma? =>
-                              hub.converterFor(i).diffMap(unit)?.call(sigma),
-                            null => null,
-                          },
-                      ],
-                      stale: stale,
-                    ),
-                  ],
-                  if (showDerivative)
-                    ChannelStatsRow(
-                      label: 'dF/dt',
-                      values: [
-                        for (int i = 0; i < kAdcChannelCount; i++)
-                          hub.currentDerivative(i, unit),
-                      ],
-                      stale: stale,
-                    ),
-                ],
+                stale: _stale,
               ),
-              // Say why converted units show '—', once.
-              if (switch (hub.boardCalibration) {
-                    UnprovisionedBoardCalibration() =>
-                      'no board data — unit not provisioned',
-                    InvalidBoardCalibration() => 'board data invalid',
-                    _ => null,
-                  }
-                  case final notice?)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 4),
-                  child: Text(
-                    '— $notice — raw counts only',
-                    style: Theme.of(context).textTheme.labelSmall
-                        ?.copyWith(color: Theme.of(context).colorScheme.error),
-                  ),
-                ),
             ],
-          );
-        },
-      ),
+            if (widget.showDerivative)
+              ChannelStatsRow(
+                label: 'dF/dt',
+                values: [
+                  for (int i = 0; i < kAdcChannelCount; i++)
+                    hub.currentDerivative(i, unit),
+                ],
+                stale: _stale,
+              ),
+          ],
+        ),
+        // Say why converted units show '—', once.
+        if (switch (hub.boardCalibration) {
+              UnprovisionedBoardCalibration() =>
+                'no board data — unit not provisioned',
+              InvalidBoardCalibration() => 'board data invalid',
+              _ => null,
+            }
+            case final notice?)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text(
+              '— $notice — raw counts only',
+              style: Theme.of(context).textTheme.labelSmall
+                  ?.copyWith(color: Theme.of(context).colorScheme.error),
+            ),
+          ),
+      ],
     );
   }
 }
