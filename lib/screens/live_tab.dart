@@ -7,7 +7,6 @@ import 'package:provider/provider.dart';
 
 import '../services/app_settings.dart';
 import '../models/board_calibration.dart';
-import '../models/channel_limits.dart';
 import '../models/display_unit.dart';
 
 import '../models/bt_scan.dart';
@@ -491,10 +490,10 @@ class LiveStats extends StatelessWidget {
           // A live gap or no data flowing grays values out as stale.
           final stale = hub.liveEdgeIsGap || (health?.noDataFlowing ?? false);
 
-          final hasData = hub.totalSamples > 0;
+          // TODO: we look at latest packet. Ideally, we'd look at all packets since last frame
           final clipped = [
             for (int i = 0; i < kAdcChannelCount; i++)
-              hasData && ChannelLimits.isClipped(hub.currentRawFor(i)),
+              hub.latestBatchClipped(i),
           ];
 
           final (viewStart, viewEnd) = ctrl.effectiveRange(
