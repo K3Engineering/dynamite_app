@@ -773,6 +773,7 @@ void main() {
     group('calibration', () {
       test('force units are unavailable until a load cell is assigned', () {
         final hub = DataHub()..updateBoardCalibration(nominalBoard());
+        expect(hub.currentDerivative(0, DisplayUnit.kgf), isNull);
         feed(hub, frameOf(1000), 5);
 
         expect(convertedCurrent(hub, 0, DisplayUnit.kgf), isNull);

@@ -2354,6 +2354,7 @@ class _DerivativeGraphPainter extends _TimeSeriesGraphPainter {
     sampleAt: _sampleAt(channel),
     buckets: _data.diffBucketsFor(channel.channel),
     rawToDisplay: _diffDisplayFor(channel),
+    diffGaps: _data.gaps,
   );
 
   @override

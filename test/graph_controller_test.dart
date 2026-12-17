@@ -847,6 +847,7 @@ void main() {
                 ctrl: ctrl,
                 unit: .raw,
                 activeChannels: const [0],
+                showDerivative: true,
               ),
             ),
           ),
