@@ -14,6 +14,7 @@ import 'services/app_events.dart';
 import 'services/ble_link_manager.dart';
 import 'services/data_hub.dart';
 import 'services/demo_device.dart';
+import 'services/derived_channels.dart';
 import 'services/feed_health_tracker.dart';
 import 'services/firmware_catalog.dart';
 import 'services/firmware_update_service.dart';
@@ -61,6 +62,12 @@ void main() async {
   );
 
   final dataHub = DataHub();
+  // The rig's math-channel profile (plate sum/axes/error, or none — see
+  // `derived_channel.dart`), pushed on every config change.
+  dataHub.updateMathProfile(DerivedChannels.instance.profile);
+  DerivedChannels.instance.addListener(
+    () => dataHub.updateMathProfile(DerivedChannels.instance.profile),
+  );
   final decoder = AdcPacketDecoder(dataHub, isPaused: () => dataHub.paused);
   late final BleLinkManager linkManager;
   late final RigState rigState;
