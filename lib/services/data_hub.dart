@@ -732,6 +732,8 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
   /// immediately before it, so the pause marker does not replace it with zero.
   double? currentDerivative(int adcChannel, DisplayUnit unit) {
     _checkChannel(adcChannel);
+    final conv = converterFor(adcChannel).netMap(unit);
+    if (conv == null) return null;
     if (totalSamples < 2) return 0;
 
     var j = totalSamples - 1;
@@ -741,9 +743,6 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
     // A held value on either side would fabricate a flat or spiking
     // derivative; report 0 when no retained real difference precedes the gap.
     if (j <= oldestSample || !diffDefinedAt(j)) return 0;
-
-    final conv = converterFor(adcChannel).netMap(unit);
-    if (conv == null) return null;
 
     // Difference the converter output (not the raw diff): exact under the
     // piecewise map, and tare cancels. Scaled to units/second.

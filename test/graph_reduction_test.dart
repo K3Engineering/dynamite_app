@@ -63,6 +63,7 @@ void main() {
 
     void expectSameReduction(BlockReduction a, BlockReduction b) {
       expect(a.count, b.count);
+      if (a.count == 0) return;
       expect(a.min, closeTo(b.min, 1e-9));
       expect(a.max, closeTo(b.max, 1e-9));
       expect(a.sum, closeTo(b.sum, 1e-6));
@@ -656,16 +657,27 @@ void main() {
             ),
           );
         }
+        double sampleAt(int j) =>
+            j >= 1 && !gaps.contains(j) && !gaps.contains(j - 1)
+            ? (all[j] - all[j - 1]).toDouble()
+            : double.nan;
         return (
           buckets: acc.series,
           gaps: gaps,
           // The painter's evaluator with an absolute index (it clamps j >= 1
           // upstream) and GraphDataSource.diffDefinedAt's rule.
-          sampleAt: (j) => j >= 1 && !gaps.contains(j) && !gaps.contains(j - 1)
-              ? (all[j] - all[j - 1]).toDouble()
-              : double.nan,
+          sampleAt: sampleAt,
         );
       }
+
+      EnvelopeSeries envelopeSeries(
+        ({BucketSeries buckets, GapList gaps, double Function(int) sampleAt}) w,
+      ) => EnvelopeSeries.bucketed(
+        sampleAt: w.sampleAt,
+        buckets: w.buckets,
+        rawToDisplay: (diff) => diff,
+        diffGaps: w.gaps,
+      );
 
       List<int> randomData(int n, int seed) {
         final rng = math.Random(seed);
@@ -716,6 +728,20 @@ void main() {
         expect(ext!.$1, 7, reason: 'the flat synthetic zero must not appear');
         expect(ext.$2, 7);
         expectExact(w, 0, 200, label: 'single gap');
+      });
+
+      test('bucket envelope excludes synthetic zeros like the exact path', () {
+        // A constant nonzero real difference makes any synthetic 0 visible in
+        // both the extrema and the average; 120..124 is a multi-sample gap.
+        final all = [for (int i = 0; i < 200; i++) 1000 + i * 7];
+        final w = wire(all, const [(60, 61), (120, 125)]);
+        final series = envelopeSeries(w);
+        for (final (from, to) in [(0, 200), (40, 80), (100, 140), (60, 61)]) {
+          expectSameReduction(
+            reduceBlockBuckets(series, from, to),
+            reduceBlockExact(w.sampleAt, from, to),
+          );
+        }
       });
 
       test('gap-heavy windows stay exact', () {

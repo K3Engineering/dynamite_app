@@ -303,6 +303,11 @@ class EnvelopeSeries {
   /// so raw sums are exact).
   final double Function(double meanMvV)? meanFromMvV;
 
+  /// Non-null for a first-difference series: gap samples and gap-exit samples
+  /// ingest as 0 although [sampleAt] returns NaN there (see [ingestDiff]).
+  /// Bucket reductions scan those dirty buckets exactly; clean buckets fold.
+  final GapList? diffGaps;
+
   /// A series with bucket-accelerated reduction (see [reduceBlockBuckets]
   /// for the accuracy tradeoff).
   ///
@@ -321,6 +326,7 @@ class EnvelopeSeries {
     required this.buckets,
     required this.rawToDisplay,
     this.meanFromMvV,
+    this.diffGaps,
   });
 }
 
@@ -379,6 +385,16 @@ BlockReduction reduceBlockBuckets(EnvelopeSeries series, int from, int to) {
   final int bs = buckets.bucketSize;
   final int numBuckets = buckets.mins.length;
   final int samples = buckets.samples;
+  final synthetic = _syntheticDiffRuns(series.diffGaps, from, to);
+  int syntheticCursor = 0;
+  bool overlapsSynthetic(int bucketFrom, int bucketTo) {
+    while (syntheticCursor < synthetic.length &&
+        synthetic[syntheticCursor].$2 <= bucketFrom) {
+      syntheticCursor++;
+    }
+    return syntheticCursor < synthetic.length &&
+        synthetic[syntheticCursor].$1 < bucketTo;
+  }
 
   double min = double.infinity;
   double max = double.negativeInfinity;
@@ -419,13 +435,22 @@ BlockReduction reduceBlockBuckets(EnvelopeSeries series, int from, int to) {
   for (int b = bFirst; b <= bLast; b++) {
     final int li = b % numBuckets;
 
-    // Only the count is portion-aware; min/max/mean come from the whole
-    // bucket -- this is the boundary approximation.
-    int c = bs;
-    if (b == bFirst) c -= cursor - b * bs;
-    if (b == bLast) c -= (b + 1) * bs - to;
-    if (c <= 0) continue;
+    final bucketFrom = b * bs;
+    final bucketTo = bucketFrom + bs;
+    final partFrom = math.max(cursor, bucketFrom);
+    final partTo = math.min(to, bucketTo);
+    if (partFrom >= partTo) continue;
 
+    // Synthetic gap zeros cannot be removed from bucket aggregates. Exact
+    // reduction keeps their extrema and population out of the envelope.
+    if (overlapsSynthetic(bucketFrom, bucketTo)) {
+      merge(reduceBlockExact(series.sampleAt, partFrom, partTo));
+      continue;
+    }
+
+    // Only the count is portion-aware; min/max/mean come from the whole
+    // clean bucket -- this is the boundary approximation.
+    final c = partTo - partFrom;
     final int bMin = buckets.mins[li];
     final int bMax = buckets.maxs[li];
     if (bMin < rawMin) rawMin = bMin.toDouble();
@@ -515,6 +540,16 @@ List<(int, int)> _mergeRuns(List<(int, int)> runs) {
   return out;
 }
 
+/// Samples whose stored first difference is synthetic 0 rather than drawable
+/// data: sample 0, every gap sample, and the first real sample after each gap.
+List<(int, int)> _syntheticDiffRuns(GapList? gaps, int start, int end) =>
+    gaps == null
+    ? const []
+    : _mergeRuns([
+        (0, 1),
+        for (final (gs, ge) in gaps.rangesIn(start - 1, end)) (gs, ge + 1),
+      ]);
+
 /// Exact (min, max) of a DIFFERENCE series over `[start, end)`, or null when
 /// the window yields no value. Gap-adjacent samples ingest into the diff
 /// buckets as diff 0 (see [ingestDiff]) even though the renderer suppresses
@@ -532,12 +567,7 @@ List<(int, int)> _mergeRuns(List<(int, int)> runs) {
   double Function(int sampleIndex) sampleAt,
   GapList gaps,
 ) {
-  // Indices whose ingested diff is synthetic: sample 0 and every sample
-  // whose predecessor lies in a gap (see [ingestDiff]).
-  final synthetic = _mergeRuns([
-    (0, 1),
-    for (final (gs, ge) in gaps.rangesIn(start - 1, end)) (gs, ge + 1),
-  ]);
+  final synthetic = _syntheticDiffRuns(gaps, start, end);
 
   double mn = double.infinity;
   double mx = double.negativeInfinity;
