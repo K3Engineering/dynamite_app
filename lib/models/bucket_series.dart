@@ -83,9 +83,8 @@ class BucketAccumulator {
   int _offset = 0;
 
   /// Ingest [value] as sample [sampleIndex]. Samples must arrive
-  /// sequentially from [sampleIndex] 0 (or the last [reset]). Returns the
-  /// sample's mV/V conversion while those sums are armed, null otherwise.
-  double? add(int sampleIndex, int value) {
+  /// sequentially from [sampleIndex] 0 (or the last [reset]).
+  void add(int sampleIndex, int value) {
     assert(sampleIndex == _samples, 'samples must be ingested sequentially');
     final int slot = _slot;
     final bool atBucketStart = _offset == 0;
@@ -99,9 +98,8 @@ class BucketAccumulator {
       sums[slot] += value;
     }
     final sumsMv = _sumMvV;
-    double? mv;
     if (sumsMv != null) {
-      mv = _mvVOf!(value);
+      final mv = _mvVOf!(value);
       if (mv == null) {
         // The board map is gone: partially aggregated sums can never
         // complete. One-way latch; reductions fall back to the raw-mean
@@ -120,7 +118,6 @@ class BucketAccumulator {
       _slot++;
       if (_slot == mins.length) _slot = 0;
     }
-    return mv;
   }
 
   /// Append [count] copies of [value]. Used for held gap samples and zero
@@ -228,10 +225,9 @@ class ChannelIngest({
   int _max = 0;
 
   /// Ingest one sample. [prevValue] is the previous sample's raw value
-  /// (ignored whenever the diff rule zeroes it — see [ingestDiff]). Returns
-  /// the mV/V conversion from [valueBuckets], for reductions sharing ingest.
-  double? add(int sampleIndex, int value, int prevValue) {
-    final mvV = valueBuckets.add(sampleIndex, value);
+  /// (ignored whenever the diff rule zeroes it — see [ingestDiff]).
+  void add(int sampleIndex, int value, int prevValue) {
+    valueBuckets.add(sampleIndex, value);
     diffBuckets.add(
       sampleIndex,
       ingestDiff(
@@ -247,7 +243,6 @@ class ChannelIngest({
       if (value < _min) _min = value;
       if (value > _max) _max = value;
     }
-    return mvV;
   }
 
   /// Append held samples from one gap. Their value contributes to the value

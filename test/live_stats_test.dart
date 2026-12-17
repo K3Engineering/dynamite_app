@@ -23,6 +23,7 @@ void main() {
     WidgetTester tester, {
     required Duration Function() now,
     DataHub? existingHub,
+    bool showDerivative = false,
   }) async {
     final prefs = await SharedPreferences.getInstance();
     final hub = existingHub ?? DataHub(now: now);
@@ -38,6 +39,7 @@ void main() {
       hub: hub,
       ctrl: ctrl,
       unit: DisplayUnit.raw,
+      showDerivative: showDerivative,
     );
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: stats)));
     addTearDown(ctrl.dispose);
@@ -187,6 +189,58 @@ void main() {
       await fixture.unmount();
     },
   );
+
+  testWidgets('pause holds dF/dt while dimming it', (tester) async {
+    const elapsed = Duration.zero;
+    final fixture = await pumpStats(
+      tester,
+      now: () => elapsed,
+      showDerivative: true,
+    );
+    final hub = fixture.hub;
+    feed(hub, 0, 199);
+    hub.addSampleFrame(
+      Int32List(kAdcChannelCount)..fillRange(0, kAdcChannelCount, 1000),
+    );
+    hub.commitBatch(199);
+    await tester.pump();
+    final normalColor = liveColor(tester, '+1000000');
+
+    hub.pause();
+    await tester.pump();
+
+    expect(liveText(tester, '+1000000'), isNotNull);
+    expect(liveColor(tester, '+1000000'), isNot(normalColor));
+    await fixture.unmount();
+  });
+
+  testWidgets('a stream without a valid block dims other stats too', (
+    tester,
+  ) async {
+    var elapsed = Duration.zero;
+    final hub = DataHub(now: () => elapsed);
+    hub.addSampleFrame(Int32List(kAdcChannelCount));
+    hub.addSampleFrame(
+      Int32List(kAdcChannelCount)..fillRange(0, kAdcChannelCount, 1000),
+    );
+    hub.commitBatch(0);
+    final fixture = await pumpStats(
+      tester,
+      now: () => elapsed,
+      existingHub: hub,
+      showDerivative: true,
+    );
+    final normalColor = liveColor(tester, '+1000000');
+
+    elapsed = const Duration(milliseconds: 649);
+    await tester.pump(const Duration(milliseconds: 649));
+    expect(liveColor(tester, '+1000000'), normalColor);
+    elapsed = const Duration(milliseconds: 650);
+    await tester.pump(const Duration(milliseconds: 1));
+
+    expect(liveColor(tester, '+1000000'), isNot(normalColor));
+    await fixture.unmount();
+  });
 
   testWidgets('mounting an old hub snapshot preserves its staleness', (
     tester,

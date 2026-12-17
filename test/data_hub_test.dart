@@ -60,6 +60,10 @@ void main() {
       }
     }
 
+    double? convertedCurrent(DataHub hub, int channel, DisplayUnit unit) => hub
+        .converterFor(channel)
+        .net(unit, hub.rawAt(channel, hub.totalSamples - 1).toDouble());
+
     group('peaks', () {
       test('an untouched hub has no peak', () {
         final hub = DataHub();
@@ -262,7 +266,7 @@ void main() {
         // Bucket bookkeeping kept pace with the timeline.
         expect(hub.valueBucketsFor(0).samples, hub.totalSamples);
         expect(hub.diffBucketsFor(0).samples, hub.totalSamples);
-        expect(hub.currentValue(0, DisplayUnit.raw), 1000000);
+        expect(convertedCurrent(hub, 0, DisplayUnit.raw), 1000000);
       });
     });
 
@@ -328,7 +332,7 @@ void main() {
           hub.addSampleFrame(frame);
         }
         hub.commitBatch(0);
-        expect(hub.liveMeans![0].raw, 24.5);
+        expect(hub.liveRawMeans![0], 24.5);
       });
 
       test('stats publish at block boundaries, not packets', () {
@@ -342,7 +346,7 @@ void main() {
           hub.commitBatch(start);
         }
         expect(publications, 1);
-        expect(hub.liveMeans![0].raw, 20);
+        expect(hub.liveRawMeans![0], 20);
 
         final start = hub.totalSamples;
         feed(hub, frameOf(30), 20);
@@ -364,7 +368,7 @@ void main() {
           hub.commitBatch(0);
 
           expect(publications, 1);
-          expect(hub.liveMeans![0].raw, 499.5);
+          expect(hub.liveRawMeans![0], 499.5);
         },
       );
 
@@ -380,8 +384,8 @@ void main() {
         hub.addDroppedFrames(200);
         hub.commitBatch(0);
 
-        expect(hub.liveMeans![0].raw, 299.5);
-        expect(hub.liveMeanAge, elapsed);
+        expect(hub.liveRawMeans![0], 299.5);
+        expect(hub.liveStatsAge, elapsed);
       });
 
       test('64 ksps folds 12,800 samples into one publication', () {
@@ -398,52 +402,42 @@ void main() {
 
         expect(count, 12800);
         expect(publications, 1);
-        expect(hub.liveMeans![0].raw, (count - 1) / 2);
+        expect(hub.liveRawMeans![0], (count - 1) / 2);
       });
 
       test('partial and gapped blocks never become the published mean', () {
         var elapsed = Duration.zero;
         final hub = DataHub(now: () => elapsed);
-        expect(hub.liveMeans, isNull);
+        expect(hub.liveRawMeans, isNull);
         feed(hub, frameOf(100), 190);
         hub.commitBatch(0);
-        expect(hub.liveMeans, isNull);
+        expect(hub.liveRawMeans, isNull);
 
         feed(hub, frameOf(100), 10);
         hub.commitBatch(190);
-        expect(hub.liveMeans![0].raw, 100);
+        expect(hub.liveRawMeans![0], 100);
         elapsed = const Duration(milliseconds: 200);
         hub.addDroppedFrames(100);
         feed(hub, frameOf(200), 100);
         hub.commitBatch(200);
-        expect(hub.liveMeans![0].raw, 100);
-        expect(hub.liveMeanAge, elapsed);
+        expect(hub.liveRawMeans![0], 100);
+        expect(hub.liveStatsAge, elapsed);
 
         hub.addDroppedFrames(DataHub.maxDataSz);
-        expect(hub.liveMeans![0].raw, 100);
+        expect(hub.liveRawMeans![0], 100);
       });
 
-      test('raw means are exact and armed board sums supply mV/V means', () {
+      test('raw means are unchanged by board calibration replacement', () {
         final hub = DataHub()..updateBoardCalibration(nominalBoard());
-        // The app reads calibration before the new-stream clear, which arms
-        // converted bucket sums under the map that the stream will use.
-        hub.clear();
         final frame = Int32List(channels);
         for (int i = 0; i < 200; i++) {
           frame.fillRange(0, channels, i);
           hub.addSampleFrame(frame);
         }
-        final mean = hub.liveMeans![0];
-        expect(mean.raw, 99.5);
-        expect(mean.mvV, isNotNull);
-        expect(
-          mean.mvV,
-          closeTo(hub.calibrationFor(0).board!.mvVFromRaw(99.5), 1e-12),
-        );
 
+        expect(hub.liveRawMeans![0], 99.5);
         hub.updateBoardCalibration(null);
-        expect(hub.liveMeans![0].raw, 99.5);
-        expect(hub.liveMeans![0].mvV, isNull);
+        expect(hub.liveRawMeans![0], 99.5);
       });
 
       test('an in-packet tare waits for the batch stats publication', () {
@@ -495,73 +489,85 @@ void main() {
       });
     });
 
-    group('packet clipping', () {
-      test('any rail in the committed batch sets only that channel flag', () {
+    group('stats clipping', () {
+      test('an early-packet rail survives later clean packets', () {
         final hub = DataHub();
         final frame = Int32List(channels)
           ..[0] = adcMaxValue
           ..[1] = adcMinValue;
-        hub.addSampleFrame(frame);
-
-        // Decoding has not committed the packet yet.
-        expect(hub.latestBatchClipped(0), isFalse);
-        expect(hub.latestBatchClipped(1), isFalse);
+        feed(hub, frame, 20);
+        hub.commitBatch(0);
+        expect(hub.statsClipped(0), isFalse); // No stats publication yet.
 
         frame[0] = frame[1] = 7;
-        hub.addSampleFrame(frame);
-        hub.commitBatch(0);
+        feed(hub, frame, 180);
+        hub.commitBatch(20);
 
-        expect(hub.latestBatchClipped(0), isTrue);
-        expect(hub.latestBatchClipped(1), isTrue);
+        expect(hub.statsClipped(0), isTrue);
+        expect(hub.statsClipped(1), isTrue);
         for (int ch = 2; ch < channels; ch++) {
-          expect(hub.latestBatchClipped(ch), isFalse);
+          expect(hub.statsClipped(ch), isFalse);
         }
         expect(hub.rawAt(0, hub.totalSamples - 1), 7);
       });
 
-      test('a clean batch clears the previous batch flags', () {
+      test('a clipped block survives a clean block in the same burst', () {
         final hub = DataHub();
-        feed(hub, frameOf(adcMaxValue), 2);
+        final frame = Int32List(channels)..[0] = adcMaxValue;
+        feed(hub, frame, 200);
+        frame[0] = 7;
+        feed(hub, frame, 200);
         hub.commitBatch(0);
-        expect(hub.latestBatchClipped(0), isTrue);
+        expect(hub.statsClipped(0), isTrue);
 
-        final start = hub.totalSamples;
-        feed(hub, frameOf(100), 2);
-        hub.commitBatch(start);
-
+        feed(hub, frame, 200);
+        hub.commitBatch(400);
         for (int ch = 0; ch < channels; ch++) {
-          expect(hub.latestBatchClipped(ch), isFalse);
+          expect(hub.statsClipped(ch), isFalse);
         }
       });
 
-      test('held rail values in a gap do not clip a clean batch', () {
+      test('a real rail is reported even when its block has a gap', () {
         final hub = DataHub();
-        final frame = Int32List(channels)..[0] = adcMaxValue;
-        hub.addSampleFrame(frame);
+        feed(hub, frameOf(7), 200);
         hub.commitBatch(0);
 
-        final start = hub.totalSamples;
-        hub.addDroppedFrames(3);
-        frame[0] = 0;
+        hub.addDroppedFrames(100);
+        final frame = Int32List(channels)..[0] = adcMaxValue;
         hub.addSampleFrame(frame);
-        hub.commitBatch(start);
+        frame[0] = 7;
+        feed(hub, frame, 99);
+        hub.commitBatch(200);
 
-        expect(hub.gaps.contains(start), isTrue);
-        expect(hub.latestBatchClipped(0), isFalse);
+        expect(hub.liveRawMeans![0], 7); // The good first block is held.
+        expect(hub.statsClipped(0), isTrue);
+      });
+
+      test('held rail values in a gap do not set clipping', () {
+        final hub = DataHub();
+        feed(hub, frameOf(adcMaxValue), 200);
+        hub.commitBatch(0);
+        expect(hub.statsClipped(0), isTrue);
+
+        hub.addDroppedFrames(200);
+        feed(hub, frameOf(0), 200);
+        hub.commitBatch(200);
+
+        expect(hub.statsClipped(0), isFalse);
       });
 
       test('clear drops both published and pending clipping', () {
         final hub = DataHub();
-        feed(hub, frameOf(adcMinValue), 1);
+        feed(hub, frameOf(adcMinValue), 200);
         hub.commitBatch(0);
         hub.clear();
-        expect(hub.latestBatchClipped(0), isFalse);
+        expect(hub.statsClipped(0), isFalse);
 
         feed(hub, frameOf(adcMinValue), 1);
         hub.clear();
-        feed(hub, frameOf(0), 1);
+        feed(hub, frameOf(0), 200);
         hub.commitBatch(0);
-        expect(hub.latestBatchClipped(0), isFalse);
+        expect(hub.statsClipped(0), isFalse);
       });
     });
 
@@ -578,7 +584,7 @@ void main() {
         expect(hub.rawAt(0, 100 + 1023), 500);
         expect(hub.taring, isFalse);
         expect(hub.tare[0], 500);
-        expect(hub.currentValue(0, DisplayUnit.raw), 0); // 500 - 500
+        expect(convertedCurrent(hub, 0, DisplayUnit.raw), 0); // 500 - 500
       });
 
       test('recordings observe the samples appended during a tare', () {
@@ -636,12 +642,12 @@ void main() {
         feed(hub, frameOf(1500), 100);
         expect(hub.taring, isTrue);
         expect(hub.tare[0], 1000);
-        expect(hub.currentValue(0, DisplayUnit.raw), 500); // 1500 - 1000
+        expect(convertedCurrent(hub, 0, DisplayUnit.raw), 500); // 1500 - 1000
 
         feed(hub, frameOf(1500), 1024 - 100);
         expect(hub.taring, isFalse);
         expect(hub.tare[0], 1500);
-        expect(hub.currentValue(0, DisplayUnit.raw), 0);
+        expect(convertedCurrent(hub, 0, DisplayUnit.raw), 0);
       });
 
       test('the window is one second of the configured rate', () {
@@ -665,8 +671,8 @@ void main() {
         expect(hub.taring, isFalse);
         expect(hub.tare[0], isNull);
         expect(hub.tare[1], 2000);
-        expect(hub.currentValue(0, DisplayUnit.raw), 1000);
-        expect(hub.currentValue(1, DisplayUnit.raw), 0);
+        expect(convertedCurrent(hub, 0, DisplayUnit.raw), 1000);
+        expect(convertedCurrent(hub, 1, DisplayUnit.raw), 0);
       });
 
       test('a new tare request replaces the one in flight', () {
@@ -769,14 +775,14 @@ void main() {
         final hub = DataHub()..updateBoardCalibration(nominalBoard());
         feed(hub, frameOf(1000), 5);
 
-        expect(hub.currentValue(0, DisplayUnit.kgf), isNull);
+        expect(convertedCurrent(hub, 0, DisplayUnit.kgf), isNull);
         expect(
           hub.peakValue(0, DisplayUnit.kgf, start: 0, end: hub.totalSamples),
           isNull,
         );
         expect(hub.currentDerivative(0, DisplayUnit.kgf), isNull);
         // Electrical units convert with board calibration alone.
-        expect(hub.currentValue(0, DisplayUnit.mVv), isNotNull);
+        expect(convertedCurrent(hub, 0, DisplayUnit.mVv), isNotNull);
         expect(hub.currentDerivative(0, DisplayUnit.mVv), isNotNull);
       });
 
@@ -785,10 +791,10 @@ void main() {
         feed(hub, frameOf(1000), 5);
 
         expect(hub.boardCalibration, isNull);
-        expect(hub.currentValue(0, DisplayUnit.raw), isNotNull);
-        expect(hub.currentValue(0, DisplayUnit.mVv), isNull);
-        expect(hub.currentValue(0, DisplayUnit.mV), isNull);
-        expect(hub.currentValue(0, DisplayUnit.kgf), isNull);
+        expect(convertedCurrent(hub, 0, DisplayUnit.raw), isNotNull);
+        expect(convertedCurrent(hub, 0, DisplayUnit.mVv), isNull);
+        expect(convertedCurrent(hub, 0, DisplayUnit.mV), isNull);
+        expect(convertedCurrent(hub, 0, DisplayUnit.kgf), isNull);
       });
 
       test(
@@ -808,10 +814,13 @@ void main() {
           expect(hub.calibrationVersion, greaterThan(v0));
           // Nominal board: kgf = (raw - tare) / countsPerMvV * (200/2).
           expect(
-            hub.currentValue(0, DisplayUnit.kgf),
+            convertedCurrent(hub, 0, DisplayUnit.kgf),
             closeTo(1000 / testNominals.countsPerMvV * 100, 1e-12),
           );
-          expect(hub.currentValue(1, DisplayUnit.kgf), isNull); // unassigned
+          expect(
+            convertedCurrent(hub, 1, DisplayUnit.kgf),
+            isNull,
+          ); // unassigned
         },
       );
 
@@ -854,7 +863,7 @@ void main() {
             // With no tare set, the reading is gross: anchored at the map's own
             // zero setpoint (raw 500 here), NOT at zero counts.
             expect(
-              hub.currentValue(ch, DisplayUnit.mVv),
+              convertedCurrent(hub, ch, DisplayUnit.mVv),
               closeTo(500 / (0.5 * testNominals.countsPerMvV), 1e-12),
             );
           }
@@ -872,30 +881,51 @@ void main() {
         );
       });
 
+      test('the pause marker holds the preceding derivative', () {
+        final hub = DataHub();
+        feed(hub, frameOf(0), 1);
+        hub.addSampleFrame(frameOf(1000));
+        final beforePause = hub.currentDerivative(0, DisplayUnit.raw);
+
+        hub.pause();
+
+        expect(hub.currentDerivative(0, DisplayUnit.raw), beforePause);
+      });
+
+      test('a trailing gap does not recover an evicted derivative', () {
+        final hub = DataHub();
+        feed(hub, frameOf(0), 1);
+        hub.addSampleFrame(frameOf(1000));
+        hub.addDroppedFrames(DataHub.maxDataSz);
+        hub.commitBatch(2);
+
+        expect(hub.currentDerivative(0, DisplayUnit.raw), 0);
+      });
+
       test('empty flash replaces a nominals-only board', () {
         final hub = DataHub()..updateBoardCalibration(nominalBoard());
         feed(hub, frameOf(1000), 5);
-        expect(hub.currentValue(0, DisplayUnit.mVv), isNotNull);
+        expect(convertedCurrent(hub, 0, DisplayUnit.mVv), isNotNull);
         final v1 = hub.calibrationVersion;
 
         hub.updateBoardCalibration(const UnprovisionedBoardCalibration());
         expect(hub.calibrationVersion, greaterThan(v1));
         expect(hub.boardCalibration, isA<UnprovisionedBoardCalibration>());
         expect(hub.calibrationFor(0).board, isNull);
-        expect(hub.currentValue(0, DisplayUnit.mVv), isNull);
+        expect(convertedCurrent(hub, 0, DisplayUnit.mVv), isNull);
       });
 
       test('clearing the board calibration degrades to raw counts', () {
         final hub = DataHub()..updateBoardCalibration(nominalBoard());
         feed(hub, frameOf(1000), 5);
-        expect(hub.currentValue(0, DisplayUnit.mVv), isNotNull);
+        expect(convertedCurrent(hub, 0, DisplayUnit.mVv), isNotNull);
         final v1 = hub.calibrationVersion;
 
         hub.updateBoardCalibration(null);
         expect(hub.calibrationVersion, greaterThan(v1));
         expect(hub.boardCalibration, isNull);
         expect(hub.calibrationFor(0).board, isNull);
-        expect(hub.currentValue(0, DisplayUnit.mVv), isNull);
+        expect(convertedCurrent(hub, 0, DisplayUnit.mVv), isNull);
 
         // A repeat clear is a no-op: no spurious cache invalidation.
         final v2 = hub.calibrationVersion;
@@ -1225,10 +1255,9 @@ void main() {
 
       expect(hub.totalSamples, frozen + 1);
       expect(hub.gaps.contains(frozen), isTrue);
-      // The marker holds the last real value, and the held live edge is what
-      // grays the stats table's live row for the pause's duration.
+      // The marker holds the last real value and breaks the graph polyline.
       expect(hub.rawAt(0, frozen), 123);
-      expect(hub.liveEdgeIsGap, isTrue);
+      expect(hub.gaps.contains(hub.totalSamples - 1), isTrue);
     });
 
     test('pause with no data injects no marker', () {

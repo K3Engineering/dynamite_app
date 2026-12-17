@@ -8,8 +8,8 @@ import '../utils/edge_watcher.dart';
 import 'data_hub.dart';
 
 /// The shared 1 Hz feed-health derivation (see [deriveFeedHealth]): one owner
-/// for every surface wanting the live classification (the Devices row's chip,
-/// the Live tab's banner/stats). [health] is null when not streaming and
+/// for every surface wanting the live classification (the Devices row's chip
+/// and the Live tab's banner). [health] is null when not streaming and
 /// changes edge-only.
 ///
 /// The ticker drives recompute — a silent feed produces no packets, so nothing

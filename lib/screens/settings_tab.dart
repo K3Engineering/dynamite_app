@@ -33,9 +33,8 @@ class _SettingsTabState extends State<SettingsTab> {
     final settings = context.watch<AppSettings>();
     final appMeta = context.read<AppMeta>();
     const bool dart2wasm = bool.fromEnvironment('dart.tool.dart2wasm');
-    final availability = context.select<DataHub, UnitAvailability>(
-      (h) => h.unitAvailability,
-    );
+    context.select<DataHub, int>((h) => h.calibrationVersion);
+    final availability = context.read<DataHub>().unitAvailability;
     final unit = settings.displayUnit.effective(availability);
     final enabledUnits = {
       for (final u in DisplayUnit.values)

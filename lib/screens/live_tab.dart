@@ -143,10 +143,10 @@ class _LiveTabState extends State<LiveTab> {
   @override
   Widget build(BuildContext context) {
     final settings = context.watch<AppSettings>();
-    // Availability changes only on calibration edges, so this select is cheap.
-    final availability = context.select<DataHub, UnitAvailability>(
-      (h) => h.unitAvailability,
-    );
+    final hub = context.read<DataHub>();
+    // Resolve availability only on calibration edges, not on every packet.
+    context.select<DataHub, int>((h) => h.calibrationVersion);
+    final availability = hub.unitAvailability;
     final unit = settings.displayUnit.effective(availability);
     // Rebind on tare edges: the display maps bake offsets in at bind time.
     context.select<DataHub, int>((h) => h.tareVersion);
@@ -161,8 +161,6 @@ class _LiveTabState extends State<LiveTab> {
     final recording = context.watch<RecordingController>();
     final paused = context.select<DataHub, bool>((h) => h.paused);
     final rig = context.watch<RigState>();
-    // read (not watch): LiveStats/graph subscribe to the hub themselves.
-    final hub = context.read<DataHub>();
     final invalidBoardDetail = context.select<DataHub, String?>(
       (h) => switch (h.boardCalibration) {
         InvalidBoardCalibration(:final detail) => detail,
@@ -494,7 +492,8 @@ class _LiveStatsState extends State<LiveStats> {
   @override
   void didUpdateWidget(LiveStats oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.hub != widget.hub) {
+    final hubChanged = oldWidget.hub != widget.hub;
+    if (hubChanged) {
       oldWidget.hub.statsChanges.removeListener(_onStatsChanged);
       widget.hub.statsChanges.addListener(_onStatsChanged);
     }
@@ -502,7 +501,7 @@ class _LiveStatsState extends State<LiveStats> {
       oldWidget.ctrl.removeListener(_onViewChanged);
       widget.ctrl.addListener(_onViewChanged);
     }
-    _updateStaleness();
+    if (hubChanged) _updateStaleness();
   }
 
   @override
@@ -524,12 +523,7 @@ class _LiveStatsState extends State<LiveStats> {
       return;
     }
 
-    final age = widget.hub.liveMeanAge;
-    if (age == null) {
-      _stale = false;
-      return;
-    }
-    final remaining = _staleAfter - age;
+    final remaining = _staleAfter - widget.hub.liveStatsAge;
     if (remaining <= Duration.zero) {
       _stale = true;
       return;
@@ -542,18 +536,9 @@ class _LiveStatsState extends State<LiveStats> {
   }
 
   double? _liveValue(int channel) {
-    final mean = widget.hub.liveMeans?[channel];
+    final mean = widget.hub.liveRawMeans?[channel];
     if (mean == null) return null;
-    final converter = widget.hub.converterFor(channel);
-    final rawMap = converter.netMap(widget.unit);
-    if (rawMap == null) return null;
-
-    final meanMvV = mean.mvV;
-    if (meanMvV != null) {
-      final meanMap = converter.netMeanMvVMap(widget.unit);
-      if (meanMap != null) return meanMap(meanMvV);
-    }
-    return rawMap(mean.raw);
+    return widget.hub.converterFor(channel).net(widget.unit, mean);
   }
 
   @override
@@ -563,10 +548,8 @@ class _LiveStatsState extends State<LiveStats> {
     final settings = widget.settings;
     final rig = widget.rig;
     final unit = widget.unit;
-    // TODO: we look at latest packet. Ideally, we'd look at all packets since
-    // last frame.
     final clipped = [
-      for (int i = 0; i < kAdcChannelCount; i++) hub.latestBatchClipped(i),
+      for (int i = 0; i < kAdcChannelCount; i++) hub.statsClipped(i),
     ];
     final (viewStart, viewEnd) = ctrl.effectiveRange(
       hub.totalSamples,

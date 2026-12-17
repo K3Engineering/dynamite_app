@@ -21,10 +21,6 @@ import '../models/sample_slice.dart';
 import 'adc_sink.dart';
 import 'device_clock.dart';
 
-/// A completed Live block mean. [mvV] is null when the board sums are unarmed
-/// or were invalidated by a calibration change; callers fall back to [raw].
-typedef LiveMean = ({double raw, double? mvV});
-
 /// Storage and derived statistics for the live ADC stream.
 ///
 /// Dropped samples are tracked out-of-band in [gaps]; the ring buffer holds
@@ -67,27 +63,28 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
   final ChangeNotifier _statsChanges = ChangeNotifier();
   bool _statsDirty = false;
 
-  void _notifyStats() => _statsChanges.notifyListeners();
+  void _notifyStats() {
+    _statsClipMask = _pendingClipMask;
+    _pendingClipMask = 0;
+    _statsChanges.notifyListeners();
+  }
 
   /// Samples in the non-overlapping, absolute-sample-grid Live averaging block.
   int get liveMeanBlockSamples => sampleRateHz ~/ 5;
 
   final Float64List _blockSum = Float64List(kAdcChannelCount);
-  final Float64List _blockSumMvV = Float64List(kAdcChannelCount);
-  int _blockMvVValidMask = 0;
   bool _blockHasGap = false;
-  List<LiveMean>? _liveMeans;
-  Duration? _lastValidBlockAt;
+  List<double>? _liveRawMeans;
+  Duration _liveFreshAt = Duration.zero;
 
-  /// Latest completed gap-free block. Gapped blocks never overwrite it.
-  List<LiveMean>? get liveMeans => _liveMeans;
+  /// Raw means of the latest completed gap-free block. Conversion happens at
+  /// read time so a held mean uses current calibration and tare values.
+  List<double>? get liveRawMeans => _liveRawMeans;
 
-  /// Age on the constructor's monotonic clock; null before the first good
-  /// block. Kept in the hub so a widget remount cannot renew freshness.
-  Duration? get liveMeanAge {
-    final validAt = _lastValidBlockAt;
-    return validAt == null ? null : _now() - validAt;
-  }
+  /// Time since the stream started or its latest valid block, on the
+  /// constructor's monotonic clock. Kept in the hub so a widget remount cannot
+  /// renew freshness, including before the first valid block.
+  Duration get liveStatsAge => _now() - _liveFreshAt;
 
   /// Per-channel tare offset in raw counts; null = no offset. Null is
   /// first-class, not zero counts (the board's physical zero is its dead-short
@@ -97,10 +94,10 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
   /// Latest raw value per channel.
   final Int32List _currentRaw = Int32List(kAdcChannelCount);
 
-  /// ADC rails seen while appending the current batch, and in the latest
-  /// committed batch. Separate masks keep uncommitted samples private.
+  /// ADC rails on real samples since the last stats publication, and those
+  /// reported by that publication. Held gap samples never set either mask.
   int _pendingClipMask = 0;
-  int _latestBatchClipMask = 0;
+  int _statsClipMask = 0;
 
   /// Per-channel raw storage, ring-addressed; read through [rawAt].
   final List<Int32List> _rawData = List.generate(
@@ -252,10 +249,9 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
     lastDataAt = null;
     packetAnchor = null;
     _statsDirty = false;
-    _blockMvVValidMask = 0;
     _blockHasGap = false;
-    _liveMeans = null;
-    _lastValidBlockAt = null;
+    _liveRawMeans = null;
+    _liveFreshAt = _now();
     _deviceClock.clear();
     gaps.clear();
     for (int i = 0; i < kAdcChannelCount; ++i) {
@@ -264,7 +260,7 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
       _ingest[i].reset();
     }
     _pendingClipMask = 0;
-    _latestBatchClipMask = 0;
+    _statsClipMask = 0;
     _tareVersion++;
     _emit(const HubCleared());
     _notifyStats();
@@ -311,9 +307,9 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
 
   /// Freeze the buffer where it is. The freeze point gets a one-sample gap:
   /// without it the renderer would join the pre-pause and post-resume traces
-  /// with a straight line across the discarded span. One held sample breaks
-  /// the polyline and makes the stats table's live row stale. No data arrived
-  /// yet means there is no freeze point to mark.
+  /// with a straight line across the discarded span. [paused] separately makes
+  /// the stats table stale. No data arrived yet means there is no freeze point
+  /// to mark.
   void pause() {
     if (_paused) return;
     _paused = true;
@@ -422,28 +418,19 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
       'frame has ${values.length} values, expected $kAdcChannelCount',
     );
     final blockOffset = totalSamples % liveMeanBlockSamples;
-    if (blockOffset == 0) {
-      _blockMvVValidMask = (1 << kAdcChannelCount) - 1;
-    }
     for (int i = 0; i < kAdcChannelCount; ++i) {
       final int val = values[i];
       _currentRaw[i] = val;
       if (ChannelLimits.isClipped(val)) {
         _pendingClipMask |= 1 << i;
       }
-      final mvV = _addData(val, i);
+      _addData(val, i);
       if (!_blockHasGap) {
-        final channelBit = 1 << i;
         if (blockOffset == 0) {
           _blockSum[i] = val.toDouble();
-          _blockSumMvV[i] = mvV ?? 0.0;
         } else {
           _blockSum[i] += val;
-          if ((_blockMvVValidMask & channelBit) != 0 && mvV != null) {
-            _blockSumMvV[i] += mvV;
-          }
         }
-        if (mvV == null) _blockMvVValidMask &= ~channelBit;
       }
     }
     totalSamples++;
@@ -458,16 +445,10 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
   void _completeLiveMeanBlock() {
     if (!_blockHasGap) {
       final count = liveMeanBlockSamples;
-      _liveMeans = [
-        for (int ch = 0; ch < kAdcChannelCount; ch++)
-          (
-            raw: _blockSum[ch] / count,
-            mvV: (_blockMvVValidMask & (1 << ch)) != 0
-                ? _blockSumMvV[ch] / count
-                : null,
-          ),
+      _liveRawMeans = [
+        for (int ch = 0; ch < kAdcChannelCount; ch++) _blockSum[ch] / count,
       ];
-      _lastValidBlockAt = _now();
+      _liveFreshAt = _now();
     }
     _statsDirty = true;
     _blockHasGap = false;
@@ -555,8 +536,6 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
     // Feed the device clock the confirmed end of the stream timeline and
     // this instant on the PC clock — the sync's only observable.
     _deviceClock.observe(totalSamples);
-    _latestBatchClipMask = _pendingClipMask;
-    _pendingClipMask = 0;
     final int count = totalSamples - startIdx;
     if (count > 0) {
       _emit(HubBatchAppended(startIdx, count));
@@ -588,16 +567,11 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
       return;
     }
     _boardCalibration = calibration;
-    // Any change away from an old map makes its converted history stale. The
-    // buckets re-arm only on an ingest reset (a new stream).
+    // Any change away from an old map makes its bucket-summed mV/V history
+    // stale. The buckets re-arm only on an ingest reset (a new stream).
     if (prev != null) {
       for (final acc in _valueBuckets) {
         acc.disarmMvV();
-      }
-      _blockMvVValidMask = 0;
-      final means = _liveMeans;
-      if (means != null) {
-        _liveMeans = [for (final mean in means) (raw: mean.raw, mvV: null)];
       }
     }
     _calibrationVersion++;
@@ -721,21 +695,11 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
     return ext == null ? null : (ext.$1.toDouble(), ext.$2.toDouble());
   }
 
-  /// Whether the newest sample is a held (dropped) value.
-  bool get liveEdgeIsGap => gaps.contains(totalSamples - 1);
-
-  /// Whether any real sample in the latest committed batch reached an ADC rail.
-  bool latestBatchClipped(int adcChannel) {
+  /// Whether any real sample since the previous stats publication reached an
+  /// ADC rail on [adcChannel].
+  bool statsClipped(int adcChannel) {
     _checkChannel(adcChannel);
-    return (_latestBatchClipMask & (1 << adcChannel)) != 0;
-  }
-
-  /// Current value of [adcChannel] in [unit]; a held value during a gap (see
-  /// [liveEdgeIsGap]). Null when the unit is unavailable.
-  double? currentValue(int adcChannel, DisplayUnit unit) {
-    _checkChannel(adcChannel);
-    return converterFor(adcChannel)
-        .net(unit, _currentRaw[adcChannel].toDouble());
+    return (_statsClipMask & (1 << adcChannel)) != 0;
   }
 
   /// The tare amount being zeroed out, in [unit]. Null when unavailable.
@@ -764,31 +728,36 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
   }
 
   /// Instantaneous derivative (first difference) of [adcChannel] in unit/s;
-  /// null when the unit is unavailable.
+  /// null when the unit is unavailable. A trailing gap holds the difference
+  /// immediately before it, so the pause marker does not replace it with zero.
   double? currentDerivative(int adcChannel, DisplayUnit unit) {
     _checkChannel(adcChannel);
     if (totalSamples < 2) return 0;
 
+    var j = totalSamples - 1;
+    if (gaps.contains(j)) {
+      j = gaps.rangesIn(j, totalSamples).single.$1 - 1;
+    }
     // A held value on either side would fabricate a flat or spiking
-    // derivative; report 0 across gap edges instead.
-    if (!diffDefinedAt(totalSamples - 1)) return 0;
+    // derivative; report 0 when no retained real difference precedes the gap.
+    if (j <= oldestSample || !diffDefinedAt(j)) return 0;
 
     final conv = converterFor(adcChannel).netMap(unit);
     if (conv == null) return null;
 
     // Difference the converter output (not the raw diff): exact under the
     // piecewise map, and tare cancels. Scaled to units/second.
-    return (conv(rawAt(adcChannel, totalSamples - 1).toDouble()) -
-            conv(rawAt(adcChannel, totalSamples - 2).toDouble())) *
+    return (conv(rawAt(adcChannel, j).toDouble()) -
+            conv(rawAt(adcChannel, j - 1).toDouble())) *
         sampleRateHz;
   }
 
-  double? _addData(int val, int idx) {
+  void _addData(int val, int idx) {
     // The previous-value read is safe for totalSamples == 0 (Dart % is
     // non-negative) and ignored by the ingest diff rule there.
     final int prev = rawAt(idx, totalSamples - 1);
     _rawData[idx][totalSamples % maxDataSz] = val;
-    return _ingest[idx].add(totalSamples, val, prev);
+    _ingest[idx].add(totalSamples, val, prev);
   }
 
   @override
