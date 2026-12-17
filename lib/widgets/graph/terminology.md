@@ -1,6 +1,6 @@
 ﻿## File Map
 
-- `../graph_components.dart`: widgets, graph chrome, per-channel conversion and the shared cached-paint entry point.
+- `../graph_components.dart`: widgets, graph chrome, per-channel series recipes/conversion, shared Y extrema and the shared cached-paint entry point.
 - `axis_math.dart`: tick ladders, absolute tick grids and Y-range snapping.
 - `envelope_renderer.dart`: absolute block-grid geometry, vertex batching and mean-line/min-max-band rasterization.
 - `graph_controller.dart`: generation-aware `GraphLive` / `GraphFull` / `GraphWindow` viewport state and pan/zoom math.
