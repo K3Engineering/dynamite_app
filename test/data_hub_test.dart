@@ -329,6 +329,76 @@ void main() {
       });
     });
 
+    group('packet clipping', () {
+      test('any rail in the committed batch sets only that channel flag', () {
+        final hub = DataHub();
+        final frame = Int32List(channels)
+          ..[0] = adcMaxValue
+          ..[1] = adcMinValue;
+        hub.addSampleFrame(frame);
+
+        // Decoding has not committed the packet yet.
+        expect(hub.latestBatchClipped(0), isFalse);
+        expect(hub.latestBatchClipped(1), isFalse);
+
+        frame[0] = frame[1] = 7;
+        hub.addSampleFrame(frame);
+        hub.commitBatch(0);
+
+        expect(hub.latestBatchClipped(0), isTrue);
+        expect(hub.latestBatchClipped(1), isTrue);
+        for (int ch = 2; ch < channels; ch++) {
+          expect(hub.latestBatchClipped(ch), isFalse);
+        }
+        expect(hub.rawAt(0, hub.totalSamples - 1), 7);
+      });
+
+      test('a clean batch clears the previous batch flags', () {
+        final hub = DataHub();
+        feed(hub, frameOf(adcMaxValue), 2);
+        hub.commitBatch(0);
+        expect(hub.latestBatchClipped(0), isTrue);
+
+        final start = hub.totalSamples;
+        feed(hub, frameOf(100), 2);
+        hub.commitBatch(start);
+
+        for (int ch = 0; ch < channels; ch++) {
+          expect(hub.latestBatchClipped(ch), isFalse);
+        }
+      });
+
+      test('held rail values in a gap do not clip a clean batch', () {
+        final hub = DataHub();
+        final frame = Int32List(channels)..[0] = adcMaxValue;
+        hub.addSampleFrame(frame);
+        hub.commitBatch(0);
+
+        final start = hub.totalSamples;
+        hub.addDroppedFrames(3);
+        frame[0] = 0;
+        hub.addSampleFrame(frame);
+        hub.commitBatch(start);
+
+        expect(hub.gaps.contains(start), isTrue);
+        expect(hub.latestBatchClipped(0), isFalse);
+      });
+
+      test('clear drops both published and pending clipping', () {
+        final hub = DataHub();
+        feed(hub, frameOf(adcMinValue), 1);
+        hub.commitBatch(0);
+        hub.clear();
+        expect(hub.latestBatchClipped(0), isFalse);
+
+        feed(hub, frameOf(adcMinValue), 1);
+        hub.clear();
+        feed(hub, frameOf(0), 1);
+        hub.commitBatch(0);
+        expect(hub.latestBatchClipped(0), isFalse);
+      });
+    });
+
     group('tare', () {
       test('does not freeze the stream timeline', () {
         final hub = DataHub();

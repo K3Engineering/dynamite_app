@@ -11,6 +11,7 @@ import '../models/bucket_series.dart';
 import '../models/board_calibration.dart';
 import '../models/channel_calibration.dart';
 import '../models/channel_converter.dart';
+import '../models/channel_limits.dart';
 import '../models/hub_event.dart';
 import '../models/load_cell.dart';
 import '../models/display_unit.dart';
@@ -53,6 +54,11 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
 
   /// Latest raw value per channel.
   final Int32List _currentRaw = Int32List(kAdcChannelCount);
+
+  /// ADC rails seen while appending the current batch, and in the latest
+  /// committed batch. Separate masks keep uncommitted samples private.
+  int _pendingClipMask = 0;
+  int _latestBatchClipMask = 0;
 
   /// Per-channel raw storage, ring-addressed; read through [rawAt].
   final List<Int32List> _rawData = List.generate(
@@ -205,6 +211,8 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
       _currentRaw[i] = 0;
       _ingest[i].reset();
     }
+    _pendingClipMask = 0;
+    _latestBatchClipMask = 0;
     _tareVersion++;
     _emit(const HubCleared());
     notifyListeners();
@@ -358,6 +366,9 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
     for (int i = 0; i < kAdcChannelCount; ++i) {
       final int val = values[i];
       _currentRaw[i] = val;
+      if (ChannelLimits.isClipped(val)) {
+        _pendingClipMask |= 1 << i;
+      }
       _addData(val, i);
     }
     totalSamples++;
@@ -438,6 +449,8 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
     // Feed the device clock the confirmed end of the stream timeline and
     // this instant on the PC clock — the sync's only observable.
     _deviceClock.observe(totalSamples);
+    _latestBatchClipMask = _pendingClipMask;
+    _pendingClipMask = 0;
     final int count = totalSamples - startIdx;
     if (count > 0) {
       _emit(HubBatchAppended(startIdx, count));
@@ -594,10 +607,10 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
   /// Whether the newest sample is a held (dropped) value.
   bool get liveEdgeIsGap => gaps.contains(totalSamples - 1);
 
-  /// Latest raw value (ADC counts) of a channel, for limit levels.
-  int currentRawFor(int adcChannel) {
+  /// Whether any real sample in the latest committed batch reached an ADC rail.
+  bool latestBatchClipped(int adcChannel) {
     _checkChannel(adcChannel);
-    return _currentRaw[adcChannel];
+    return (_latestBatchClipMask & (1 << adcChannel)) != 0;
   }
 
   /// Current value of [adcChannel] in [unit]; a held value during a gap (see
