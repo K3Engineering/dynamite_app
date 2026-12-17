@@ -48,6 +48,9 @@ const double _kUnbounded = 1e9;
 double _graphPlotWidth(double totalWidth) =>
     totalWidth - _kGraphLeftSpace - kGraphRightSpace;
 
+Size _graphPlotSize(Size size, {double top = 0, double bottom = 0}) =>
+    Size(_graphPlotWidth(size.width), size.height - top - bottom);
+
 /// Shared mouse-wheel zoom for graph surfaces (main graphs and minimap):
 /// zooms the controller window about the cursor position.
 void _handleGraphPointerScroll(
@@ -313,8 +316,9 @@ class _MinimapPainter extends CustomPainter {
     const double vPad = 2;
 
     canvas.translate(_kGraphLeftSpace, vPad);
-    final gw = _graphPlotWidth(size.width);
-    final gh = size.height - vPad * 2;
+    final plotSize = _graphPlotSize(size, top: vPad, bottom: vPad);
+    final gw = plotSize.width;
+    final gh = plotSize.height;
 
     if (gw <= 0 || gh <= 0) return;
 
@@ -324,21 +328,20 @@ class _MinimapPainter extends CustomPainter {
     final totalSamples = _data.totalSamples;
     if (totalSamples == 0) return;
 
-    final oldestSample = _data.oldestSample;
     final geo = _geo.value;
     final mapStart = geo.mapStart;
     final mapSpan = geo.mapSpan;
 
-    // Bucket-folded extremes over the retained window, like the force
-    // painter. The lifetime [GraphDataSource.channelExtremes] never shrink,
-    // so after a ring wrap they would keep scaling Y by evicted samples the
-    // minimap can no longer draw.
-    final (foldStart, foldEnd) = foldBlockSpan(
+    // Fold only retained data: lifetime channelExtremes would keep scaling Y
+    // by samples evicted from the ring.
+    final ext = _foldRenderExtremes(
+      _data,
+      _forceGraphSeries,
+      _channels,
       mapStart,
       mapStart + mapSpan,
-      blockSizeFor(mapSpan, gw),
+      gw,
     );
-    final ext = _foldNetExtremes(_data, _channels, foldStart, foldEnd);
     if (ext == null) return;
     // Zero is a display-space anchor, so include it even when the data does
     // not cross it.
@@ -363,7 +366,7 @@ class _MinimapPainter extends CustomPainter {
       cache: _cache,
       data: _data,
       channels: _channels,
-      includeTares: true,
+      series: _forceGraphSeries,
       unit: _unit,
       gw: gw,
       gh: gh,
@@ -372,8 +375,6 @@ class _MinimapPainter extends CustomPainter {
       viewSpan: mapSpan,
       yMin: yMin,
       yMax: yMax,
-      firstUsableSample: oldestSample,
-      seriesFor: (bound) => _taredEnvelopeSeries(_data, bound),
       avgStrokeWidth: 1.0,
       avgAlpha: 180,
     );
@@ -1533,15 +1534,36 @@ void _drawMissingDataHatching(
   }
 }
 
-/// The tared-force rendering recipe for one channel: the exact per-sample
-/// evaluator (gap samples NaN, breaking the polyline — see
-/// [SampleStorageQueries.rawValueAt]) plus its bucket acceleration. The
-/// [EnvelopeSeries.bucketed] invariants hold by construction: the bucket
-/// raw-to-display map and the per-sample evaluator are the same conversion
-/// (the map is monotone, so raw bucket extremes map exactly to display
-/// extremes; only the bucket MEAN is off, by the board's nonlinearity).
-/// Shared by the force graph and the minimap so both plot the identical
-/// series.
+/// Everything a plotted series contributes to rendering and Y scaling. A
+/// shared force instance keeps the force graph and minimap on identical data
+/// and cache identity; the derivative has its own instance.
+@immutable
+final class _GraphSeriesSpec {
+  const new({
+    required this.firstSampleOffset,
+    required this.includeTares,
+    required this.perSecond,
+    required this.seriesFor,
+    required this.rawExtremes,
+  });
+
+  /// First differences at [GraphDataSource.oldestSample] need an evicted
+  /// predecessor, so their drawable range starts one sample later.
+  final int firstSampleOffset;
+
+  /// Tares affect values but cancel in first differences.
+  final bool includeTares;
+  final bool perSecond;
+  final EnvelopeSeries Function(GraphDataSource, _ConvertedChannel) seriesFor;
+
+  /// Raw-space bounds over an already retention-clamped window. Null when the
+  /// channel has no sample there.
+  final (double, double)? Function(GraphDataSource, int, int, int) rawExtremes;
+}
+
+/// The tared-force rendering recipe: the exact per-sample evaluator (gap
+/// samples NaN, breaking the polyline) plus bucket acceleration. Force and
+/// minimap share the descriptor below so they cannot drift apart.
 EnvelopeSeries _taredEnvelopeSeries(
   GraphDataSource data,
   _ConvertedChannel bound,
@@ -1552,36 +1574,109 @@ EnvelopeSeries _taredEnvelopeSeries(
   meanFromMvV: bound.meanFromMvV,
 );
 
-/// Fold [channels]' windowed raw extremes over `[start, end)` into one
-/// display range, each channel's bounds through its net map (both mapped
-/// bounds feed both ends, so a negative display multiplier can't invert the
-/// range). Null when no channel covers a sample. Gap samples hold a previous
-/// real value, so they can never extend the range: no exclusion needed.
-/// Shared by the force graph's Y range and the minimap.
-(double, double)? _foldNetExtremes(
+(double, double)? _rawValueExtremes(
   GraphDataSource data,
-  List<_ConvertedChannel> channels,
+  int channel,
   int start,
   int end,
+) => data.windowedRawExtremes(channel, start, end);
+
+/// Per-sample first difference in display units per second. Differencing the
+/// net map is exact under its piecewise calibration map; tare cancels.
+EnvelopeSeries _derivativeEnvelopeSeries(
+  GraphDataSource data,
+  _ConvertedChannel bound,
 ) {
+  final net = bound.netMap;
+  final rate = data.sampleRate.toDouble();
+  final channel = bound.channel;
+  double sampleAt(int j) {
+    if (!data.diffDefinedAt(j)) return double.nan;
+    return (net(data.rawAt(channel, j).toDouble()) -
+            net(data.rawAt(channel, j - 1).toDouble())) *
+        rate;
+  }
+
+  return EnvelopeSeries.bucketed(
+    sampleAt: sampleAt,
+    buckets: data.diffBucketsFor(channel),
+    // Bucket boundaries use the terminal-slope approximation in diffMap.
+    rawToDisplay: (diff) => bound.diffMap(diff) * rate,
+    diffGaps: data.gaps,
+  );
+}
+
+(double, double)? _rawDiffExtremes(
+  GraphDataSource data,
+  int channel,
+  int start,
+  int end,
+) => windowedDiffExtremes(
+  data.diffBucketsFor(channel),
+  start,
+  end,
+  (j) => data.rawDiffAt(channel, j),
+  data.gaps,
+);
+
+const _forceGraphSeries = _GraphSeriesSpec(
+  firstSampleOffset: 0,
+  includeTares: true,
+  perSecond: false,
+  seriesFor: _taredEnvelopeSeries,
+  rawExtremes: _rawValueExtremes,
+);
+
+const _derivativeGraphSeries = _GraphSeriesSpec(
+  firstSampleOffset: 1,
+  includeTares: false,
+  perSecond: true,
+  seriesFor: _derivativeEnvelopeSeries,
+  rawExtremes: _rawDiffExtremes,
+);
+
+/// Fold display extrema over every sample the block-aligned renderer can put
+/// into a bake. Both raw bounds are mapped because a negative display scale
+/// reverses their order. Null when no active channel covers a sample.
+(double, double)? _foldRenderExtremes(
+  GraphDataSource data,
+  _GraphSeriesSpec series,
+  List<_ConvertedChannel> channels,
+  double viewStart,
+  double viewEnd,
+  double graphWidth,
+) {
+  final (foldStart, foldEnd) = foldBlockSpan(
+    viewStart,
+    viewEnd,
+    blockSizeFor(viewEnd - viewStart, graphWidth),
+  );
+  final (start, end) = data.clampToRetained(foldStart, foldEnd);
+  final from = math.max(start, data.oldestSample + series.firstSampleOffset);
+  if (from >= end) return null;
+
   double? lo, hi;
   for (final bound in channels) {
-    final ext = data.windowedRawExtremes(bound.channel, start, end);
+    final ext = series.rawExtremes(data, bound.channel, from, end);
     if (ext == null) continue;
-    for (final v in [bound.netMap(ext.$1), bound.netMap(ext.$2)]) {
-      if (lo == null || v < lo) lo = v;
-      if (hi == null || v > hi) hi = v;
+    final display = series.seriesFor(data, bound).rawToDisplay;
+    for (final value in [display(ext.$1), display(ext.$2)]) {
+      if (lo == null || value < lo) lo = value;
+      if (hi == null || value > hi) hi = value;
     }
   }
-  // lo and hi are always assigned together; null means no channel folded.
   return lo == null ? null : (lo, hi!);
 }
+
+/// Canvas y grows downward: yMax maps to zero and yMin to the plot's bottom.
+double Function(double) _yProjection(double height, double yMin, double yMax) =>
+    (value) => height - (value - yMin) * height / (yMax - yMin);
 
 /// Paint the tile-cached envelope data layer for the window
 /// [viewStart, viewStart + viewSpan) mapped to x in [0, gw): the pipeline
 /// shared by the force graph, derivative graph, and minimap.
 ///
-/// [seriesFor] returns the per-channel rendering recipe. Cache keying: the
+/// [series] supplies the per-channel rendering recipe and cache identity. The
 /// display [unit], calibration version, and optional tare version are
 /// suppressing (never blitted once stale); the channel list is the ghost key
 /// (stale tiles keep blitting while swept); generation changes clear the cache.
@@ -1599,7 +1694,7 @@ bool _paintEnvelopeDataLayer(
   required GraphSurfaceCache cache,
   required GraphDataSource data,
   required List<_ConvertedChannel> channels,
-  required bool includeTares,
+  required _GraphSeriesSpec series,
   required DisplayUnit unit,
   required double gw,
   required double gh,
@@ -1608,15 +1703,13 @@ bool _paintEnvelopeDataLayer(
   required double viewSpan,
   required double yMin,
   required double yMax,
-  required int firstUsableSample,
-  required EnvelopeSeries Function(_ConvertedChannel channel) seriesFor,
   double avgStrokeWidth = 1.5,
   int avgAlpha = 255,
   int envAlpha = 60,
 }) {
   final totalSamples = data.totalSamples;
-
-  double valueToY(double val) => gh - (val - yMin) * gh / (yMax - yMin);
+  final firstUsableSample = data.oldestSample + series.firstSampleOffset;
+  final valueToY = _yProjection(gh, yMin, yMax);
 
   final int blockSize = blockSizeFor(viewSpan, gw);
   final double blockPx = blockSize * gw / viewSpan;
@@ -1640,7 +1733,7 @@ bool _paintEnvelopeDataLayer(
   final suppressKey = <Object?>[
     unit,
     data.calibrationVersion,
-    includeTares ? data.tareVersion : 0,
+    series.includeTares ? data.tareVersion : 0,
   ];
   final reductionCache = cache.reductions;
   reductionCache.prepare(
@@ -1697,7 +1790,7 @@ bool _paintEnvelopeDataLayer(
           firstUsableSample: firstUsableSample,
           channelIndex: bound.channel,
           reductionCache: reductionCache,
-          series: seriesFor(bound),
+          series: series.seriesFor(data, bound),
           valueToY: valueToY,
           clipEnvelopeSamples: end,
           avgStrokeWidth: avgStrokeWidth,
@@ -1904,10 +1997,7 @@ _GraphLayout? _setupGraphFrame(
     ..style = PaintingStyle.stroke;
 
   canvas.translate(_kGraphLeftSpace, topSpace);
-  final graphSz = Size(
-    size.width - _kGraphLeftSpace - kGraphRightSpace,
-    size.height - bottomSpace - topSpace,
-  );
+  final graphSz = _graphPlotSize(size, top: topSpace, bottom: bottomSpace);
 
   if (graphSz.width <= 0 || graphSz.height <= 0) return null;
 
@@ -1935,9 +2025,8 @@ _GraphLayout? _setupGraphFrame(
 ///
 /// Handles the pipeline common to both: frame setup, Y-range for the visible
 /// window, axes/grid, zero baseline, missing-data hatching, and the
-/// tile-cached envelope rendering. Subclasses define the series being
-/// plotted -- [series] (per-channel [EnvelopeSeries]) and [computeYRange] --
-/// plus layout tweaks and cache-key extras.
+/// tile-cached envelope rendering. Subclasses supply a shared [_GraphSeriesSpec]
+/// and their Y-range policy, plus optional graph-specific chrome.
 abstract class _TimeSeriesGraphPainter extends CustomPainter {
   final GraphDataSource _data;
   final DisplayUnit _unit;
@@ -1984,25 +2073,14 @@ abstract class _TimeSeriesGraphPainter extends CustomPainter {
   /// Whether to draw time labels below the X axis.
   bool get showXLabels => true;
 
-  /// Offset from [GraphDataSource.oldestSample] of the first sample the
-  /// series can be evaluated at (1 for a first difference).
-  int get firstSampleOffset => 0;
-
   // --- Series hooks --------------------------------------------------------
 
-  /// Returns the rendering recipe for [channel]: the per-sample evaluator
-  /// (value at an absolute sample index, in display units; NaN marks a
-  /// missing sample) plus optional bucket acceleration (see
-  /// [EnvelopeSeries.bucketed] for the invariants it must satisfy).
-  EnvelopeSeries series(_ConvertedChannel channel);
+  _GraphSeriesSpec get series;
 
   /// Y-axis range (display units) for the visible window. Null when no
   /// active channel is plottable in the window: the graph paints blank.
   /// [graphSz] sizes the block grid and tick density.
   YAxisRange? computeYRange(double viewStart, double viewEnd, Size graphSz);
-
-  /// Whether this series depends on tares. First differences cancel them.
-  bool get includeTares => false;
 
   /// Optional chrome drawn after the axes, before the data lines.
   void drawOverlay(Canvas canvas) {}
@@ -2028,7 +2106,7 @@ abstract class _TimeSeriesGraphPainter extends CustomPainter {
       // TODO: Y labels centered on the top/bottom border overhang the pane;
       // reserve their half-height and enough space at the Force/dF/dt seam.
       bottomSpace: showXLabels ? _kGraphBottomSpace : 4,
-      minSamples: 1 + firstSampleOffset,
+      minSamples: 1 + series.firstSampleOffset,
       frameColor: colorScheme.primary.withAlpha(150),
     );
     if (layout == null) return;
@@ -2045,7 +2123,7 @@ abstract class _TimeSeriesGraphPainter extends CustomPainter {
     // be invented, so no axes -- a bare frame and the reason. The LIVE
     // button (the workspace's overlay) is the way out. Partially evicted
     // windows draw normally below, clipped at the retention head.
-    if (viewEnd <= oldestSample + firstSampleOffset) {
+    if (viewEnd <= oldestSample + series.firstSampleOffset) {
       final retentionMin = (_data.maxViewableSamples / 60 / _data.sampleRate)
           .round();
       final parBuilder = ui.ParagraphBuilder(ui.ParagraphStyle(maxLines: 1))
@@ -2072,11 +2150,7 @@ abstract class _TimeSeriesGraphPainter extends CustomPainter {
     final yRange = computeYRange(viewStart, viewEnd, graphSz);
     if (yRange == null) return;
 
-    // Canvas y grows downward, so the axis is flipped: yMax maps to 0.
-    double valueToY(double val) {
-      return graphSz.height -
-          (val - yRange.yMin) * graphSz.height / (yRange.yMax - yRange.yMin);
-    }
+    final valueToY = _yProjection(graphSz.height, yRange.yMin, yRange.yMax);
 
     // -- Grid and labels --
     drawGutterChrome(canvas, graphSz, valueToY);
@@ -2181,7 +2255,7 @@ abstract class _TimeSeriesGraphPainter extends CustomPainter {
       cache: cache,
       data: _data,
       channels: _channels,
-      includeTares: includeTares,
+      series: series,
       unit: _unit,
       gw: graphSz.width,
       gh: graphSz.height,
@@ -2190,8 +2264,6 @@ abstract class _TimeSeriesGraphPainter extends CustomPainter {
       viewSpan: viewSamples,
       yMin: yRange.yMin,
       yMax: yRange.yMax,
-      firstUsableSample: oldestSample + firstSampleOffset,
-      seriesFor: series,
     );
     if (workRemains) bakePump.schedule();
   }
@@ -2225,24 +2297,27 @@ class _ForceGraphPainter extends _TimeSeriesGraphPainter {
   double get topSpace => 4;
 
   @override
-  bool get includeTares => true;
-
-  @override
-  EnvelopeSeries series(_ConvertedChannel channel) =>
-      _taredEnvelopeSeries(_data, channel);
+  _GraphSeriesSpec get series => _forceGraphSeries;
 
   @override
   YAxisRange? computeYRange(double viewStart, double viewEnd, Size graphSz) {
-    final (foldStart, foldEnd) = foldBlockSpan(
+    final ext = _foldRenderExtremes(
+      _data,
+      series,
+      _channels,
       viewStart,
       viewEnd,
-      blockSizeFor(viewEnd - viewStart, graphSz.width),
+      graphSz.width,
     );
-    // Include every sample the block-aligned renderer can put into a bake.
-    final ext = _foldNetExtremes(_data, _channels, foldStart, foldEnd);
     if (ext == null) return null;
 
-    return computeYAxisRange(ext.$1, ext.$2, _unit, graphSz.height);
+    return computeYAxisRange(
+      ext.$1,
+      ext.$2,
+      _unit,
+      graphSz.height,
+      perSecond: series.perSecond,
+    );
   }
 
   /// Limit bars in the right gutter: one column per channel, a rail zone from
@@ -2319,82 +2394,25 @@ class _DerivativeGraphPainter extends _TimeSeriesGraphPainter {
   double get topSpace => 2;
 
   @override
-  int get firstSampleOffset => 1; // first difference needs sample j-1
-
-  /// Per-sample first difference in raw counts (gap-edge NaN lives in
-  /// [SampleStorageQueries.diffDefinedAt]).
-  double Function(int j) _rawDiffAt(int channel) =>
-      (j) => _data.rawDiffAt(channel, j);
-
-  /// Per-sample first difference in display units per second: the channel's
-  /// net map differenced across adjacent samples (exact under the piecewise
-  /// map; tare cancels). NaN marks gap edges, breaking the polyline.
-  double Function(int j) _sampleAt(_ConvertedChannel bound) {
-    final net = bound.netMap;
-    final rate = _data.sampleRate.toDouble();
-    final ch = bound.channel;
-    return (j) {
-      if (!_data.diffDefinedAt(j)) return double.nan;
-      return (net(_data.rawAt(ch, j).toDouble()) -
-              net(_data.rawAt(ch, j - 1).toDouble())) *
-          rate;
-    };
-  }
-
-  /// Raw-diff -> display-units-per-second map for the bucket fast path of
-  /// [bound] (terminal-slope based, see [ChannelConverter.diffMap]).
-  double Function(double rawDiff) _diffDisplayFor(_ConvertedChannel bound) {
-    final diffMap = bound.diffMap;
-    final rate = _data.sampleRate.toDouble();
-    return (diff) => diffMap(diff) * rate;
-  }
-
-  @override
-  EnvelopeSeries series(_ConvertedChannel channel) => EnvelopeSeries.bucketed(
-    sampleAt: _sampleAt(channel),
-    buckets: _data.diffBucketsFor(channel.channel),
-    rawToDisplay: _diffDisplayFor(channel),
-    diffGaps: _data.gaps,
-  );
+  _GraphSeriesSpec get series => _derivativeGraphSeries;
 
   @override
   YAxisRange? computeYRange(double viewStart, double viewEnd, Size graphSz) {
-    final (foldStart, foldEnd) = foldBlockSpan(
+    final ext = _foldRenderExtremes(
+      _data,
+      series,
+      _channels,
       viewStart,
       viewEnd,
-      blockSizeFor(viewEnd - viewStart, graphSz.width),
+      graphSz.width,
     );
-    final (startI, endI) = _data.clampToRetained(foldStart, foldEnd);
-    // The first difference at index 0 has no predecessor.
-    final from = math.max(startI, _data.oldestSample + firstSampleOffset);
-
-    // Each channel folds via the bucket fast path through its own diff map
-    // (monotone, so both bounds fold safely). The gap-aware variant keeps
-    // synthetic gap-edge zeros out of the axis range (see
-    // [windowedDiffExtremes]).
-    double? dMin, dMax;
-    for (final bound in _channels) {
-      final ext = windowedDiffExtremes(
-        _data.diffBucketsFor(bound.channel),
-        from,
-        endI,
-        _rawDiffAt(bound.channel),
-        _data.gaps,
-      );
-      if (ext == null) continue;
-      final display = _diffDisplayFor(bound);
-      for (final d in [display(ext.$1), display(ext.$2)]) {
-        if (dMin == null || d < dMin) dMin = d;
-        if (dMax == null || d > dMax) dMax = d;
-      }
-    }
     // No channel data: degenerate 0..1 axis via [computeYAxisRange]'s guard.
     return computeYAxisRange(
-      dMin ?? 0.0,
-      dMax ?? 0.0,
+      ext?.$1 ?? 0.0,
+      ext?.$2 ?? 0.0,
       _unit,
       graphSz.height,
-      perSecond: true,
+      perSecond: series.perSecond,
     );
   }
 
