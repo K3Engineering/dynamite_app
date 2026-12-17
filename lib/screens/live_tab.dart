@@ -463,10 +463,6 @@ class LiveStats extends StatefulWidget {
   final DisplayUnit unit;
   final bool showDerivative;
 
-  /// Monotonic clock for stale deadlines. [Stopwatch.elapsed] is not driven by
-  /// widget-test time, so timing tests inject their own.
-  final Duration Function()? now;
-
   const new({
     super.key,
     required this.settings,
@@ -475,7 +471,6 @@ class LiveStats extends StatefulWidget {
     required this.ctrl,
     required this.unit,
     this.showDerivative = false,
-    this.now,
   });
 
   @override
@@ -484,23 +479,16 @@ class LiveStats extends StatefulWidget {
 
 class _LiveStatsState extends State<LiveStats> {
   static const _staleAfter = Duration(milliseconds: 650);
-  static final _clock = Stopwatch()..start();
 
   Timer? _staleTimer;
-  ({int generation, int end})? _attemptedBlock;
-  List<({double raw, double? mvV})>? _liveMeans;
-  Duration? _lastValidAt;
-  BoardCalibration? _board;
   bool _stale = false;
-
-  Duration get _now => widget.now?.call() ?? _clock.elapsed;
 
   @override
   void initState() {
     super.initState();
     widget.hub.statsChanges.addListener(_onStatsChanged);
     widget.ctrl.addListener(_onViewChanged);
-    _updateBlock();
+    _updateStaleness();
   }
 
   @override
@@ -509,15 +497,12 @@ class _LiveStatsState extends State<LiveStats> {
     if (oldWidget.hub != widget.hub) {
       oldWidget.hub.statsChanges.removeListener(_onStatsChanged);
       widget.hub.statsChanges.addListener(_onStatsChanged);
-      _attemptedBlock = null;
-      _liveMeans = null;
-      _lastValidAt = null;
     }
     if (oldWidget.ctrl != widget.ctrl) {
       oldWidget.ctrl.removeListener(_onViewChanged);
       widget.ctrl.addListener(_onViewChanged);
     }
-    _updateBlock();
+    _updateStaleness();
   }
 
   @override
@@ -528,44 +513,8 @@ class _LiveStatsState extends State<LiveStats> {
     super.dispose();
   }
 
-  void _onStatsChanged() => setState(_updateBlock);
+  void _onStatsChanged() => setState(_updateStaleness);
   void _onViewChanged() => setState(() {});
-
-  void _updateBlock() {
-    final hub = widget.hub;
-    final generation = hub.dataGeneration;
-    if (_attemptedBlock?.generation != generation) {
-      _liveMeans = null;
-      _lastValidAt = null;
-      _attemptedBlock = null;
-    }
-
-    final board = hub.boardCalibration;
-    if (!identical(_board, board)) {
-      _board = board;
-      final means = _liveMeans;
-      if (means != null) {
-        // Bucket mV/V sums disarm on a board-map replacement. Preserve the
-        // exact raw means and use the same raw-mean fallback as the graph.
-        _liveMeans = [for (final mean in means) (raw: mean.raw, mvV: null)];
-      }
-    }
-
-    final end = hub.latestCompletedLiveMeanBlockEnd;
-    final attempted = (generation: generation, end: end);
-    if (_attemptedBlock != attempted) {
-      _attemptedBlock = attempted;
-      final start = end - hub.liveMeanBlockSamples;
-      if (hub.liveMeanBlockIsValid(start, end)) {
-        _liveMeans = [
-          for (int ch = 0; ch < kAdcChannelCount; ch++)
-            hub.windowedAlignedMeans(ch, start, end),
-        ];
-        _lastValidAt = _now;
-      }
-    }
-    _updateStaleness();
-  }
 
   void _updateStaleness() {
     _staleTimer?.cancel();
@@ -575,12 +524,12 @@ class _LiveStatsState extends State<LiveStats> {
       return;
     }
 
-    final validAt = _lastValidAt;
-    if (validAt == null) {
+    final age = widget.hub.liveMeanAge;
+    if (age == null) {
       _stale = false;
       return;
     }
-    final remaining = _staleAfter - (_now - validAt);
+    final remaining = _staleAfter - age;
     if (remaining <= Duration.zero) {
       _stale = true;
       return;
@@ -593,9 +542,8 @@ class _LiveStatsState extends State<LiveStats> {
   }
 
   double? _liveValue(int channel) {
-    final means = _liveMeans;
-    if (means == null) return null;
-    final mean = means[channel];
+    final mean = widget.hub.liveMeans?[channel];
+    if (mean == null) return null;
     final converter = widget.hub.converterFor(channel);
     final rawMap = converter.netMap(widget.unit);
     if (rawMap == null) return null;

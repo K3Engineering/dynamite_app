@@ -21,6 +21,10 @@ import '../models/sample_slice.dart';
 import 'adc_sink.dart';
 import 'device_clock.dart';
 
+/// A completed Live block mean. [mvV] is null when the board sums are unarmed
+/// or were invalidated by a calibration change; callers fall back to [raw].
+typedef LiveMean = ({double raw, double? mvV});
+
 /// Storage and derived statistics for the live ADC stream.
 ///
 /// Dropped samples are tracked out-of-band in [gaps]; the ring buffer holds
@@ -44,16 +48,13 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
   int _sampleRateHz = 1000;
 
   /// Push the sample rate parsed from the device config readback (once per
-  /// link, after the feed subscription succeeds and before streaming). A 200 ms
-  /// stats block must contain a whole number of 100-sample buckets; unsupported
-  /// low rates fail here rather than selecting a second reduction algorithm.
+  /// link, after the feed subscription succeeds and before streaming).
   void setSampleRate(int hz) {
-    if (hz <= 0 || hz % (5 * bucketSize) != 0) {
+    if (hz < 5) {
       throw ArgumentError.value(
         hz,
         'hz',
-        'sample rate must give 200 ms blocks of whole $bucketSize-sample '
-            'buckets (a positive multiple of ${5 * bucketSize})',
+        'sample rate must give a nonempty 200 ms Live block',
       );
     }
     _sampleRateHz = hz;
@@ -64,25 +65,29 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
   /// pause transitions. Several blocks completed by one burst coalesce.
   Listenable get statsChanges => _statsChanges;
   final ChangeNotifier _statsChanges = ChangeNotifier();
-  int _lastStatsBlock = 0;
+  bool _statsDirty = false;
 
   void _notifyStats() => _statsChanges.notifyListeners();
 
   /// Samples in the non-overlapping, absolute-sample-grid Live averaging block.
   int get liveMeanBlockSamples => sampleRateHz ~/ 5;
 
-  /// End of the newest complete Live block. The partial block after it is never
-  /// published, including when one batch completes several blocks.
-  int get latestCompletedLiveMeanBlockEnd =>
-      (totalSamples ~/ liveMeanBlockSamples) * liveMeanBlockSamples;
+  final Float64List _blockSum = Float64List(kAdcChannelCount);
+  final Float64List _blockSumMvV = Float64List(kAdcChannelCount);
+  int _blockMvVValidMask = 0;
+  bool _blockHasGap = false;
+  List<LiveMean>? _liveMeans;
+  Duration? _lastValidBlockAt;
 
-  /// Whether `[start, end)` is one complete retained, gap-free Live block.
-  bool liveMeanBlockIsValid(int start, int end) =>
-      end - start == liveMeanBlockSamples &&
-      start >= oldestSample &&
-      start % liveMeanBlockSamples == 0 &&
-      end <= totalSamples &&
-      !gaps.overlaps(start, end);
+  /// Latest completed gap-free block. Gapped blocks never overwrite it.
+  List<LiveMean>? get liveMeans => _liveMeans;
+
+  /// Age on the constructor's monotonic clock; null before the first good
+  /// block. Kept in the hub so a widget remount cannot renew freshness.
+  Duration? get liveMeanAge {
+    final validAt = _lastValidBlockAt;
+    return validAt == null ? null : _now() - validAt;
+  }
 
   /// Per-channel tare offset in raw counts; null = no offset. Null is
   /// first-class, not zero counts (the board's physical zero is its dead-short
@@ -221,7 +226,12 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
     }
   }
 
-  new({Duration Function()? now}) : _deviceClock = DeviceClock(now: now) {
+  static final Stopwatch _clock = Stopwatch()..start();
+  final Duration Function() _now;
+
+  new({Duration Function()? now})
+    : _now = now ?? (() => _clock.elapsed),
+      _deviceClock = DeviceClock(now: now) {
     clear();
   }
 
@@ -241,7 +251,11 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
     streamStartedAt = DateTime.now();
     lastDataAt = null;
     packetAnchor = null;
-    _lastStatsBlock = 0;
+    _statsDirty = false;
+    _blockMvVValidMask = 0;
+    _blockHasGap = false;
+    _liveMeans = null;
+    _lastValidBlockAt = null;
     _deviceClock.clear();
     gaps.clear();
     for (int i = 0; i < kAdcChannelCount; ++i) {
@@ -396,7 +410,7 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
     }
     _pendingTare = null;
     _tareVersion++;
-    _notifyStats();
+    _statsDirty = true;
   }
 
   /// Append one decoded sample (one value per channel); [totalSamples] always
@@ -407,20 +421,56 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
       values.length >= kAdcChannelCount,
       'frame has ${values.length} values, expected $kAdcChannelCount',
     );
+    final blockOffset = totalSamples % liveMeanBlockSamples;
+    if (blockOffset == 0) {
+      _blockMvVValidMask = (1 << kAdcChannelCount) - 1;
+    }
     for (int i = 0; i < kAdcChannelCount; ++i) {
       final int val = values[i];
       _currentRaw[i] = val;
       if (ChannelLimits.isClipped(val)) {
         _pendingClipMask |= 1 << i;
       }
-      _addData(val, i);
+      final mvV = _addData(val, i);
+      if (!_blockHasGap) {
+        final channelBit = 1 << i;
+        if (blockOffset == 0) {
+          _blockSum[i] = val.toDouble();
+          _blockSumMvV[i] = mvV ?? 0.0;
+        } else {
+          _blockSum[i] += val;
+          if ((_blockMvVValidMask & channelBit) != 0 && mvV != null) {
+            _blockSumMvV[i] += mvV;
+          }
+        }
+        if (mvV == null) _blockMvVValidMask &= ~channelBit;
+      }
     }
     totalSamples++;
+    if (totalSamples % liveMeanBlockSamples == 0) _completeLiveMeanBlock();
 
     final pending = _pendingTare;
     if (pending != null && --pending.remaining == 0) {
       _commitTare(pending);
     }
+  }
+
+  void _completeLiveMeanBlock() {
+    if (!_blockHasGap) {
+      final count = liveMeanBlockSamples;
+      _liveMeans = [
+        for (int ch = 0; ch < kAdcChannelCount; ch++)
+          (
+            raw: _blockSum[ch] / count,
+            mvV: (_blockMvVValidMask & (1 << ch)) != 0
+                ? _blockSumMvV[ch] / count
+                : null,
+          ),
+      ];
+      _lastValidBlockAt = _now();
+    }
+    _statsDirty = true;
+    _blockHasGap = false;
   }
 
   /// Record [count] dropped samples (the decoder detected a gap in the packet
@@ -453,6 +503,12 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
       _ingest[ch].addRepeatedGap(start, toInject, value);
     }
     totalSamples = end;
+    if (end ~/ liveMeanBlockSamples != start ~/ liveMeanBlockSamples) {
+      _statsDirty = true;
+    }
+    // A gap ending on a boundary leaves no partial block to invalidate. Any
+    // other end position makes the partial block ineligible for publication.
+    _blockHasGap = end % liveMeanBlockSamples != 0;
   }
 
   /// Copy the [count] samples at [startIdx] out of the ring with the span's gap
@@ -512,9 +568,8 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
       _pendingTare = null;
     }
     gaps.pruneBefore(totalSamples - maxDataSz); // ring-wrap hygiene
-    final statsBlock = totalSamples ~/ liveMeanBlockSamples;
-    if (statsBlock != _lastStatsBlock) {
-      _lastStatsBlock = statsBlock;
+    if (_statsDirty) {
+      _statsDirty = false;
       _notifyStats();
     }
     notifyListeners();
@@ -533,11 +588,16 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
       return;
     }
     _boardCalibration = calibration;
-    // Any change away from an old map makes its bucket-summed mV/V history
-    // stale. The buckets re-arm only on an ingest reset (a new stream).
+    // Any change away from an old map makes its converted history stale. The
+    // buckets re-arm only on an ingest reset (a new stream).
     if (prev != null) {
       for (final acc in _valueBuckets) {
         acc.disarmMvV();
+      }
+      _blockMvVValidMask = 0;
+      final means = _liveMeans;
+      if (means != null) {
+        _liveMeans = [for (final mean in means) (raw: mean.raw, mvV: null)];
       }
     }
     _calibrationVersion++;
@@ -723,12 +783,12 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
         sampleRateHz;
   }
 
-  void _addData(int val, int idx) {
+  double? _addData(int val, int idx) {
     // The previous-value read is safe for totalSamples == 0 (Dart % is
     // non-negative) and ignored by the ingest diff rule there.
     final int prev = rawAt(idx, totalSamples - 1);
     _rawData[idx][totalSamples % maxDataSz] = val;
-    _ingest[idx].add(totalSamples, val, prev);
+    return _ingest[idx].add(totalSamples, val, prev);
   }
 
   @override

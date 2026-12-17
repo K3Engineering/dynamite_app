@@ -163,36 +163,6 @@ extension GraphSeriesQueries on GraphDataSource {
       (i) => rawAt(ch, i).toDouble(),
     );
   }
-
-  /// Exact means over a retained, bucket-aligned range. The mV/V mean is null
-  /// when converted sums were never armed or were disarmed by a board-map
-  /// change; callers then use the graph's raw-mean approximation.
-  ({double raw, double? mvV}) windowedAlignedMeans(int ch, int start, int end) {
-    final buckets = valueBucketsFor(ch);
-    final bs = buckets.bucketSize;
-    if (end <= start ||
-        start < oldestSample ||
-        end > totalSamples ||
-        start % bs != 0 ||
-        end % bs != 0) {
-      throw ArgumentError(
-        'mean range [$start, $end) must be nonempty, retained and aligned '
-        'to $bs-sample buckets',
-      );
-    }
-
-    double rawSum = 0;
-    double mvSum = 0;
-    final sumsMvV = buckets.sumMvV;
-    final numBuckets = buckets.mins.length;
-    for (int b = start ~/ bs; b < end ~/ bs; b++) {
-      final slot = b % numBuckets;
-      rawSum += buckets.sums[slot];
-      if (sumsMvV != null) mvSum += sumsMvV[slot];
-    }
-    final count = end - start;
-    return (raw: rawSum / count, mvV: sumsMvV == null ? null : mvSum / count);
-  }
 }
 
 /// A [Listenable] that never fires; use as [GraphDataSource.repaint] for

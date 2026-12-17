@@ -313,14 +313,22 @@ void main() {
     });
 
     group('Live mean blocks', () {
-      test('only rates whose 200 ms block is bucket-aligned are accepted', () {
-        expect(() => DataHub().setSampleRate(250), throwsArgumentError);
+      test('200 ms blocks do not depend on graph bucket alignment', () {
         expect(() => DataHub().setSampleRate(0), throwsArgumentError);
-        for (final hz in [500, 1000, 2000, 64000]) {
+        expect(() => DataHub().setSampleRate(4), throwsArgumentError);
+        for (final hz in [250, 500, 1000, 2000, 64000]) {
           final hub = DataHub()..setSampleRate(hz);
           expect(hub.liveMeanBlockSamples, hz ~/ 5);
-          expect(hub.liveMeanBlockSamples % DataHub.bucketSize, 0);
         }
+
+        final hub = DataHub()..setSampleRate(250);
+        final frame = Int32List(channels);
+        for (int i = 0; i < 50; i++) {
+          frame.fillRange(0, channels, i);
+          hub.addSampleFrame(frame);
+        }
+        hub.commitBatch(0);
+        expect(hub.liveMeans![0].raw, 24.5);
       });
 
       test('stats publish at block boundaries, not packets', () {
@@ -334,7 +342,7 @@ void main() {
           hub.commitBatch(start);
         }
         expect(publications, 1);
-        expect(hub.latestCompletedLiveMeanBlockEnd, 200);
+        expect(hub.liveMeans![0].raw, 20);
 
         final start = hub.totalSamples;
         feed(hub, frameOf(30), 20);
@@ -356,57 +364,64 @@ void main() {
           hub.commitBatch(0);
 
           expect(publications, 1);
-          expect(hub.latestCompletedLiveMeanBlockEnd, 600);
-          expect(hub.windowedAlignedMeans(0, 400, 600).raw, 499.5);
+          expect(hub.liveMeans![0].raw, 499.5);
         },
       );
 
-      test(
-        '64 ksps resolves one complete 128-bucket block per publication',
-        () {
-          final hub = DataHub()..setSampleRate(64000);
-          var publications = 0;
-          hub.statsChanges.addListener(() => publications++);
-          final frame = Int32List(channels);
-          final count = hub.liveMeanBlockSamples;
-          for (int i = 0; i < count; i++) {
-            frame.fillRange(0, channels, i);
-            hub.addSampleFrame(frame);
-          }
-          hub.commitBatch(0);
+      test('a later gapped block preserves the last valid burst block', () {
+        var elapsed = Duration.zero;
+        final hub = DataHub(now: () => elapsed);
+        final frame = Int32List(channels);
+        for (int i = 0; i < 400; i++) {
+          frame.fillRange(0, channels, i);
+          hub.addSampleFrame(frame);
+        }
+        elapsed = const Duration(milliseconds: 250);
+        hub.addDroppedFrames(200);
+        hub.commitBatch(0);
 
-          expect(count, 12800);
-          expect(publications, 1);
-          expect(hub.latestCompletedLiveMeanBlockEnd, count);
-          expect(hub.windowedAlignedMeans(0, 0, count).raw, (count - 1) / 2);
-        },
-      );
+        expect(hub.liveMeans![0].raw, 299.5);
+        expect(hub.liveMeanAge, elapsed);
+      });
 
-      test(
-        'a block is invalid when partial, missing, or no longer retained',
-        () {
-          final hub = DataHub();
-          expect(hub.liveMeanBlockIsValid(0, 200), isFalse);
-          feed(hub, frameOf(100), 190);
-          expect(hub.latestCompletedLiveMeanBlockEnd, 0);
-          expect(hub.liveMeanBlockIsValid(0, 200), isFalse);
+      test('64 ksps folds 12,800 samples into one publication', () {
+        final hub = DataHub()..setSampleRate(64000);
+        var publications = 0;
+        hub.statsChanges.addListener(() => publications++);
+        final frame = Int32List(channels);
+        final count = hub.liveMeanBlockSamples;
+        for (int i = 0; i < count; i++) {
+          frame.fillRange(0, channels, i);
+          hub.addSampleFrame(frame);
+        }
+        hub.commitBatch(0);
 
-          feed(hub, frameOf(100), 10);
-          expect(hub.liveMeanBlockIsValid(0, 200), isTrue);
-          hub.addDroppedFrames(100);
-          feed(hub, frameOf(200), 100);
-          expect(hub.liveMeanBlockIsValid(200, 400), isFalse);
+        expect(count, 12800);
+        expect(publications, 1);
+        expect(hub.liveMeans![0].raw, (count - 1) / 2);
+      });
 
-          hub.addDroppedFrames(DataHub.maxDataSz);
-          expect(
-            hub.liveMeanBlockIsValid(
-              hub.latestCompletedLiveMeanBlockEnd - 200,
-              hub.latestCompletedLiveMeanBlockEnd,
-            ),
-            isFalse,
-          );
-        },
-      );
+      test('partial and gapped blocks never become the published mean', () {
+        var elapsed = Duration.zero;
+        final hub = DataHub(now: () => elapsed);
+        expect(hub.liveMeans, isNull);
+        feed(hub, frameOf(100), 190);
+        hub.commitBatch(0);
+        expect(hub.liveMeans, isNull);
+
+        feed(hub, frameOf(100), 10);
+        hub.commitBatch(190);
+        expect(hub.liveMeans![0].raw, 100);
+        elapsed = const Duration(milliseconds: 200);
+        hub.addDroppedFrames(100);
+        feed(hub, frameOf(200), 100);
+        hub.commitBatch(200);
+        expect(hub.liveMeans![0].raw, 100);
+        expect(hub.liveMeanAge, elapsed);
+
+        hub.addDroppedFrames(DataHub.maxDataSz);
+        expect(hub.liveMeans![0].raw, 100);
+      });
 
       test('raw means are exact and armed board sums supply mV/V means', () {
         final hub = DataHub()..updateBoardCalibration(nominalBoard());
@@ -418,13 +433,31 @@ void main() {
           frame.fillRange(0, channels, i);
           hub.addSampleFrame(frame);
         }
-        final mean = hub.windowedAlignedMeans(0, 0, 200);
+        final mean = hub.liveMeans![0];
         expect(mean.raw, 99.5);
         expect(mean.mvV, isNotNull);
         expect(
           mean.mvV,
           closeTo(hub.calibrationFor(0).board!.mvVFromRaw(99.5), 1e-12),
         );
+
+        hub.updateBoardCalibration(null);
+        expect(hub.liveMeans![0].raw, 99.5);
+        expect(hub.liveMeans![0].mvV, isNull);
+      });
+
+      test('an in-packet tare waits for the batch stats publication', () {
+        final hub = DataHub();
+        final publicationSizes = <int>[];
+        hub.statsChanges.addListener(
+          () => publicationSizes.add(hub.totalSamples),
+        );
+        hub.requestTare();
+        final start = hub.totalSamples;
+        feed(hub, frameOf(100), 1024);
+        expect(publicationSizes, isEmpty);
+        hub.commitBatch(start);
+        expect(publicationSizes, [1024]);
       });
 
       test(
@@ -1086,19 +1119,6 @@ void main() {
         expect(g.rangesIn(20, 30).toList(), isEmpty);
         expect(g.rangesIn(0, 5).toList(), isEmpty);
         expect(g.rangesIn(40, 100).toList(), isEmpty);
-      });
-
-      test('overlaps honors half-open ranges around every gap edge', () {
-        final g = GapList()
-          ..append(10, 20)
-          ..append(30, 40);
-        for (final range in [(0, 10), (20, 30), (40, 50), (25, 25)]) {
-          expect(g.overlaps(range.$1, range.$2), isFalse, reason: '$range');
-        }
-        for (final range in [(0, 11), (10, 20), (19, 30), (35, 35 + 1)]) {
-          expect(g.overlaps(range.$1, range.$2), isTrue, reason: '$range');
-        }
-        expect(() => g.overlaps(2, 1), throwsArgumentError);
       });
 
       test('pruneBefore drops and clamps ranges', () {

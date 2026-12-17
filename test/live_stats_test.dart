@@ -19,9 +19,13 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   Future<({DataHub hub, GraphController ctrl, Future<void> Function() unmount})>
-  pumpStats(WidgetTester tester, {required Duration Function() now}) async {
+  pumpStats(
+    WidgetTester tester, {
+    required Duration Function() now,
+    DataHub? existingHub,
+  }) async {
     final prefs = await SharedPreferences.getInstance();
-    final hub = DataHub();
+    final hub = existingHub ?? DataHub(now: now);
     final ctrl = GraphController(minLiveSpan: 200);
     final stats = LiveStats(
       settings: AppSettings(prefs: prefs),
@@ -34,7 +38,6 @@ void main() {
       hub: hub,
       ctrl: ctrl,
       unit: DisplayUnit.raw,
-      now: now,
     );
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: stats)));
     addTearDown(ctrl.dispose);
@@ -184,6 +187,26 @@ void main() {
       await fixture.unmount();
     },
   );
+
+  testWidgets('mounting an old hub snapshot preserves its staleness', (
+    tester,
+  ) async {
+    var elapsed = Duration.zero;
+    final hub = DataHub(now: () => elapsed);
+    feed(hub, 100, 200);
+    elapsed = const Duration(milliseconds: 650);
+    final fixture = await pumpStats(
+      tester,
+      now: () => elapsed,
+      existingHub: hub,
+    );
+
+    final staleColor = Theme.of(tester.element(find.text('+100').first))
+        .colorScheme
+        .outline;
+    expect(liveColor(tester, '+100'), staleColor);
+    await fixture.unmount();
+  });
 
   testWidgets('a new stream drops the prior mean and cancels its deadline', (
     tester,
