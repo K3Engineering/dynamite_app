@@ -722,8 +722,7 @@ void main() {
   });
 
   /// Tests for [KvsFlashTransport]: the document-level view over the per-key
-  /// KVS, against [MockBlePlatform]'s KVS emulation (fakeAsync, like
-  /// kvs_client_test.dart).
+  /// KVS, against [MockBlePlatform]'s KVS emulation under [fakeAsync].
   group('KvsFlashTransport', () {
     const deviceId = '2';
 

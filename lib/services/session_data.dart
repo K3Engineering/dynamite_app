@@ -45,12 +45,10 @@ class SessionData implements GraphDataSource {
   /// peaks); null per channel on an empty session.
   final List<(double, double)?> _extremes;
 
-  /// Per-channel bucket aggregates over [bucketSize]-sample windows of the
-  /// raw values. Mirrors DataHub's live buckets (same [BucketAccumulator])
-  /// so the graphs can downsample cheaply. Gap samples hold the previous
-  /// real value, so buckets are always fully populated and need no
-  /// missing-data handling.
-  final int bucketSize = kBucketSize;
+  /// Per-channel bucket aggregates over fixed-size windows of the raw values.
+  /// Mirrors DataHub's live buckets (same [BucketAccumulator]) so the graphs
+  /// can downsample cheaply. Gap samples hold the previous real value, so
+  /// buckets are always fully populated and need no missing-data handling.
   final List<BucketAccumulator> _valueBuckets;
 
   /// Per-channel bucket aggregates of the first-difference series

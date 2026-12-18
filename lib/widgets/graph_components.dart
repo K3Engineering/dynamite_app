@@ -88,7 +88,6 @@ void _handleGraphPointerScroll(
 final class _ConvertedChannel {
   const new _({
     required this.channel,
-    required this.tare,
     required this.netMap,
     required this.meanFromMvV,
     required this.diffMap,
@@ -113,7 +112,6 @@ final class _ConvertedChannel {
     if (diff == null) return null;
     return _ConvertedChannel._(
       channel: channel,
-      tare: converter.tare,
       netMap: net,
       meanFromMvV: converter.netMeanMvVMap(unit),
       diffMap: diff,
@@ -124,9 +122,6 @@ final class _ConvertedChannel {
   }
 
   final int channel;
-
-  /// Tare offset in counts; null = untared ([ChannelConverter.tare]).
-  final double? tare;
 
   /// Raw -> display value, net of tare ([ChannelConverter.netMap]).
   final double Function(double raw) netMap;

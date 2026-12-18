@@ -343,13 +343,12 @@ void main() {
   });
 
   test(
-    'stopSession folds a finalization failure into the returned error',
+    'stopSession returns failure without throwing on finalization failure',
     () async {
       // Point the store at sessions root that cannot be created (a regular
-      // file sits in its way): the writer's first-packet create fails, no
-      // id is ever latched, and the failure must surface as the returned
-      // error — stopSession also runs on unawaited auto-stop paths, so it
-      // must never throw itself.
+      // file sits in its way): the writer's first-packet create fails, and the
+      // failure must surface as the result type — stopSession also runs on
+      // unawaited auto-stop paths, so it must never throw itself.
       final blocker = File('${tmp.path}/sessions');
       await blocker.create();
       SessionStore.instance = SessionStore.over(
@@ -364,7 +363,6 @@ void main() {
       final stop = await recording.stopSession();
       expect(recording.sessionInProgress, isFalse);
       expect(stop, isA<StopSessionFailed>());
-      expect((stop as StopSessionFailed).sessionId, isNull);
     },
   );
 

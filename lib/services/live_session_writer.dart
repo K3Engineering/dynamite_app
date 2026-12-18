@@ -161,9 +161,6 @@ class LiveSessionWriter {
   /// append.
   int? get ssnOrigin => _ssnOrigin;
 
-  /// The rate stamped in the journal.
-  int get sampleRate => header.sampleRate;
-
   /// Capacity of the producer's ring, the backlog bound for the backpressure
   /// latch in [appendData].
   final int sourceRingCapacity;
@@ -270,9 +267,3 @@ class LiveSessionWriter {
     await run.sink.close();
   }
 }
-
-/// The first write's factory: meta + first packet in, open sink out.
-typedef SessionSinkFactory = Future<SessionDataSink> Function(
-  SessionMeta meta,
-  Uint8List firstData,
-);

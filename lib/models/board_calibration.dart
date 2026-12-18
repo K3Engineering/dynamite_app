@@ -204,9 +204,7 @@ const int kCalPointCount = 5;
 /// points bracket a load cell's full-scale range, the middle one is the
 /// dead-short zero.
 const int kCalIdxPosFs = 0;
-const int kCalIdxPosMid = 1;
 const int kCalIdxZero = 2;
-const int kCalIdxNegMid = 3;
 const int kCalIdxNegFs = 4;
 
 /// Display labels for the [kCalPointCount] configs — the tap pairs wired at

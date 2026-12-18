@@ -410,7 +410,7 @@ void main() {
         codec.fillGapSentinels(bytes, [(1, 3), (4, 5)]);
         final decoded = decode(bytes);
 
-        expect(decoded.gaps.toJson(), '[[1,3],[4,5]]');
+        expect(decoded.gaps.rangesIn(0, 5).toList(), [(1, 3), (4, 5)]);
         // Gap frames hold the previous real value (frame 0 at first; the
         // last real frame 3 for the second gap).
         for (int ch = 0; ch < channels; ch++) {
@@ -429,13 +429,13 @@ void main() {
       test('a gap running to the last frame closes at the frame count', () {
         final bytes = packFrames(frames);
         codec.fillGapSentinels(bytes, [(3, 5)]);
-        expect(decode(bytes).gaps.toJson(), '[[3,5]]');
+        expect(decode(bytes).gaps.rangesIn(0, 5).toList(), [(3, 5)]);
       });
 
       test('adjacent gap ranges merge in the decoded GapList', () {
         final bytes = packFrames(frames);
         codec.fillGapSentinels(bytes, [(1, 2), (2, 4)]);
-        expect(decode(bytes).gaps.toJson(), '[[1,4]]');
+        expect(decode(bytes).gaps.rangesIn(0, 5).toList(), [(1, 4)]);
       });
 
       test('trailing partial bytes throw — a torn tail is damage', () {
