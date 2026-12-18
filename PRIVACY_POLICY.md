@@ -9,7 +9,9 @@ The Application collects information when you download and use it. This informat
 - Your device's Internet Protocol address
 - The pages of the Application that you visit, the time and date of your visit, the time spent on those pages
 - The time spent on the Application
-- your operating system you use
+- The operating system you use
+
+Settings and recorded measurements are stored locally on your device.
 
 ## Cookies and tracking technologies
 
@@ -29,7 +31,7 @@ For a better experience while using the Application, the Service Provider may re
 
 ## Third Party Access
 
-Only aggregated, anonymized data is periodically transmitted to external services to aid the Service Provider in improving the Application and their service. The Service Provider may share your information with third parties in the ways that are described in this privacy statement.
+The Service Provider may share your information with third parties in the ways that are described in this privacy statement.
 
 ## International Data Transfers
 
@@ -40,6 +42,11 @@ The Service Provider or its third-party service providers may transfer personal 
 - Your consent, where required and legally permitted
 
 Data protection laws in other countries may differ from those in your jurisdiction. Where required by law, the Service Provider will apply appropriate safeguards and obtain any consent required for the transfer.
+
+Please note that the Application utilizes third-party services that have their own Privacy Policy about handling data. Below are the links to the Privacy Policy of the third-party service providers used by the Application:
+
+- [Cloudflare](https://www.cloudflare.com/privacypolicy/)
+- [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)
 
 The Service Provider may disclose User Provided and Automatically Collected Information:
 
