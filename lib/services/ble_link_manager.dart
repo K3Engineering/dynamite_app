@@ -411,10 +411,10 @@ class BleLinkManager extends ChangeNotifier {
 
   void Function(Uint8List data) _onAdcData;
 
-  /// A flash document arrived during connect-time setup. Runs while the link
-  /// is still [SettingUp] so [RigState.boardCalibration] exists by the first
-  /// streaming notification.
-  final void Function(DeviceFlash flash) onDeviceFlash;
+  /// A flash document and its originating backend arrived during connect-time
+  /// setup. Runs while the link is still [SettingUp] so
+  /// [RigState.boardCalibration] exists by the first streaming notification.
+  final void Function(LinkBackend backend, DeviceFlash flash) onDeviceFlash;
 
   void Function(int sampleRateHz) _onSampleRate;
 
@@ -957,7 +957,7 @@ class BleLinkManager extends ChangeNotifier {
       // A parse failure is a value (InvalidBoardCalibration), not a link
       // failure.
       final flash = DeviceFlash.fromKvs(snapshot, pgaGains: adcConfig.pgaGains);
-      onDeviceFlash(flash);
+      onDeviceFlash(backend, flash);
 
       setup.phase = BtLinkState.subscribing;
       notifyListeners();

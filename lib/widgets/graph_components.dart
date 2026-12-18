@@ -29,6 +29,15 @@ export 'graph/envelope_renderer.dart';
 export 'graph/graph_controller.dart';
 export 'graph/tile_cache.dart';
 
+extension GraphDataSourceBounds on GraphDataSource {
+  /// Capture the controller's inputs from one source state.
+  GraphBounds get graphBounds => (
+    totalSamples: totalSamples,
+    oldestSample: oldestSample,
+    generation: dataGeneration,
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Shared graph layout constants
 // ---------------------------------------------------------------------------
@@ -60,19 +69,13 @@ void _handleGraphPointerScroll(
   double graphWidth,
 ) {
   if (event is! PointerScrollEvent) return;
-  final totalSamples = data.totalSamples;
-  if (totalSamples == 0 || graphWidth <= 0) return;
+  final bounds = data.graphBounds;
+  if (bounds.totalSamples == 0 || graphWidth <= 0) return;
 
   final focalFrac = ((event.localPosition.dx - _kGraphLeftSpace) / graphWidth)
       .clamp(0.0, 1.0);
   final zoomFactor = event.scrollDelta.dy < 0 ? 1.2 : 1 / 1.2;
-  ctrl.zoom(
-    zoomFactor,
-    focalFrac,
-    totalSamples,
-    data.oldestSample,
-    generation: data.dataGeneration,
-  );
+  ctrl.zoom(zoomFactor, focalFrac, bounds);
 }
 
 // ---------------------------------------------------------------------------
@@ -194,33 +197,28 @@ class _MinimapState extends State<_Minimap> {
     super.dispose();
   }
 
-  /// The minimap's window: `(totalSamples, (mapStart, mapSpan))` in
-  /// fractional samples, or null when there is nothing to map (no data, or a
-  /// plot too narrow to divide by). The window is the same snapshot the
-  /// painter draws from (see [_GraphGeometry]), so a gesture maps onto
-  /// exactly the scale on screen.
-  (int, (double, double))? _mapWindow() {
+  /// The minimap's fractional-sample window, or null when there is nothing to
+  /// map. The window is the same snapshot the painter draws from (see
+  /// [_GraphGeometry]), so a gesture maps onto exactly the scale on screen.
+  (double, double)? _mapWindow() {
     final graphWidth = _graphPlotWidth(context.size!.width);
-    final totalSamples = widget.dataSource.totalSamples;
-    if (totalSamples == 0 || graphWidth <= 0) return null;
+    if (widget.dataSource.totalSamples == 0 || graphWidth <= 0) return null;
     final geo = widget.geometry.value;
-    return (totalSamples, (geo.mapStart, geo.mapSpan));
+    return (geo.mapStart, geo.mapSpan);
   }
 
   void _onMinimapTap(TapDownDetails d) {
     final graphWidth = _graphPlotWidth(context.size!.width);
     final window = _mapWindow();
     if (window == null) return;
-    final (totalSamples, (mapStart, mapSpan)) = window;
+    final (mapStart, mapSpan) = window;
     final frac = ((d.localPosition.dx - _kGraphLeftSpace) / graphWidth).clamp(
       0.0,
       1.0,
     );
     widget.graphCtrl.centerOn(
       (mapStart + frac * mapSpan).round(),
-      totalSamples,
-      widget.dataSource.oldestSample,
-      generation: widget.dataSource.dataGeneration,
+      widget.dataSource.graphBounds,
     );
   }
 
@@ -228,12 +226,10 @@ class _MinimapState extends State<_Minimap> {
     final graphWidth = _graphPlotWidth(context.size!.width);
     final window = _mapWindow();
     if (window == null) return;
-    final (totalSamples, (_, mapSpan)) = window;
+    final (_, mapSpan) = window;
     widget.graphCtrl.pan(
       (d.delta.dx * mapSpan / graphWidth).round(),
-      totalSamples,
-      widget.dataSource.oldestSample,
-      generation: widget.dataSource.dataGeneration,
+      widget.dataSource.graphBounds,
     );
   }
 
@@ -383,7 +379,7 @@ class _MinimapPainter extends CustomPainter {
     // The viewport box is the main graphs' window from the same snapshot,
     // so it sits exactly where the graphs' window sits. A parked window
     // stays pinned in absolute time as eviction passes it (see
-    // [GraphController.effectiveRange]), so the box slides off the left;
+    // [GraphController.resolve]), so the box slides off the left;
     // clamp it to the map or its border would draw into the Y-label gutter.
     // Fully off it collapses to a line on the left edge -- the main graph
     // shows the "beyond history" state.
@@ -414,7 +410,7 @@ class _MinimapPainter extends CustomPainter {
 // ---------------------------------------------------------------------------
 
 /// Pan/pinch handling for one plot surface. The px<->sample mapping reads
-/// the controller's INTEGER windows ([GraphController.effectiveRange]), not
+/// the controller's INTEGER windows ([GraphController.resolve]), not
 /// the floated paint window ([_GraphGeometry]): right-edge gestures snap to
 /// live ([GraphController.zoomTo]), so the only residual mismatch is a
 /// rolling view gliding under an in-flight gesture, bounded by the
@@ -436,29 +432,26 @@ class _InteractiveGraphAreaState extends State<_InteractiveGraphArea> {
   ({double focalX, int startSample, int span, bool wasLive})? _session;
 
   void _onScaleStart(ScaleStartDetails details) {
-    final total = widget.data.totalSamples;
-    if (total == 0) return;
+    final bounds = widget.data.graphBounds;
+    if (bounds.totalSamples == 0) return;
 
-    final (s, e) = widget.ctrl.effectiveRange(
-      total,
-      widget.data.oldestSample,
-      generation: widget.data.dataGeneration,
-    );
+    final resolution = widget.ctrl.resolve(bounds);
+    final (s, e) = resolution.range;
     _session = (
       focalX: details.localFocalPoint.dx,
       startSample: s,
       span: e - s,
-      wasLive: widget.ctrl.isLive,
+      wasLive: resolution.viewport is GraphLive,
     );
   }
 
   void _onScaleUpdate(ScaleUpdateDetails details) {
     final graphWidth = _graphPlotWidth(context.size!.width);
-    final total = widget.data.totalSamples;
     final session = _session;
-    if (total == 0 || session == null || graphWidth <= 0) return;
-
-    final oldestSample = widget.data.oldestSample;
+    final bounds = widget.data.graphBounds;
+    if (bounds.totalSamples == 0 || session == null || graphWidth <= 0) {
+      return;
+    }
 
     if (details.scale != 1.0) {
       // Anchored to the gesture-start window so tracking stays stable while
@@ -470,9 +463,7 @@ class _InteractiveGraphAreaState extends State<_InteractiveGraphArea> {
         baseStart: session.startSample,
         baseSpan: session.span,
         anchorLiveEdge: session.wasLive,
-        totalSamples: total,
-        oldestSample: oldestSample,
-        generation: widget.data.dataGeneration,
+        bounds: bounds,
       );
     } else {
       final dx = details.localFocalPoint.dx - session.focalX;
@@ -480,9 +471,7 @@ class _InteractiveGraphAreaState extends State<_InteractiveGraphArea> {
       widget.ctrl.applyWindow(
         session.startSample + deltaSamples,
         session.span,
-        total,
-        oldestSample,
-        generation: widget.data.dataGeneration,
+        bounds,
       );
     }
   }
@@ -741,17 +730,15 @@ class _LiveButton extends StatelessWidget {
     return ListenableBuilder(
       listenable: Listenable.merge([ctrl, data.repaint]),
       builder: (context, _) {
-        if (data.totalSamples == 0) {
+        final bounds = data.graphBounds;
+        if (bounds.totalSamples == 0) {
           return const SizedBox.shrink();
         }
-        final (start, end) = ctrl.effectiveRange(
-          data.totalSamples,
-          data.oldestSample,
-          generation: data.dataGeneration,
-        );
-        if (ctrl.isLive) {
+        final resolution = ctrl.resolve(bounds);
+        if (resolution.viewport is GraphLive) {
           return const SizedBox.shrink();
         }
+        final (start, end) = resolution.range;
         return Positioned(
           right: 64,
           top: 8,
@@ -759,12 +746,8 @@ class _LiveButton extends StatelessWidget {
             message: 'Return to live data',
             excludeFromSemantics: true,
             child: FilledButton.icon(
-              onPressed: () => ctrl.goLive(
-                span: end - start,
-                totalSamples: data.totalSamples,
-                oldestSample: data.oldestSample,
-                generation: data.dataGeneration,
-              ),
+              onPressed: () =>
+                  ctrl.goLive(span: end - start, bounds: data.graphBounds),
               icon: const Icon(Icons.fast_forward, size: 16),
               label: const Text('LIVE'),
               style: FilledButton.styleFrom(
@@ -828,13 +811,11 @@ class GraphZoomControls extends StatelessWidget {
   /// Zoom by [factor] (>1 in, <1 out), anchored at the live edge when
   /// following it and at the window center otherwise.
   void _zoomBy(double factor) {
-    if (data.totalSamples <= 0) return;
-    final (s, e) = ctrl.effectiveRange(
-      data.totalSamples,
-      data.oldestSample,
-      generation: data.dataGeneration,
-    );
-    _zoomToSpan(((e - s) / factor).round(), s, e);
+    final bounds = data.graphBounds;
+    if (bounds.totalSamples <= 0) return;
+    final resolution = ctrl.resolve(bounds);
+    final (s, e) = resolution.range;
+    _zoomToSpan(((e - s) / factor).round(), bounds, resolution);
   }
 
   /// Set an exact window span in samples. [GraphController.zoomTo] clamps;
@@ -842,37 +823,30 @@ class GraphZoomControls extends StatelessWidget {
   /// auto-expanding show-everything view over mature data. Anchoring matches
   /// [_zoomBy].
   void _applySpan(int spanSamples) {
-    if (data.totalSamples <= 0) return;
-    final (s, e) = ctrl.effectiveRange(
-      data.totalSamples,
-      data.oldestSample,
-      generation: data.dataGeneration,
-    );
-    _zoomToSpan(spanSamples, s, e);
+    final bounds = data.graphBounds;
+    if (bounds.totalSamples <= 0) return;
+    _zoomToSpan(spanSamples, bounds, ctrl.resolve(bounds));
   }
 
-  void _zoomToSpan(int spanSamples, int baseStart, int baseEnd) {
+  void _zoomToSpan(int spanSamples, GraphBounds bounds, GraphResolution base) {
+    final isLive = base.viewport is GraphLive;
+    final (baseStart, baseEnd) = base.range;
     ctrl.zoomTo(
       spanSamples,
-      ctrl.isLive ? 1.0 : 0.5,
+      isLive ? 1.0 : 0.5,
       baseStart: baseStart,
       baseSpan: baseEnd - baseStart,
-      anchorLiveEdge: ctrl.isLive,
-      totalSamples: data.totalSamples,
-      oldestSample: data.oldestSample,
-      generation: data.dataGeneration,
+      anchorLiveEdge: isLive,
+      bounds: bounds,
     );
   }
 
   /// Open the exact-span dialog prefilled with the current window. A typed
   /// span beyond the retained data clamps inside [GraphController.zoomTo].
   Future<void> _promptCustomSpan(BuildContext context) async {
-    if (data.totalSamples <= 0) return;
-    final (start, end) = ctrl.effectiveRange(
-      data.totalSamples,
-      data.oldestSample,
-      generation: data.dataGeneration,
-    );
+    final bounds = data.graphBounds;
+    if (bounds.totalSamples <= 0) return;
+    final (start, end) = ctrl.resolve(bounds).range;
     final seconds = await showDialog<double>(
       context: context,
       builder: (_) =>
@@ -954,9 +928,8 @@ class GraphZoomControls extends StatelessWidget {
                       child: Text(label),
                     ),
                 MenuItemButton(
-                  onPressed: () => _applySpan(
-                    ctrl.defaultLiveSpan(data.totalSamples, data.oldestSample),
-                  ),
+                  onPressed: () =>
+                      _applySpan(ctrl.defaultLiveSpan(data.graphBounds)),
                   child: const Text('All'),
                 ),
                 MenuItemButton(
@@ -1093,11 +1066,7 @@ class _SpanReadout extends StatelessWidget {
     return ListenableBuilder(
       listenable: Listenable.merge([ctrl, data.repaint]),
       builder: (context, _) {
-        final (start, end) = ctrl.effectiveRange(
-          data.totalSamples,
-          data.oldestSample,
-          generation: data.dataGeneration,
-        );
+        final (start, end) = ctrl.resolve(data.graphBounds).range;
         return Container(
           // Wide enough for hours-folded spans ("1:00:00") in bold tabular
           // figures; replay windows can legitimately exceed an hour.
@@ -1919,8 +1888,9 @@ typedef _GraphGeometry = ({
 /// [GraphController.minLiveSpan] for a young stream) with its right edge
 /// floated on the same projection.
 _GraphGeometry _computeGeometry(GraphDataSource data, GraphController ctrl) {
-  final int totalInt = data.totalSamples;
-  final int oldestInt = data.oldestSample;
+  final bounds = data.graphBounds;
+  final int totalInt = bounds.totalSamples;
+  final int oldestInt = bounds.oldestSample;
   final double total = totalInt.toDouble();
 
   // The update's single clock read. Null before a live stream's first batch
@@ -1934,13 +1904,10 @@ _GraphGeometry _computeGeometry(GraphDataSource data, GraphController ctrl) {
     );
   }
 
-  final (viewStart, viewEnd) = ctrl.effectiveRange(
-    totalInt,
-    oldestInt,
-    generation: data.dataGeneration,
-  );
+  final resolution = ctrl.resolve(bounds);
+  final (viewStart, viewEnd) = resolution.range;
   final double vStart, vEnd;
-  switch (ctrl.viewport) {
+  switch (resolution.viewport) {
     case GraphLive(:final span?):
       vEnd = liveEdge(span.toDouble());
       vStart = vEnd - span;
@@ -1952,9 +1919,7 @@ _GraphGeometry _computeGeometry(GraphDataSource data, GraphController ctrl) {
       vEnd = viewEnd.toDouble();
   }
 
-  final double mapEnd = liveEdge(
-    ctrl.defaultLiveSpan(totalInt, oldestInt).toDouble(),
-  );
+  final double mapEnd = liveEdge(ctrl.defaultLiveSpan(bounds).toDouble());
   final double mapSpan = math.max(
     mapEnd - oldestInt,
     ctrl.minLiveSpan.toDouble(),

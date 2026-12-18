@@ -14,19 +14,22 @@ typedef WithFeedPaused = Future<T> Function<T>(Future<T> Function() body);
 /// (see `BleLinkManager`), so a backend on an established link is always
 /// usable.
 abstract interface class LinkBackend {
-  /// Write the load-cell slot keys (`lc0.cap`, ...): the only keys the app
-  /// owns on the device. The backend SETs/DELs slot keys and leaves every
-  /// other key — the factory board half, unknown keys — untouched.
+  /// Diff the load-cell slot keys (`lc0.cap`, ...) against [base], then SET/DEL
+  /// only those app-owned keys. [reconcileAll] rewrites every desired slot key
+  /// and deletes every other owned key after a possibly-partial earlier save.
   /// Returns the post-write snapshot used to verify normalization. Throws on
   /// failure — the caller keeps its pending edits.
-  Future<KvsSnapshot> writeSlots(Map<String, String> lcKeys);
+  Future<KvsSnapshot> writeSlots(
+    KvsSnapshot base,
+    Map<String, String> lcKeys, {
+    bool reconcileAll = false,
+  });
 
   /// Delete the User-namespace calibration group (a user-initiated revert to
-  /// the factory calibration). Deletes exactly the cal-group keys the snapshot
-  /// holds and nothing else — never Factory keys, never slot keys. Returns the
-  /// post-delete snapshot. Throws on refusal or when no User calibration
-  /// remains.
-  Future<KvsSnapshot> revertUserCalibration();
+  /// the factory calibration). Deletes exactly the cal-group keys in [base] —
+  /// never Factory keys, never slot keys. Returns the post-delete snapshot.
+  /// Throws on refusal or when no User calibration remains.
+  Future<KvsSnapshot> revertUserCalibration(KvsSnapshot base);
 
   /// Read the device KVS snapshot during connect-time setup.
   /// Empty folders when the device holds no keys (an unprovisioned unit).

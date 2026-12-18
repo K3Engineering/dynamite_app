@@ -42,7 +42,7 @@ void main() {
     final link = BleLinkManager(
       events: events,
       demo: demo,
-      onDeviceFlash: (_) {},
+      onDeviceFlash: (_, _) {},
       onAdcData: (_) {},
       onSampleRate: (_) {},
     );
@@ -339,17 +339,17 @@ class _DevicesFixture {
     link = BleLinkManager(
       events: events,
       demo: demo,
-      onDeviceFlash: (flash) => rig.onFlashRead(
+      onDeviceFlash: (backend, flash) => rig.onFlashRead(
         link.connectedDeviceId,
         link.connectedDeviceName,
         flash,
+        backend,
       ),
       onAdcData: (_) {},
       onSampleRate: hub.setSampleRate,
       isRecording: () => recording.sessionInProgress,
     );
     rig = RigState(
-      backend: () => link.backend,
       connectedDeviceName: () => link.connectedDeviceName,
       prefs: prefs,
       events: events,

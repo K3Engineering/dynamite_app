@@ -727,7 +727,7 @@ void main() {
       final decoder = AdcPacketDecoder(hub);
       final link = BleLinkManager(
         events: events,
-        onDeviceFlash: (flash) => hub.updateBoardCalibration(flash.board),
+        onDeviceFlash: (_, flash) => hub.updateBoardCalibration(flash.board),
         onAdcData: decoder.onDataPacket,
         onSampleRate: (_) {},
       );

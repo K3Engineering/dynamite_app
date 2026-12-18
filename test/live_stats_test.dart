@@ -31,7 +31,6 @@ void main() {
     final stats = LiveStats(
       settings: AppSettings(prefs: prefs),
       rig: RigState(
-        backend: () => null,
         connectedDeviceName: () => 'Bench unit',
         prefs: prefs,
         events: AppEvents(),

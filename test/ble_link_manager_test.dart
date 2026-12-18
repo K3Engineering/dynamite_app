@@ -17,6 +17,7 @@ import 'package:dynamite_app/services/bt_device_config.dart';
 import 'package:dynamite_app/services/data_hub.dart';
 import 'package:dynamite_app/services/demo_device.dart';
 import 'package:dynamite_app/services/kvs_protocol.dart';
+import 'package:dynamite_app/services/link_backend.dart';
 import 'package:dynamite_app/services/ota_client.dart';
 import 'package:dynamite_app/services/rig_state.dart';
 import 'package:dynamite_app/services/stream_reset_coordinator.dart';
@@ -69,7 +70,7 @@ void main() {
     /// [BleLinkManager.onAdcData] directly). [onDeviceFlash] defaults to a
     /// no-op; tests that inspect the delivered flash pass their own.
     (BleLinkManager, List<AppEvent>) wire({
-      void Function(DeviceFlash flash)? onDeviceFlash,
+      void Function(LinkBackend backend, DeviceFlash flash)? onDeviceFlash,
       void Function(Uint8List data)? onAdcData,
       void Function(int sampleRateHz)? onSampleRate,
       bool? isWeb,
@@ -83,7 +84,7 @@ void main() {
       final link = BleLinkManager(
         events: events,
         demo: DemoDevice(),
-        onDeviceFlash: onDeviceFlash ?? (_) {},
+        onDeviceFlash: onDeviceFlash ?? (_, _) {},
         onAdcData: onAdcData ?? (_) {},
         onSampleRate: onSampleRate ?? (_) {},
         isWeb: isWeb ?? kIsWeb,
@@ -1205,7 +1206,7 @@ void main() {
         mock.seedKvs(kvsFromDoc(''));
         KvsSnapshot? servedSnapshot;
         final (link, seen) = wire(
-          onDeviceFlash: (flash) => servedSnapshot = flash.kvs,
+          onDeviceFlash: (_, flash) => servedSnapshot = flash.kvs,
         );
 
         unawaited(link.connectToDevice(deviceId));
@@ -1229,7 +1230,9 @@ void main() {
           kvsFromDoc('adc_fsr=1.2\nexc=soon\nafe_gain=101\ncharging=enabled'),
         );
         DeviceFlash? delivered;
-        final (link, seen) = wire(onDeviceFlash: (flash) => delivered = flash);
+        final (link, seen) = wire(
+          onDeviceFlash: (_, flash) => delivered = flash,
+        );
 
         unawaited(link.connectToDevice(deviceId));
         async.elapse(const Duration(seconds: 4));
@@ -1278,7 +1281,10 @@ void main() {
         Object? error;
         unawaited(
           link.backend!
-              .writeSlots(slotsWith(cap: '250'))
+              .writeSlots(
+                kvsFromDoc(demoBoardCalibrationDoc),
+                slotsWith(cap: '250'),
+              )
               .then((_) {}, onError: (Object e) => error = e),
         );
         async.elapse(const Duration(seconds: 1));
@@ -1319,7 +1325,10 @@ void main() {
         Object? nameError;
         unawaited(
           link.backend!
-              .writeSlots(slotsWith(cap: '250'))
+              .writeSlots(
+                kvsFromDoc(demoBoardCalibrationDoc),
+                slotsWith(cap: '250'),
+              )
               .then((_) {}, onError: (Object e) => writeError = e),
         );
         unawaited(
@@ -1381,7 +1390,10 @@ void main() {
         Object? error;
         unawaited(
           link.backend!
-              .writeSlots(slotsWith(cap: '250'))
+              .writeSlots(
+                kvsFromDoc(demoBoardCalibrationDoc),
+                slotsWith(cap: '250'),
+              )
               .then((_) {}, onError: (Object e) => error = e),
         );
         async.elapse(const Duration(seconds: 1));
@@ -1763,7 +1775,7 @@ void main() {
     test('demo device serves the fixture calibration document', () {
       fakeAsync((async) {
         DeviceFlash? served;
-        final (link, seen) = wire(onDeviceFlash: (flash) => served = flash);
+        final (link, seen) = wire(onDeviceFlash: (_, flash) => served = flash);
         settleStartup(async);
 
         unawaited(link.connectToDemoDevice());
@@ -1904,7 +1916,7 @@ void main() {
       () {
         fakeAsync((async) {
           var deliveries = 0;
-          final (link, seen) = wire(onDeviceFlash: (_) => deliveries++);
+          final (link, seen) = wire(onDeviceFlash: (_, _) => deliveries++);
           unawaited(link.connectToDevice(deviceId));
           async.elapse(const Duration(milliseconds: 1500));
           expect(link.linkState, BtLinkState.connected);
@@ -2152,7 +2164,7 @@ void main() {
       final link = BleLinkManager(
         events: AppEvents(),
         demo: DemoDevice(),
-        onDeviceFlash: (_) {},
+        onDeviceFlash: (_, _) {},
         onAdcData: (_) {},
         onSampleRate: (_) {},
       );
@@ -2357,18 +2369,18 @@ void main() {
       final decoder = AdcPacketDecoder(hub);
       late final BleLinkManager link;
       final rig = RigState(
-        backend: () => link.backend,
         connectedDeviceName: () => link.connectedDeviceName,
         prefs: prefs,
         events: events,
       );
       link = BleLinkManager(
         events: events,
-        onDeviceFlash: (flash) {
+        onDeviceFlash: (backend, flash) {
           rig.onFlashRead(
             link.connectedDeviceId,
             link.connectedDeviceName,
             flash,
+            backend,
           );
         },
         onAdcData: decoder.onDataPacket,
