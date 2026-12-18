@@ -41,6 +41,7 @@ dependencies:
   cross_file: ^0.3.5+5
   package_info_plus: ^10.1.0
   wakelock_plus: ^1.8.2
+  url_launcher: ^6.3.2
 
   # CSV export: file_picker gives the save-as dialog / browser download on
   # all six platforms; share_plus provides the share sheet (unsupported on

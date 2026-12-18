@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../models/app_meta.dart';
 import '../models/display_unit.dart';
@@ -122,6 +123,21 @@ class _SettingsTabState extends State<SettingsTab> {
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
+              ),
+              TextButton.icon(
+                onPressed: () {
+                  unawaited(
+                    launchUrl(
+                      Uri.https(
+                        'github.com',
+                        '/K3Engineering/dynamite_app/blob/main/PRIVACY_POLICY.md',
+                      ),
+                      mode: LaunchMode.externalApplication,
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.open_in_new),
+                label: const Text('Privacy policy'),
               ),
             ],
           ),
