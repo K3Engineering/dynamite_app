@@ -5,7 +5,7 @@
     "display": "standalone",
     "background_color": "#0C2560",
     "theme_color": "#0C2560",
-    "description": "Dynomite Client App.",
+    "description": "Dynamite Client App.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
