@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 /// Sorted, disjoint, half-open `[start, end)` ranges of missing samples, in
 /// absolute sample indices. The ring buffer itself holds ordinary (held)
 /// values inside gaps, so nothing else in the pipeline needs to know about
@@ -76,40 +74,4 @@ class GapList {
   }
 
   void clear() => _bounds.clear();
-
-  /// JSON-encode as `[[start,end],...]`.
-  String toJson() => jsonEncode([
-    for (int k = 0; k < _bounds.length; k += 2) [_bounds[k], _bounds[k + 1]],
-  ]);
-
-  /// Parse the [toJson] format. Strict: malformed input throws
-  /// [FormatException] — a malformed document (including ranges that are
-  /// empty, inverted, overlapping or out of order) violates the
-  /// sorted-disjoint invariant [contains] binary-searches on, and silently
-  /// degrading to "no gaps" would fabricate continuity. (Adjacent ranges
-  /// are valid and merge on [append].)
-  factory fromJson(String json) {
-    final gaps = GapList();
-    final parsed = jsonDecode(json);
-    if (parsed is! List) {
-      throw const FormatException('gap list must be a JSON list');
-    }
-    var lastEnd = 0;
-    for (final pair in parsed) {
-      if (pair is! List || pair.length != 2) {
-        throw const FormatException('gap range must be a [start, end] pair');
-      }
-      final s = pair[0], e = pair[1];
-      if (s is! num || e is! num) {
-        throw const FormatException('gap bounds must be numbers');
-      }
-      final start = s.toInt(), end = e.toInt();
-      if (start < 0 || end <= start || start < lastEnd) {
-        throw const FormatException('gap ranges must be increasing');
-      }
-      gaps.append(start, end);
-      lastEnd = end;
-    }
-    return gaps;
-  }
 }

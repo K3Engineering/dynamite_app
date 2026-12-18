@@ -16,12 +16,13 @@ import '../services/session_data.dart';
 import '../services/session_store.dart';
 import '../utils/format.dart';
 import '../widgets/channel_stats_table.dart';
-import '../widgets/dialogs.dart';
 import '../widgets/session_flows.dart';
 import '../widgets/empty_placeholder.dart';
 import '../widgets/graph_components.dart';
 import '../widgets/graph_view_controls.dart';
 import '../widgets/snackbars.dart';
+
+enum _SessionAction { rename, notes, downloadCsv, shareCsv, delete }
 
 class SessionDetailScreen extends StatefulWidget {
   const new({super.key, required this.session});
@@ -111,18 +112,18 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
     appBar: AppBar(
       title: Text(session.name.isEmpty ? untitledSessionName : session.name),
       actions: [
-        PopupMenuButton<String>(
+        PopupMenuButton<_SessionAction>(
           onSelected: (action) => unawaited(_onMenuAction(action, session)),
           itemBuilder: (_) => [
-            const PopupMenuItem(value: 'rename', child: Text('Rename')),
-            const PopupMenuItem(value: 'notes', child: Text('Edit notes')),
+            const PopupMenuItem(value: .rename, child: Text('Rename')),
+            const PopupMenuItem(value: .notes, child: Text('Edit notes')),
             PopupMenuItem(
-              value: 'download_csv',
+              value: .downloadCsv,
               enabled: _loadState is _Ready,
               child: const Text('Download CSV'),
             ),
             PopupMenuItem(
-              value: 'share_csv',
+              value: .shareCsv,
               enabled: _loadState is _Ready && fileShareSupportedHere,
               child: Text(
                 'Share CSV'
@@ -130,7 +131,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
               ),
             ),
             PopupMenuItem(
-              value: 'delete',
+              value: .delete,
               child: Text(
                 'Delete',
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
@@ -307,28 +308,35 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
     );
   }
 
-  Future<void> _onMenuAction(String action, SessionSummary session) async {
-    try {
-      switch (action) {
-        case 'rename':
-          await _showRenameDialog(session);
-        case 'notes':
-          await _showNotesDialog(session);
-        case 'download_csv':
-          final state = _loadState;
-          if (state is _Ready) {
-            await _downloadCsv(session, state.data);
-          }
-        case 'share_csv':
-          final state = _loadState;
-          if (state is _Ready) {
-            await _shareCsv(session, state.data);
-          }
-        case 'delete':
-          await _deleteAndPop(session);
-      }
-    } catch (error) {
-      _showActionError(error);
+  Future<void> _onMenuAction(
+    _SessionAction action,
+    SessionSummary session,
+  ) async {
+    switch (action) {
+      case .rename:
+        await renameSessionFlow(
+          context,
+          sessionId: session.id,
+          currentName: session.name,
+        );
+      case .notes:
+        await notesSessionFlow(
+          context,
+          sessionId: session.id,
+          currentNotes: session.notes,
+        );
+      case .downloadCsv:
+        final state = _loadState;
+        if (state is _Ready) {
+          await _downloadCsv(session, state.data);
+        }
+      case .shareCsv:
+        final state = _loadState;
+        if (state is _Ready) {
+          await _shareCsv(session, state.data);
+        }
+      case .delete:
+        await _deleteAndPop(session);
     }
   }
 
@@ -338,25 +346,6 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
         ScaffoldMessenger.of(context),
         'Session action failed: $error',
       );
-    }
-  }
-
-  Future<void> _showRenameDialog(SessionSummary session) => renameSessionFlow(
-    context,
-    sessionId: session.id,
-    currentName: session.name,
-  );
-
-  Future<void> _showNotesDialog(SessionSummary session) async {
-    final newNotes = await showTextPrompt(
-      context,
-      title: 'Edit notes',
-      label: 'Notes',
-      initial: session.notes,
-      maxLines: 5,
-    );
-    if (newNotes != null) {
-      await SessionStore.instance.setSessionNotes(session.id, newNotes);
     }
   }
 

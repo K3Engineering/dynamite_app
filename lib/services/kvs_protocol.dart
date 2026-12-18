@@ -30,11 +30,13 @@ const String kvsFolderSettings = 'S';
 /// the model layer, not here).
 const String kvsKeyDeviceName = 'device_name';
 
-/// Firmware limits (user_kvs.cpp): keys up to 15 chars, values up to 128
-/// chars, and the whole request frame up to 240 bytes.
+/// Firmware limits (user_kvs.cpp): keys up to 15 chars and values up to 128
+/// chars.
 const int kvsMaxKeyLength = 15;
 const int kvsMaxValueLength = 128;
-const int kvsMaxFrameLength = 240;
+
+// unused, but here for reference
+// const int kvsMaxFrameLength = 240;
 
 /// The NVS value type firmware reports for string entries in IDX payloads
 /// (NVS_TYPE_STR from nvs.h), as hex text.

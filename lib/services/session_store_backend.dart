@@ -18,8 +18,8 @@ abstract interface class SessionDataSink {
   String get id;
 
   /// Append [bytes] (whole frames, gap sentinels already filled by the
-  /// writer) and flush; returns the file's byte length after this append —
-  /// the ack the finalize-time write count check compares against.
+  /// writer) and flush; returns the file's byte length for the live byte total.
+  /// Finalization independently queries the closed file's length.
   Future<int> append(Uint8List bytes);
 
   /// Release the open handle. Called once at finalize/abort.

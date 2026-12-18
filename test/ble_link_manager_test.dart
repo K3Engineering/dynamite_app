@@ -27,8 +27,7 @@ import 'helpers/mockble.dart';
 
 void main() {
   /// Tests for the [BleLinkManager] state machine against [MockBlePlatform],
-  /// driven deterministically with [fakeAsync] (same harness as
-  /// mockble_test.dart — no real time passes).
+  /// driven deterministically with [fakeAsync]; no real time passes.
   ///
   /// Mock timing: hwDelay 200 ms (availability), netDelay 1 s (connect /
   /// discoverServices). KVS commands (subscription, flash read), the ADC
@@ -2116,7 +2115,7 @@ void main() {
 
   /// Link-level tests for the Settings-namespace device name: the connect-time
   /// read, the display-name overlay, and the [BleLinkManager.setDeviceName]
-  /// write path, over MockBlePlatform (fakeAsync, like mockble_test.dart).
+  /// write path, over [MockBlePlatform] under [fakeAsync].
   group('Device name', () {
     group('grammar', () {
       test('accepts natural ASCII names up to the BLE payload cap', () {
@@ -2348,8 +2347,8 @@ void main() {
   /// isn't diffed against the old stream's counter. A dropped link additionally
   /// forgets the dead device's board calibration.
   ///
-  /// Same mock-BLE + fakeAsync harness as mockble_test.dart, with a
-  /// [StreamResetCoordinator] added — its link observation performs the resets.
+  /// The same mock-BLE + [fakeAsync] harness with a [StreamResetCoordinator]
+  /// added — its link observation performs the resets.
   group('StreamResetCoordinator', () {
     // The mock device that advertises the ADC service (see _generateServices).
     const deviceId = '2';

@@ -56,9 +56,7 @@ final class StopSessionRefused extends StopSessionResult {
 /// Finalized cleanly, but nothing was ever recorded (no session directory was
 /// created).
 final class StopSessionNothingRecorded extends StopSessionResult {
-  const new(this.name);
-
-  final String name;
+  const new();
 }
 
 /// Finalized cleanly to disk.
@@ -70,13 +68,9 @@ final class StopSessionSaved extends StopSessionResult {
 }
 
 /// Finalization failed (a latched write error or a finalize-step throw); the
-/// session may be truncated. [sessionId] is null when no data reached storage.
+/// session may be truncated.
 final class StopSessionFailed extends StopSessionResult {
-  const new(this.error, this.name, {this.sessionId});
-
-  final Object error;
-  final String name;
-  final String? sessionId;
+  const new();
 }
 
 /// The recording lifecycle: exactly one state at a time, and every operation
@@ -273,8 +267,8 @@ class RecordingController extends ChangeNotifier {
     _set(const _Stopping());
 
     // finalizeSession flushes through the writer's serialized queue, draining
-    // any in-flight appends first. Its failure is folded into the result, not
-    // thrown: stopSession also runs on unawaited auto-stop paths, where a
+    // any in-flight appends first. Its failure is folded into the result type,
+    // not thrown: stopSession also runs on unawaited auto-stop paths, where a
     // throw would be an unhandled async error.
     Object? error;
     try {
@@ -288,10 +282,10 @@ class RecordingController extends ChangeNotifier {
     _set(const _Idle());
     final sessionId = writer.sessionId;
     if (error != null) {
-      return StopSessionFailed(error, name, sessionId: sessionId);
+      return const StopSessionFailed();
     }
     return sessionId == null
-        ? StopSessionNothingRecorded(name)
+        ? const StopSessionNothingRecorded()
         : StopSessionSaved(sessionId, name);
   }
 

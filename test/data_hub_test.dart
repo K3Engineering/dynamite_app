@@ -1171,60 +1171,10 @@ void main() {
         g.append(150, 160);
         expect(g.rangesIn(0, 200).toList(), [(150, 160)]);
       });
-
-      test('JSON round-trip', () {
-        final g = GapList()
-          ..append(10, 20)
-          ..append(30, 40);
-        expect(g.toJson(), '[[10,20],[30,40]]');
-        final parsed = GapList.fromJson(g.toJson());
-        expect(parsed.rangesIn(0, 100).toList(), [(10, 20), (30, 40)]);
-        expect(GapList.fromJson('[]').isEmpty, isTrue);
-        expect(() => GapList.fromJson('garbage'), throwsFormatException);
-      });
-
-      test('fromJson throws on empty, inverted, and non-monotonic ranges', () {
-        // contains() binary-searches the sorted-disjoint invariant; corrupt
-        // documents throw rather than degrade — silently dropping gaps would
-        // fabricate continuity. The caller flags the damage.
-        expect(() => GapList.fromJson('[[10,10]]'), throwsFormatException);
-        expect(() => GapList.fromJson('[[10,5]]'), throwsFormatException);
-        expect(
-          () => GapList.fromJson('[[30,40],[10,20]]'),
-          throwsFormatException,
-        );
-        // Out of order before append ever sees it (the StateError live-edge
-        // precondition can therefore never fire from fromJson inputs).
-        expect(
-          () => GapList.fromJson('[[10,11],[5,6]]'),
-          throwsFormatException,
-        );
-        expect(
-          () => GapList.fromJson('[[10,30],[20,40]]'),
-          throwsFormatException,
-        );
-        expect(() => GapList.fromJson('[1,2]'), throwsFormatException);
-        // A range is exactly [start, end]: a triple (or any other arity) hits
-        // the same strictness.
-        expect(() => GapList.fromJson('[[1,2,3]]'), throwsFormatException);
-        expect(() => GapList.fromJson('[["a","b"]]'), throwsFormatException);
-        expect(() => GapList.fromJson('{}'), throwsFormatException);
-      });
-
-      test('fromJson accepts adjacent ranges (they merge on append)', () {
-        expect(
-          GapList.fromJson('[[10,20],[20,30]]').rangesIn(0, 100).toList(),
-          [(10, 30)],
-        );
-        expect(GapList.fromJson('[[1,2],[2,3]]').rangesIn(0, 100).toList(), [
-          (1, 3),
-        ]);
-      });
     });
   });
 
-  /// The decoder gate honoring [DataHub.paused] lives in
-  /// adc_packet_decoder_test.dart.
+  /// The decoder gate honoring [DataHub.paused] lives in adc_protocol_test.dart.
   group('monitoring pause', () {
     late DataHub hub;
 

@@ -253,8 +253,8 @@ class _WebSessionDataSink implements SessionDataSink {
 
   final SinkWorkerTransport _transport;
 
-  /// One packet, appended and flushed in the worker; the ack's file length
-  /// is the finalize-time count check's "persisted" side.
+  /// One packet, appended and flushed in the worker; its length feeds the live
+  /// byte total.
   @override
   Future<int> append(Uint8List bytes) async =>
       (await _transport.request('append', id: id, bytes: bytes)).intResult;

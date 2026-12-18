@@ -1128,7 +1128,8 @@ void main() {
           sampleRate: hub.sampleRateHz,
         );
 
-        final int sessBuckets = ((n - 1) ~/ sess.bucketSize) + 1;
+        final int sessBuckets =
+            ((n - 1) ~/ sess.valueBucketsFor(0).bucketSize) + 1;
         for (int ch = 0; ch < channels; ch++) {
           final hubVal = hub.valueBucketsFor(ch);
           final hubDiff = hub.diffBucketsFor(ch);

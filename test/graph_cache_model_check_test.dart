@@ -19,11 +19,10 @@ import 'package:dynamite_app/widgets/graph/tile_cache_functional.dart';
 //     bake-pump busy-loop shape).
 //
 // The "no cycle of bake-carrying edges" half of quiescence is NOT proven
-// here (only its one-frame special case, via progress); longer cycles are
-// the sim harness's job (graph_cache_sim_test.dart). What this file gives
-// that the sim cannot: the state space is CLOSED under the enumerated
-// transitions (the run reports whether closure was reached), so these
-// invariants hold for every reachable geometry, not a sampled one.
+// here (only its one-frame special case, via progress). The state space is
+// CLOSED under the enumerated transitions (the run reports whether closure
+// was reached), so the checked invariants hold for every reachable geometry,
+// not a sampled one.
 //
 // One tier, tagged 'slow' and run as its own CI job: sized for a per-PR check
 // but not for the PR suite's wall time. A 12-sample universe reaches closure at
@@ -33,7 +32,7 @@ import 'package:dynamite_app/widgets/graph/tile_cache_functional.dart';
 // flip alone triples it), so the grid stays small and the churn set covers one
 // representative per staleness kind (generation reset, suppress flip, ghost
 // flip, y-drift, receded horizon) instead of the product. Boundary-threshold
-// nuance (drift just past 8%) belongs to the unit tests and the sim.
+// nuance (drift just past 8%) belongs to the unit tests.
 
 /// Deterministic canonical form: equal tile metas hash identically regardless
 /// of list or meta identity. Texture IDs are shell identities, not cache shape.

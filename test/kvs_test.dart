@@ -380,13 +380,12 @@ void main() {
     test('listKeys enumerates a folder and stops at the first rejection', () {
       fakeAsync((async) {
         final client = wire();
-        Map<String, int>? keys;
+        List<String>? keys;
         unawaited(client.listKeys(kvsFolderUser).then((v) => keys = v));
         async.flushMicrotasks();
 
         expect(keys, isNotNull);
-        expect(keys!.keys, unorderedEquals(mock.kvsStore[kvsFolderUser]!.keys));
-        expect(keys!.values, everyElement(0x21));
+        expect(keys, unorderedEquals(mock.kvsStore[kvsFolderUser]!.keys));
         // Iteration ends with one rejected IDX past the last entry.
         final idxCommands = mock.kvsCommandLog
             .where((c) => c.startsWith(kvsCmdIndex))
@@ -723,8 +722,7 @@ void main() {
   });
 
   /// Tests for [KvsFlashTransport]: the document-level view over the per-key
-  /// KVS, against [MockBlePlatform]'s KVS emulation (fakeAsync, like
-  /// kvs_client_test.dart).
+  /// KVS, against [MockBlePlatform]'s KVS emulation under [fakeAsync].
   group('KvsFlashTransport', () {
     const deviceId = '2';
 
