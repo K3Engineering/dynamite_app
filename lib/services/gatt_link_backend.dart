@@ -82,7 +82,7 @@ class KvsFlashTransport {
     for (final folder in const [kvsFolderFactory, kvsFolderUser]) {
       final target = folder == kvsFolderFactory ? factory : user;
       final keys = await _client.listKeys(folder);
-      for (final key in keys.keys) {
+      for (final key in keys) {
         final value = await _client.get(folder, key);
         // A key that vanished between IDX and GET means another writer
         // mutated the store mid-read — the reassembled snapshot would not

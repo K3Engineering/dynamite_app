@@ -60,18 +60,17 @@ class KvsClient {
     return response.status == KvsStatus.ok;
   }
 
-  /// All keys in [folder] with their NVS value types, via IDX iteration. Ends
-  /// at the first index the device rejects; a busy/error answer throws (a
-  /// truncated listing must not pass as complete). Order is the device's
-  /// storage order — arbitrary but stable within a snapshot.
-  Future<Map<String, int>> listKeys(String folder) async {
-    final out = <String, int>{};
+  /// All keys in [folder], via IDX iteration. Ends at the first index the
+  /// device rejects; a busy/error answer throws (a truncated listing must not
+  /// pass as complete). Order is the device's storage order — arbitrary but
+  /// stable within a snapshot.
+  Future<List<String>> listKeys(String folder) async {
+    final out = <String>[];
     for (var i = 0; ; ++i) {
       final response = await _execute(encodeKvsIndex(folder, i));
       response.throwIfBusyOrError();
       if (response.status != KvsStatus.ok) break;
-      final entry = parseKvsIndexPayload(response.payload);
-      out[entry.$1] = entry.$2;
+      out.add(parseKvsIndexPayload(response.payload).$1);
     }
     return out;
   }

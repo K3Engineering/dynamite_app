@@ -116,20 +116,13 @@ SessionMeta sessionMetaFromHeader(SessionHeader header, int ssnOrigin) =>
       ssnOrigin: ssnOrigin,
     );
 
-/// The latched per-session run, created by the first packet's write; carries the
-/// session's identity and persisted length. [LiveSessionWriter.closeSink]
-/// releases the handle but keeps the run.
+/// The latched per-session run, created by the first packet's write.
+/// [LiveSessionWriter.closeSink] releases the handle but keeps the run.
 final class SessionRun {
-  new(this.sink, this.id, this.ackedLength);
+  new(this.sink);
 
-  /// The open data sink handle.
+  /// The open data sink handle, which also carries the session id.
   final SessionDataSink sink;
-
-  /// The session id (the directory's name).
-  final String id;
-
-  /// data.raw's byte length from the last acked append.
-  int ackedLength;
 
   /// Whether [LiveSessionWriter.closeSink] released [sink].
   bool closed = false;
@@ -158,7 +151,7 @@ class LiveSessionWriter {
   SessionRun? _run;
 
   /// The session id, null until data exists (no artifact without data).
-  String? get sessionId => _run?.id;
+  String? get sessionId => _run?.sink.id;
 
   /// The device counter at the session's first sample; null before the first
   /// append. Latched from the anchor on the first [appendData].
@@ -182,7 +175,7 @@ class LiveSessionWriter {
   /// Frames accepted for writing (the finalize check's "accepted" side).
   int totalSamplesRecorded = 0;
 
-  /// Accepted frames × frame size; the run's acked length must equal this at
+  /// Accepted frames × frame size; the closed data file must be this long at
   /// finalize.
   int get expectedDataBytes =>
       totalSamplesRecorded *
@@ -252,9 +245,9 @@ class LiveSessionWriter {
             sessionMetaFromHeader(header, ssnOrigin),
             bytes,
           );
-          _run = SessionRun(created, created.id, bytes.lengthInBytes);
+          _run = SessionRun(created);
         } else {
-          existing.ackedLength = await existing.sink.append(bytes);
+          await existing.sink.append(bytes);
         }
       } catch (e) {
         // Latch the first failure and stop accumulating.

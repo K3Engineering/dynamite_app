@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/load_cell.dart';
 import '../services/rig_state.dart';
 import '../utils/format.dart';
+import '../utils/number_input.dart';
 import 'channel_palette.dart';
 import 'snackbars.dart';
 
@@ -699,22 +700,13 @@ class _CellFields extends StatelessWidget {
 }
 
 /// The cell the three field contents describe, or null when either number
-/// is missing, non-finite, or non-positive (double.tryParse accepts the
-/// strings "NaN" and "Infinity", which break the graph, the session journal
-/// and the KVS write path further down). The add and edit dialogs gate
+/// is missing, non-finite, or non-positive. The add and edit dialogs gate
 /// their Save button on this and build their cell from it, so the enable
 /// condition and the value committed can never disagree.
 LoadCellProfile? _typedCell(String name, String cap, String sens, bool inv) {
-  final c = _typedNumber(cap);
-  final s = _typedNumber(sens);
-  if (c == null ||
-      s == null ||
-      !c.isFinite ||
-      !s.isFinite ||
-      c <= 0 ||
-      s <= 0) {
-    return null;
-  }
+  final c = parseFiniteNumberInput(cap);
+  final s = parseFiniteNumberInput(sens);
+  if (c == null || s == null || c <= 0 || s <= 0) return null;
   return LoadCellProfile(
     // The stored form, so the name shown after Save matches the read-back.
     name: canonicalLoadCellName(name),
@@ -722,18 +714,4 @@ LoadCellProfile? _typedCell(String name, String cap, String sens, bool inv) {
     sensitivityMvV: s,
     inverted: inv,
   );
-}
-
-/// Parse a typed-in number, tolerating a comma decimal separator (some
-/// locales' decimal key inserts one). A single comma with no '.' is treated
-/// as a decimal separator — that reads the cal-cert example "2,007"
-/// correctly as 2.007, at the cost of reading thousands-grouped "1,000" as
-/// 1.0 (an accepted ambiguity in the decimal-comma direction; inputs with
-/// several commas, or both separators, fail to parse rather than misparse).
-double? _typedNumber(String s) {
-  final t = s.trim();
-  if (!t.contains('.') && t.indexOf(',') == t.lastIndexOf(',')) {
-    return double.tryParse(t.replaceFirst(',', '.'));
-  }
-  return double.tryParse(t);
 }

@@ -523,18 +523,18 @@ class SessionStore {
     try {
       await writer.closeSink();
       if (run != null) {
-        // Fail loud on an accepted-vs-persisted mismatch: data.raw must hold
-        // exactly the frames the writer counted after the last ack.
-        final acked = run.ackedLength;
+        final id = run.sink.id;
+        // Observe the closed artifact rather than trusting the last append ack.
+        final persisted = await _enqueue((files) => files.dataByteLength(id));
         final expected = writer.expectedDataBytes;
-        if (acked != expected) {
+        if (persisted != expected) {
           throw StateError(
-            'Session ${run.id}: persisted $acked bytes but counted $expected '
+            'Session $id: persisted $persisted bytes but counted $expected '
             '— the storage layer dropped samples',
           );
         }
         if (error == null) {
-          await touchFinal(run.id);
+          await touchFinal(id);
         }
       }
     } catch (e) {
@@ -543,7 +543,7 @@ class SessionStore {
     if (error != null) {
       if (run != null) {
         try {
-          await abortSession(run.id);
+          await abortSession(run.sink.id);
         } catch (_) {
           // Cleanup's catalog error must not replace the recording failure.
         }

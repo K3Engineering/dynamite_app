@@ -4,6 +4,7 @@ import '../models/display_unit.dart';
 import '../services/app_settings.dart';
 import '../services/data_hub.dart';
 import '../services/rig_state.dart';
+import '../utils/number_input.dart';
 import 'channel_palette.dart';
 
 /// Per-channel tare panel as a modal bottom sheet: each active channel's offset
@@ -94,8 +95,8 @@ class _TareSheetState extends State<_TareSheet> {
   void _submitEdit(DisplayUnit unit) {
     final edit = _edit;
     if (edit == null) return;
-    final value = double.tryParse(edit.controller.text);
-    if (value == null || !value.isFinite) {
+    final value = parseFiniteNumberInput(edit.controller.text);
+    if (value == null) {
       setState(() => edit.error = 'Enter a number');
       return;
     }

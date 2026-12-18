@@ -208,16 +208,7 @@ class _SessionsTabState extends State<SessionsTab> {
   }
 
   Future<void> _deleteSession(String id, String name) async {
-    try {
-      await deleteSessionFlow(context, sessionId: id, name: name);
-    } catch (e) {
-      if (mounted) {
-        showErrorSnackBar(
-          ScaffoldMessenger.of(context),
-          'Failed to delete session: $e',
-        );
-      }
-    }
+    await deleteSessionFlow(context, sessionId: id, name: name);
   }
 
   Future<void> _exportDamagedSamples(DamagedSession damaged) => _exportDamaged(

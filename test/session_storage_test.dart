@@ -383,8 +383,8 @@ void main() {
     });
   });
 
-  /// The last append's ack length must back the writer's accepted-sample
-  /// count at finalize: if writes were acknowledged but bytes never landed,
+  /// The closed file's byte length must back the writer's accepted-sample
+  /// count at finalize, independently of append acks. If writes never landed,
   /// pretending all is well would surface later as a truncated session.
   /// finalizeSession must fail loud instead — and leave no marker behind, so
   /// the truncated session can never list as complete.
@@ -434,6 +434,40 @@ void main() {
       expect(listed.sessions.single.id, dropping.sessionId);
       expect(listed.sessions.single.interrupted, isTrue);
       expect(listed.damaged, isEmpty);
+    });
+
+    test('an incorrect append ack does not veto an intact recording', () async {
+      final hub = DataHub();
+      hub.notePacketCounter(0);
+      final frame = Int32List(channels);
+      const perAppend = 1100;
+      for (var i = 0; i < perAppend * 2; i++) {
+        hub.addSampleFrame(frame);
+      }
+      final writer = LiveSessionWriter(
+        testHeader(),
+        sourceRingCapacity: DataHub.maxDataSz,
+        onWriteError: (_) {},
+        sinkFactory: (meta, firstData) async {
+          final real = await store.createDataSink(
+            meta: meta,
+            firstData: firstData,
+          );
+          return _WrapSink(
+            real,
+            onAppend: (bytes) async {
+              await real.append(bytes);
+              return 0;
+            },
+          );
+        },
+      );
+      await writer.appendData(hub.snapshotRange(0, perAppend));
+      await writer.appendData(hub.snapshotRange(perAppend, perAppend));
+
+      await store.finalizeSession(writer: writer);
+
+      expect((await catalog()).sessions.single.interrupted, isFalse);
     });
 
     test('a throwing close propagates and the session '

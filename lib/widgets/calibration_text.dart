@@ -49,6 +49,12 @@ List<String> calProvenanceParts(CalGroup? group) => [
   if (group?.tempsC case final t?) '${t.dut}/${t.calBoard} °C (DUT/cal board)',
 ];
 
+/// The source namespace of the effective calibration group.
+String calProvenanceLabel(CalGroup group) => switch (group.namespace) {
+  .factory => 'Factory',
+  .user => 'User',
+};
+
 /// Which calibration is in effect, when it is not the plain factory one: the
 /// namespace a group was read from. Null for the factory group, which is the
 /// unremarkable case.

@@ -304,8 +304,13 @@ void main() {
 
         await tester.tap(offsetCell(1));
         await tester.pump();
+        await enter('12,5');
+        expect(hub.tare[1], 12.5);
+
+        await tester.tap(offsetCell(1));
+        await tester.pump();
         await enter('NaN');
-        expect(hub.tare[1], -75);
+        expect(hub.tare[1], 12.5);
         expect(find.byType(TextField), findsOneWidget);
       },
     );

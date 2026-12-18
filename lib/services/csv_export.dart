@@ -78,10 +78,12 @@ extension DisplayUnitCsv on DisplayUnit {
   for (final line in yamlLinesForCsvMetadata(metadata)) {
     buf.writeln('# $line');
   }
-  // The encoder joins rows; the file's last line still ends with \n.
-  buf
-    ..write(_csv.encode(_bodyRows(data, unit, columns)))
-    ..writeln();
+  // Encode one generated row at a time; delivery still owns the final artifact.
+  for (final row in _bodyRows(data, unit, columns)) {
+    buf
+      ..write(_csv.encode([row]))
+      ..writeln();
+  }
   return (
     bytes: utf8.encode(buf.toString()),
     fileName: csvFileNameForSession(sessionName),
@@ -146,39 +148,31 @@ Map<String, Object?> _sessionMetadata({
   };
 }
 
-/// The body grid: a header row then one row per sample; null cells encode
+/// A header row then one lazily generated row per sample; null cells encode
 /// blank (gap rows and unconvertible columns).
-///
-/// TODO(perf): This materializes the whole grid in memory — the format
-/// milestone will replace it with a `sync*` generator feeding
-/// `_csv.encoder` one row at a time (see SessionStore.loadSession's own
-/// materialization note).
-List<List<Object?>> _bodyRows(
+Iterable<List<Object?>> _bodyRows(
   SessionData data,
   DisplayUnit unit,
   List<_Column> columns,
-) {
+) sync* {
   final n = data.channels.length;
-  final rows = <List<Object?>>[
-    [
-      'ssn',
-      for (int ch = 0; ch < n; ch++) 'ch$ch',
-      for (int ch = 0; ch < n; ch++) 'ch${ch}_${unit.csvSymbol}',
-    ],
+  yield [
+    'ssn',
+    for (int ch = 0; ch < n; ch++) 'ch$ch',
+    for (int ch = 0; ch < n; ch++) 'ch${ch}_${unit.csvSymbol}',
   ];
   for (int s = 0; s < data.sampleCount; s++) {
     // ssn is unwrapped and gap-inclusive, so it's a plain arithmetic
     // progression. A gap row blanks both quartets: the buffer holds a held,
     // not real, value.
     final isGap = data.gaps.contains(s);
-    rows.add([
+    yield [
       data.ssnOrigin + s,
       for (int ch = 0; ch < n; ch++) isGap ? null : data.channels[ch][s],
       for (int ch = 0; ch < n; ch++)
         isGap ? null : columns[ch].format?.call(data.channels[ch][s]),
-    ]);
+    ];
   }
-  return rows;
 }
 
 /// The quartet-2 cell formatter for one channel: the converter folded with the

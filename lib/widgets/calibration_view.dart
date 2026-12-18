@@ -65,7 +65,11 @@ class CalibrationView extends StatelessWidget {
             _BoardCard(board: board),
             const SizedBox(height: 8),
             for (int i = 0; i < board.channels.length; i++) ...[
-              _ChannelCalCard(index: i, channel: board.channels[i]),
+              _ChannelCalCard(
+                index: i,
+                channel: board.channels[i],
+                calGroup: board.calGroup,
+              ),
               const SizedBox(height: 8),
             ],
           ],
@@ -156,10 +160,15 @@ class _BoardCard extends StatelessWidget {
 
 /// One channel's corrections
 class _ChannelCalCard extends StatelessWidget {
-  const new({required this.index, required this.channel});
+  const new({
+    required this.index,
+    required this.channel,
+    required this.calGroup,
+  });
 
   final int index;
   final ChannelBoardCalibration channel;
+  final CalGroup? calGroup;
 
   @override
   Widget build(BuildContext context) {
@@ -192,9 +201,14 @@ class _ChannelCalCard extends StatelessWidget {
               ),
             ],
             const SizedBox(height: 12),
-            infoRow('Source', switch (channel) {
-              CalibratedChannelBoard() => 'Factory',
-              NominalChannelBoard() => 'Nominal fallback',
+            infoRow('Source', switch ((channel, calGroup)) {
+              (CalibratedChannelBoard(), final group?) => calProvenanceLabel(
+                group,
+              ),
+              (NominalChannelBoard(), null) => 'Nominal fallback',
+              _ => throw StateError(
+                'channel calibration disagrees with its calibration group',
+              ),
             }),
             if (channel case final CalibratedChannelBoard c) ...[
               infoRow('Zero offset', fmtUvV(c.zeroOffsetUvV)),
