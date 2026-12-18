@@ -157,37 +157,61 @@ void main() {
     await fixture.unmount();
   });
 
-  testWidgets(
-    'configuration does not renew freshness, and pause dims at once',
-    (tester) async {
-      var elapsed = Duration.zero;
-      final fixture = await pumpStats(tester, now: () => elapsed);
-      final hub = fixture.hub;
-      feed(hub, 100, 200);
-      await tester.pump();
-      final normalColor = liveColor(tester, '+100');
+  testWidgets('configuration does not renew freshness', (tester) async {
+    var elapsed = Duration.zero;
+    final fixture = await pumpStats(tester, now: () => elapsed);
+    final hub = fixture.hub;
+    feed(hub, 100, 200);
+    await tester.pump();
+    final normalColor = liveColor(tester, '+100');
 
-      hub.pause();
-      await tester.pump();
-      expect(liveColor(tester, '+100'), isNot(normalColor));
-      hub.resume();
-      await tester.pump();
-      expect(liveColor(tester, '+100'), normalColor);
+    elapsed = const Duration(milliseconds: 600);
+    hub.setTareOffset(0, 25); // New display mapping, same block and timestamp.
+    await tester.pump();
+    expect(liveText(tester, '+75'), isNotNull);
+    elapsed = const Duration(milliseconds: 650);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(liveColor(tester, '+75'), isNot(normalColor));
 
-      elapsed = const Duration(milliseconds: 600);
-      hub.setTareOffset(
-        0,
-        25,
-      ); // New display mapping, same block and timestamp.
-      await tester.pump();
-      expect(liveText(tester, '+75'), isNotNull);
-      elapsed = const Duration(milliseconds: 650);
-      await tester.pump(const Duration(milliseconds: 50));
-      expect(liveColor(tester, '+75'), isNot(normalColor));
+    await fixture.unmount();
+  });
 
-      await fixture.unmount();
-    },
-  );
+  testWidgets('resume stays stale until a new valid block arrives', (
+    tester,
+  ) async {
+    var elapsed = Duration.zero;
+    final fixture = await pumpStats(tester, now: () => elapsed);
+    final hub = fixture.hub;
+    feed(hub, 100, 200);
+    await tester.pump();
+    final normalColor = liveColor(tester, '+100');
+
+    elapsed = const Duration(milliseconds: 100);
+    hub.pause();
+    await tester.pump();
+    expect(liveColor(tester, '+100'), isNot(normalColor));
+
+    elapsed = const Duration(milliseconds: 600);
+    hub.resume();
+    await tester.pump();
+    expect(liveColor(tester, '+100'), isNot(normalColor));
+
+    // The pre-pause mean's original deadline must not briefly revive it.
+    elapsed = const Duration(milliseconds: 650);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(liveColor(tester, '+100'), isNot(normalColor));
+
+    elapsed = const Duration(milliseconds: 700);
+    feed(hub, 200, 199); // Finish the block containing the pause marker.
+    await tester.pump();
+    expect(liveColor(tester, '+100'), isNot(normalColor));
+
+    feed(hub, 200, 200); // The first clean resumed block renews Live.
+    await tester.pump();
+    expect(liveColor(tester, '+200'), normalColor);
+
+    await fixture.unmount();
+  });
 
   testWidgets('pause holds dF/dt while dimming it', (tester) async {
     const elapsed = Duration.zero;
@@ -213,10 +237,10 @@ void main() {
     await fixture.unmount();
   });
 
-  testWidgets('a stream without a valid block dims other stats too', (
+  testWidgets('a stream without a valid block dims other stats immediately', (
     tester,
   ) async {
-    var elapsed = Duration.zero;
+    const elapsed = Duration.zero;
     final hub = DataHub(now: () => elapsed);
     hub.addSampleFrame(Int32List(kAdcChannelCount));
     hub.addSampleFrame(
@@ -229,15 +253,11 @@ void main() {
       existingHub: hub,
       showDerivative: true,
     );
-    final normalColor = liveColor(tester, '+1000000');
 
-    elapsed = const Duration(milliseconds: 649);
-    await tester.pump(const Duration(milliseconds: 649));
-    expect(liveColor(tester, '+1000000'), normalColor);
-    elapsed = const Duration(milliseconds: 650);
-    await tester.pump(const Duration(milliseconds: 1));
-
-    expect(liveColor(tester, '+1000000'), isNot(normalColor));
+    final staleColor = Theme.of(tester.element(find.text('+1000000').first))
+        .colorScheme
+        .outline;
+    expect(liveColor(tester, '+1000000'), staleColor);
     await fixture.unmount();
   });
 

@@ -518,12 +518,13 @@ class _LiveStatsState extends State<LiveStats> {
   void _updateStaleness() {
     _staleTimer?.cancel();
     _staleTimer = null;
-    if (widget.hub.paused) {
+    final age = widget.hub.liveStatsAge;
+    if (age == null) {
       _stale = true;
       return;
     }
 
-    final remaining = _staleAfter - widget.hub.liveStatsAge;
+    final remaining = _staleAfter - age;
     if (remaining <= Duration.zero) {
       _stale = true;
       return;

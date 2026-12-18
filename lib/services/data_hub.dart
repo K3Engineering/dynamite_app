@@ -75,16 +75,19 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
   final Float64List _blockSum = Float64List(kAdcChannelCount);
   bool _blockHasGap = false;
   List<double>? _liveRawMeans;
-  Duration _liveFreshAt = Duration.zero;
+  Duration? _liveFreshAt;
 
   /// Raw means of the latest completed gap-free block. Conversion happens at
   /// read time so a held mean uses current calibration and tare values.
   List<double>? get liveRawMeans => _liveRawMeans;
 
-  /// Time since the stream started or its latest valid block, on the
-  /// constructor's monotonic clock. Kept in the hub so a widget remount cannot
-  /// renew freshness, including before the first valid block.
-  Duration get liveStatsAge => _now() - _liveFreshAt;
+  /// Age of the freshness-establishing valid block on the constructor's
+  /// monotonic clock. Null before the first valid block and after pause/clear;
+  /// a held mean remains displayable while its freshness is invalid.
+  Duration? get liveStatsAge {
+    final freshAt = _liveFreshAt;
+    return freshAt == null ? null : _now() - freshAt;
+  }
 
   /// Per-channel tare offset in raw counts; null = no offset. Null is
   /// first-class, not zero counts (the board's physical zero is its dead-short
@@ -251,7 +254,7 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
     _statsDirty = false;
     _blockHasGap = false;
     _liveRawMeans = null;
-    _liveFreshAt = _now();
+    _liveFreshAt = null;
     _deviceClock.clear();
     gaps.clear();
     for (int i = 0; i < kAdcChannelCount; ++i) {
@@ -307,19 +310,20 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
 
   /// Freeze the buffer where it is. The freeze point gets a one-sample gap:
   /// without it the renderer would join the pre-pause and post-resume traces
-  /// with a straight line across the discarded span. [paused] separately makes
-  /// the stats table stale. No data arrived yet means there is no freeze point
-  /// to mark.
+  /// with a straight line across the discarded span. No data arrived yet means
+  /// there is no freeze point to mark.
   void pause() {
     if (_paused) return;
     _paused = true;
+    _liveFreshAt = null;
     _deviceClock.clear();
     if (totalSamples > 0) addDroppedFrames(1);
     _notifyStats();
     notifyListeners();
   }
 
-  /// Let packets through again; new data appends after the pause marker.
+  /// Let packets through again. The next valid block, not this transition,
+  /// establishes freshness for the stats table.
   void resume() {
     if (!_paused) return;
     _paused = false;
