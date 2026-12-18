@@ -71,11 +71,12 @@ void main() async {
     demo: DemoDevice(),
     onAdcData: decoder.onDataPacket,
     onSampleRate: dataHub.setSampleRate,
-    onDeviceFlash: (flash) {
+    onDeviceFlash: (backend, flash) {
       rigState.onFlashRead(
         linkManager.connectedDeviceId,
         linkManager.connectedDeviceName,
         flash,
+        backend,
       );
     },
     isRecording: () => recording.sessionInProgress,
@@ -100,7 +101,6 @@ void main() async {
     events: appEvents,
   );
   rigState = RigState(
-    backend: () => linkManager.backend,
     connectedDeviceName: () => linkManager.connectedDeviceName,
     prefs: prefs,
     events: appEvents,

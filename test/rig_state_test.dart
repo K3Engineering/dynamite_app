@@ -47,8 +47,16 @@ class _FakeBackend implements LinkBackend {
   /// land an edit while a save is in flight.
   Completer<void>? writeGate;
 
+  bool? lastReconcileAll;
+
   @override
-  Future<KvsSnapshot> writeSlots(Map<String, String> lcKeys) async {
+  Future<KvsSnapshot> writeSlots(
+    KvsSnapshot base,
+    Map<String, String> lcKeys, {
+    bool reconcileAll = false,
+  }) async {
+    base.slotWritePlan(lcKeys, reconcileAll: reconcileAll);
+    lastReconcileAll = reconcileAll;
     if (failWrite) throw StateError('write failed');
     final gate = writeGate;
     if (gate != null) await gate.future;
@@ -71,8 +79,8 @@ class _FakeBackend implements LinkBackend {
   }
 
   @override
-  Future<KvsSnapshot> revertUserCalibration() {
-    if (!hasUserCalibration) throw StateError('no User calibration to revert');
+  Future<KvsSnapshot> revertUserCalibration(KvsSnapshot base) {
+    base.userCalRevertPlan();
     hasUserCalibration = false;
     return readKvsSnapshot();
   }
@@ -94,11 +102,7 @@ void main() {
     late _FakeBackend transport;
     late AppEvents events;
 
-    Future<RigState> newRig({
-      bool Function()? isRecording,
-      bool withBackend = true,
-    }) async => RigState(
-      backend: () => withBackend ? transport : null,
+    Future<RigState> newRig({bool Function()? isRecording}) async => RigState(
       connectedDeviceName: () => transport.deviceName,
       prefs: await SharedPreferences.getInstance(),
       events: events,
@@ -123,7 +127,7 @@ void main() {
     group('flash reads', () {
       test('first read populates slots, titles and history', () async {
         final rig = await newRig();
-        rig.onFlashRead('dev1', 'Bench unit', fixture());
+        rig.onFlashRead('dev1', 'Bench unit', fixture(), transport);
 
         expect(rig.hasDeviceDoc, isTrue);
         expect(rig.channelTitles, [
@@ -145,7 +149,7 @@ void main() {
           // Delivery is token-gated to a live link upstream, so an identity-
           // less document can never arrive — assert, don't silently ignore.
           expect(
-            () => rig.onFlashRead('', '', fixture()),
+            () => rig.onFlashRead('', '', fixture(), transport),
             throwsA(isA<AssertionError>()),
           );
         },
@@ -160,7 +164,7 @@ void main() {
           expect(rig.boardCalibration, isNull);
           expect(rig.kvsSnapshot, isNull);
 
-          rig.onFlashRead('dev1', 'Bench unit', fixture());
+          rig.onFlashRead('dev1', 'Bench unit', fixture(), transport);
           expect(rig.boardCalibration, isNotNull);
           expect(rig.kvsSnapshot, isNotNull);
 
@@ -173,11 +177,12 @@ void main() {
 
       test('a changed device wins: readings use the new values', () async {
         final rig = await newRig();
-        rig.onFlashRead('dev1', 'Bench unit', fixture());
+        rig.onFlashRead('dev1', 'Bench unit', fixture(), transport);
         rig.onFlashRead(
           'dev1',
           'Bench unit',
           flashFromDoc(recalibratedDoc(), pgaGains: const [1, 1, 1, 1]),
+          transport,
         );
 
         expect(rig.channelCells[0]?.sensitivityMvV, closeTo(1.9985, 1e-12));
@@ -188,7 +193,7 @@ void main() {
         'document',
         () async {
           final rig = await newRig();
-          rig.onFlashRead('dev1', 'Bench unit', fixture());
+          rig.onFlashRead('dev1', 'Bench unit', fixture(), transport);
           rig.setSlot(
             3,
             const LoadCellProfile(
@@ -209,6 +214,7 @@ void main() {
               'dev1',
               'Bench unit',
               flashFromDoc(recalibratedDoc(), pgaGains: const [1, 1, 1, 1]),
+              transport,
             ),
             throwsA(isA<AssertionError>()),
           );
@@ -229,7 +235,7 @@ void main() {
         'edits take effect immediately; revert restores the flash state',
         () async {
           final rig = await newRig();
-          rig.onFlashRead('dev1', 'Bench unit', fixture());
+          rig.onFlashRead('dev1', 'Bench unit', fixture(), transport);
 
           rig.setSlot(
             3,
@@ -253,7 +259,7 @@ void main() {
         'swap exchanges slots (assign/unassign across the boundary)',
         () async {
           final rig = await newRig();
-          rig.onFlashRead('dev1', 'Bench unit', fixture());
+          rig.onFlashRead('dev1', 'Bench unit', fixture(), transport);
 
           // Drag the spare (slot 4) onto CH 1 (slot 1): the two exchange.
           rig.swapSlots(4, 1);
@@ -276,7 +282,7 @@ void main() {
 
       test('a link drop discards the document and pending edits', () async {
         final rig = await newRig();
-        rig.onFlashRead('dev1', 'Bench unit', fixture());
+        rig.onFlashRead('dev1', 'Bench unit', fixture(), transport);
         rig.setSlot(
           3,
           const LoadCellProfile(name: 'New', capacityKg: 50, sensitivityMvV: 1),
@@ -296,7 +302,7 @@ void main() {
         expect(rig.history.map((e) => e.cell.name), contains('New'));
 
         // Reconnecting re-reads and starts clean.
-        rig.onFlashRead('dev1', 'Bench unit', fixture());
+        rig.onFlashRead('dev1', 'Bench unit', fixture(), transport);
         expect(rig.hasPending, isFalse);
         expect(rig.channelTitles[3], 'CH 3');
       });
@@ -305,7 +311,7 @@ void main() {
     group('save to device', () {
       test('writes slot keys only; the board half is untouched', () async {
         final rig = await newRig();
-        rig.onFlashRead('dev1', 'Bench unit', fixture());
+        rig.onFlashRead('dev1', 'Bench unit', fixture(), transport);
         rig.setSlot(
           3,
           const LoadCellProfile(name: 'New', capacityKg: 50, sensitivityMvV: 1),
@@ -340,7 +346,7 @@ void main() {
 
       test('a failed write keeps the pending edits', () async {
         final rig = await newRig();
-        rig.onFlashRead('dev1', 'Bench unit', fixture());
+        rig.onFlashRead('dev1', 'Bench unit', fixture(), transport);
         rig.setSlot(
           3,
           const LoadCellProfile(name: 'New', capacityKg: 50, sensitivityMvV: 1),
@@ -353,9 +359,35 @@ void main() {
         expect(rig.kvsSnapshot!.user.containsKey('lc3.cap'), isFalse);
       });
 
+      test('a retry after failure fully reconciles the original base', () async {
+        final rig = await newRig();
+        rig.onFlashRead('dev1', 'Bench unit', fixture(), transport);
+        rig.setSlot(
+          3,
+          const LoadCellProfile(name: 'New', capacityKg: 50, sensitivityMvV: 1),
+        );
+        transport.failWrite = true;
+        expect(await rig.saveToDevice(), isFalse);
+
+        // The uncertainty belongs to the shared base, not one edit buffer:
+        // reverting and editing again must not silently return to a stale diff.
+        rig.revert();
+        rig.setSlot(
+          4,
+          const LoadCellProfile(
+            name: 'Other',
+            capacityKg: 10,
+            sensitivityMvV: 2,
+          ),
+        );
+        transport.failWrite = false;
+        expect(await rig.saveToDevice(), isTrue);
+        expect(transport.lastReconcileAll, isTrue);
+      });
+
       test('a link drop mid-save fails the save', () async {
         final rig = await newRig();
-        rig.onFlashRead('dev1', 'Bench unit', fixture());
+        rig.onFlashRead('dev1', 'Bench unit', fixture(), transport);
         rig.setSlot(
           3,
           const LoadCellProfile(name: 'New', capacityKg: 50, sensitivityMvV: 1),
@@ -375,7 +407,7 @@ void main() {
 
       test('a read-back mismatch fails the save and keeps the edits', () async {
         final rig = await newRig();
-        rig.onFlashRead('dev1', 'Bench unit', fixture());
+        rig.onFlashRead('dev1', 'Bench unit', fixture(), transport);
         rig.setSlot(
           3,
           const LoadCellProfile(name: 'New', capacityKg: 50, sensitivityMvV: 1),
@@ -394,7 +426,7 @@ void main() {
         'an edit landing mid-write is kept, not silently discarded',
         () async {
           final rig = await newRig();
-          rig.onFlashRead('dev1', 'Bench unit', fixture());
+          rig.onFlashRead('dev1', 'Bench unit', fixture(), transport);
           rig.setSlot(
             3,
             const LoadCellProfile(
@@ -432,7 +464,7 @@ void main() {
         // "A B" for "  A   B  ", so an identity compare would fail the save on
         // formatting the app itself normalized.
         final rig = await newRig();
-        rig.onFlashRead('dev1', 'Bench unit', fixture());
+        rig.onFlashRead('dev1', 'Bench unit', fixture(), transport);
         rig.setSlot(
           3,
           const LoadCellProfile(
@@ -455,6 +487,7 @@ void main() {
           'dev1',
           'Bench unit',
           flashFromDoc(withExtras, pgaGains: const [1, 1, 1, 1]),
+          transport,
         );
         rig.setSlot(
           3,
@@ -478,7 +511,7 @@ void main() {
         'batch-seen cells keep first-seen (slot) order across re-reads',
         () async {
           final rig = await newRig();
-          rig.onFlashRead('dev1', 'Bench unit', fixture());
+          rig.onFlashRead('dev1', 'Bench unit', fixture(), transport);
           final firstOrder = rig.history.map((e) => e.cell).toList();
           expect(firstOrder.map((c) => c.name), [
             'Thrust cell',
@@ -508,7 +541,7 @@ void main() {
           // position depends on the wall clock's resolution (adjacent nows may
           // tie), so assert the fixture cells' RELATIVE order.
           for (var i = 0; i < 3; ++i) {
-            rig.onFlashRead('dev1', 'Bench unit', fixture());
+            rig.onFlashRead('dev1', 'Bench unit', fixture(), transport);
             expect(
               rig.history.map((e) => e.cell).where((c) => c != typed),
               firstOrder,
@@ -525,7 +558,7 @@ void main() {
         'history survives a restart (new RigState on the same prefs)',
         () async {
           final rig = await newRig();
-          rig.onFlashRead('dev1', 'Bench unit', fixture());
+          rig.onFlashRead('dev1', 'Bench unit', fixture(), transport);
           expect(rig.history, hasLength(4));
 
           final rig2 = await newRig();
@@ -551,12 +584,8 @@ void main() {
       final rig = await newRig();
       await expectLater(rig.revertUserCalibration(), throwsStateError);
 
-      rig.onFlashRead('dev1', 'Bench unit', fixture());
+      rig.onFlashRead('dev1', 'Bench unit', fixture(), transport);
       expect(await rig.revertUserCalibration(), isFalse);
-
-      final noBackend = await newRig(withBackend: false);
-      noBackend.onFlashRead('dev1', 'Bench unit', fixture());
-      await expectLater(noBackend.revertUserCalibration(), throwsStateError);
     });
 
     test(
@@ -569,6 +598,7 @@ void main() {
           'dev1',
           'Bench unit',
           DeviceFlash.fromKvs(initial, pgaGains: const [1, 1, 1, 1]),
+          transport,
         );
         rig.setSlot(
           3,
@@ -588,6 +618,46 @@ void main() {
       },
     );
 
+    test(
+      'writes use the backend delivered with the current document',
+      () async {
+        final first = transport;
+        final second = _FakeBackend();
+        first.hasUserCalibration = true;
+        second.hasUserCalibration = true;
+        final rig = await newRig();
+        rig.onFlashRead(
+          'dev1',
+          'First',
+          DeviceFlash.fromKvs(
+            await first.readKvsSnapshot(),
+            pgaGains: const [1, 1, 1, 1],
+          ),
+          first,
+        );
+        rig.onFlashRead(
+          'dev2',
+          'Second',
+          DeviceFlash.fromKvs(
+            await second.readKvsSnapshot(),
+            pgaGains: const [1, 1, 1, 1],
+          ),
+          second,
+        );
+        rig.setSlot(
+          3,
+          const LoadCellProfile(name: 'New', capacityKg: 50, sensitivityMvV: 1),
+        );
+
+        expect(await rig.saveToDevice(), isTrue);
+        expect(second.lastWrittenSlots, isNotNull);
+        expect(first.lastWrittenSlots, isNull);
+        expect(await rig.revertUserCalibration(), isTrue);
+        expect(second.hasUserCalibration, isFalse);
+        expect(first.hasUserCalibration, isTrue);
+      },
+    );
+
     test('recording refuses slot and calibration mutations', () async {
       var recording = false;
       transport.hasUserCalibration = true;
@@ -599,6 +669,7 @@ void main() {
           await transport.readKvsSnapshot(),
           pgaGains: const [1, 1, 1, 1],
         ),
+        transport,
       );
       rig.setSlot(
         3,
@@ -641,7 +712,6 @@ void main() {
       addTearDown(() => unawaited(sub.cancel()));
       late final BleLinkManager link;
       final rig = RigState(
-        backend: () => link.backend,
         connectedDeviceName: () => link.connectedDeviceName,
         prefs: await SharedPreferences.getInstance(),
         events: events,
@@ -650,11 +720,12 @@ void main() {
         events: events,
         onAdcData: (_) {},
         onSampleRate: (_) {},
-        onDeviceFlash: (flash) {
+        onDeviceFlash: (backend, flash) {
           rig.onFlashRead(
             link.connectedDeviceId,
             link.connectedDeviceName,
             flash,
+            backend,
           );
         },
       );

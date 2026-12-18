@@ -1,6 +1,5 @@
 import 'dart:typed_data';
 
-import '../models/board_calibration.dart';
 import '../models/device_flash.dart';
 import '../models/device_info.dart';
 import '../models/device_profile.dart';
@@ -129,15 +128,20 @@ class DemoDevice implements LinkTransport, LinkBackend {
   // -- LinkBackend ------------------------------------------------------------
 
   @override
-  Future<KvsSnapshot> writeSlots(Map<String, String> lcKeys) async {
+  Future<KvsSnapshot> writeSlots(
+    KvsSnapshot base,
+    Map<String, String> lcKeys, {
+    bool reconcileAll = false,
+  }) async {
+    // Planning validates the keys and supplies the same base-diff contract as
+    // a real link; the in-memory device can apply the resulting state at once.
+    base.slotWritePlan(lcKeys, reconcileAll: reconcileAll);
     return _kvs = _kvs.withUserSlots(lcKeys);
   }
 
   @override
-  Future<KvsSnapshot> revertUserCalibration() async {
-    if (!_kvs.user.keys.any(calGroupKeys.contains)) {
-      throw StateError('no User calibration to revert');
-    }
+  Future<KvsSnapshot> revertUserCalibration(KvsSnapshot base) async {
+    base.userCalRevertPlan();
     return _kvs = _kvs.withoutUserCalGroup();
   }
 

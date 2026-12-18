@@ -19,6 +19,24 @@ import 'load_cell.dart';
 // and nothing else.
 // ---------------------------------------------------------------------------
 
+/// One command in a User-namespace write plan.
+@immutable
+sealed class KvsUserMutation {
+  const new(this.key);
+
+  final String key;
+}
+
+final class KvsUserSet extends KvsUserMutation {
+  const new(super.key, this.value);
+
+  final String value;
+}
+
+final class KvsUserDelete extends KvsUserMutation {
+  const new(super.key);
+}
+
 /// The device KVS as read: folder-separated raw key/value pairs, sorted by
 /// key. The typed parse reads the calibration group from User first, then
 /// Factory (a recalibration overrides the as-built one), and the slots from
@@ -33,16 +51,37 @@ class KvsSnapshot {
   final Map<String, String> factory;
   final Map<String, String> user;
 
-  /// Record one confirmed User-folder write.
-  @useResult
-  KvsSnapshot withUserEntry(String key, String value) =>
-      KvsSnapshot(factory: factory, user: {...user, key: value});
+  /// Diff a complete slot-key save against this snapshot. Unknown User keys
+  /// and the Factory folder are deliberately outside the plan. A save whose
+  /// last attempt may have failed midway uses [reconcileAll] because confirmed
+  /// writes can have made the device differ from this base in either direction.
+  List<KvsUserMutation> slotWritePlan(
+    Map<String, String> lcKeys, {
+    bool reconcileAll = false,
+  }) {
+    for (final key in lcKeys.keys) {
+      if (!rigSlotKeys.contains(key)) {
+        throw ArgumentError.value(key, 'lcKeys', 'not a slot key');
+      }
+    }
+    return List.unmodifiable([
+      for (final e in lcKeys.entries)
+        if (reconcileAll || user[e.key] != e.value) KvsUserSet(e.key, e.value),
+      for (final key in reconcileAll ? rigSlotKeys : user.keys)
+        if (!lcKeys.containsKey(key) &&
+            (reconcileAll || rigSlotKeys.contains(key)))
+          KvsUserDelete(key),
+    ]);
+  }
 
-  /// Record one confirmed User-folder deletion.
-  @useResult
-  KvsSnapshot withoutUserKey(String key) {
-    final updated = Map<String, String>.of(user)..remove(key);
-    return KvsSnapshot(factory: factory, user: updated);
+  /// Delete exactly the User calibration keys present in this snapshot.
+  List<KvsUserMutation> userCalRevertPlan() {
+    final plan = [
+      for (final key in user.keys)
+        if (calGroupKeys.contains(key)) KvsUserDelete(key),
+    ];
+    if (plan.isEmpty) throw StateError('no User calibration to revert');
+    return List.unmodifiable(plan);
   }
 
   /// Apply a complete slot-key save to the User folder.

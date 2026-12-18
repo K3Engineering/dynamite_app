@@ -217,7 +217,6 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       final hub = DataHub();
       final rig = RigState(
-        backend: () => null,
         connectedDeviceName: () => 'Bench unit',
         prefs: prefs,
         events: AppEvents(),

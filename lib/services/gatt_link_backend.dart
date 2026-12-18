@@ -1,8 +1,6 @@
 import 'dart:typed_data';
 
-import '../models/board_calibration.dart';
 import '../models/device_flash.dart';
-import '../models/load_cell.dart';
 import 'kvs_client.dart';
 import 'kvs_protocol.dart';
 import 'link_backend.dart';
@@ -27,17 +25,21 @@ class GattLinkBackend implements LinkBackend {
   final WithFeedPaused withFeedPaused;
 
   @override
-  Future<KvsSnapshot> writeSlots(Map<String, String> lcKeys) =>
-      withFeedPaused(() async {
-        await _transport.writeSlots(lcKeys);
-        return _transport.readKvsSnapshot();
-      });
-
-  @override
-  Future<KvsSnapshot> revertUserCalibration() => withFeedPaused(() async {
-    await _transport.revertUserCalibration();
+  Future<KvsSnapshot> writeSlots(
+    KvsSnapshot base,
+    Map<String, String> lcKeys, {
+    bool reconcileAll = false,
+  }) => withFeedPaused(() async {
+    await _transport.writeSlots(base, lcKeys, reconcileAll: reconcileAll);
     return _transport.readKvsSnapshot();
   });
+
+  @override
+  Future<KvsSnapshot> revertUserCalibration(KvsSnapshot base) =>
+      withFeedPaused(() async {
+        await _transport.revertUserCalibration(base);
+        return _transport.readKvsSnapshot();
+      });
 
   @override
   Future<KvsSnapshot> readKvsSnapshot() =>
@@ -59,8 +61,8 @@ class GattLinkBackend implements LinkBackend {
 }
 
 /// Document-level view of the device KVS: reads the folder-separated store
-/// ([KvsSnapshot]) out of per-key reads, and writes load-cell slot keys back
-/// as per-key diffs against the last-read snapshot.
+/// ([KvsSnapshot]) out of per-key reads, and executes pure write plans diffed
+/// against a caller-supplied snapshot.
 ///
 /// This is the per-key engine behind the slot contract: `RigState` keeps
 /// working on slot maps and never sees the KVS command layer.
@@ -68,10 +70,6 @@ class KvsFlashTransport {
   new(this._client);
 
   final KvsClient _client;
-
-  /// The last-read store. The write diff consults only slot keys: the app
-  /// never writes anything else (see [writeSlots]).
-  KvsSnapshot _snapshot = KvsSnapshot(factory: const {}, user: const {});
 
   /// Read every key from the Factory and User folders. Throws on
   /// transport/protocol failure: a store that can't be read completely is
@@ -95,63 +93,38 @@ class KvsFlashTransport {
         target[key] = value;
       }
     }
-    return _snapshot = KvsSnapshot(factory: factory, user: user);
+    return KvsSnapshot(factory: factory, user: user);
   }
 
-  /// SET [key], throw unless the device accepted it, then record the confirmed
-  /// value so a later failure cannot leave the retry diff stale.
-  Future<void> _set(String key, String value) async {
-    if (!await _client.set(kvsFolderUser, key, value)) {
-      throw StateError('KVS write rejected for $key');
-    }
-    _snapshot = _snapshot.withUserEntry(key, value);
-  }
-
-  /// DEL [key]; a rejection means the key is already gone, which is what the
-  /// caller wants. DEL idempotency is the whole retry story: see [writeSlots].
-  Future<void> _delete(String key) async {
-    await _client.delete(kvsFolderUser, key);
-    _snapshot = _snapshot.withoutUserKey(key);
-  }
-
-  /// Write the exact load-cell slot keys [lcKeys] (`lc0.cap`, ...) to the
-  /// User folder as a per-key diff against [_snapshot]: SET new/changed keys,
-  /// DEL slot keys absent from [lcKeys], and leave board/unknown keys
-  /// untouched. Confirmed ops advance [_snapshot] incrementally (see [_set],
-  /// [_delete]), so retries after a partial protocol failure converge.
-  Future<void> writeSlots(Map<String, String> lcKeys) async {
-    for (final key in lcKeys.keys) {
-      if (!rigSlotKeys.contains(key)) {
-        throw ArgumentError.value(key, 'lcKeys', 'not a slot key');
+  Future<void> _execute(List<KvsUserMutation> plan) async {
+    for (final mutation in plan) {
+      switch (mutation) {
+        case KvsUserSet(:final key, :final value):
+          if (!await _client.set(kvsFolderUser, key, value)) {
+            throw StateError('KVS write rejected for $key');
+          }
+        case KvsUserDelete(:final key):
+          // A rejected DEL means the key is already absent. SETs overwrite,
+          // so both operations are safe to repeat after a partial failure.
+          await _client.delete(kvsFolderUser, key);
       }
     }
-    final user = _snapshot.user;
-    for (final e in lcKeys.entries) {
-      if (user[e.key] == e.value) continue;
-      await _set(e.key, e.value);
-    }
-    // Reconcile: known slot keys the snapshot holds but the save doesn't
-    // are deleted (a cleared slot, an abandoned partial write, a value the
-    // lenient read refused to adopt — see RigSlots.fromKv).
-    for (final key in user.keys.toList()) {
-      if (!rigSlotKeys.contains(key) || lcKeys.containsKey(key)) continue;
-      await _delete(key);
-    }
   }
 
-  /// Delete the User-namespace calibration group from the last-read snapshot:
-  /// exactly the cal-group keys the device holds, nothing else. The caller
-  /// re-reads afterwards, so a stale snapshot cannot leave keys behind.
-  Future<void> revertUserCalibration() async {
-    final keys = [
-      for (final key in _snapshot.user.keys)
-        if (calGroupKeys.contains(key)) key,
-    ];
-    if (keys.isEmpty) {
-      throw StateError('no User calibration to revert');
-    }
-    for (final key in keys) {
-      await _delete(key);
-    }
+  /// Execute the slot-key diff against [base]. There is no cached snapshot to
+  /// advance after each command: a failed attempt retains [base] in RigState,
+  /// and its retry may repeat already-confirmed idempotent commands.
+  Future<void> writeSlots(
+    KvsSnapshot base,
+    Map<String, String> lcKeys, {
+    bool reconcileAll = false,
+  }) async {
+    await _execute(base.slotWritePlan(lcKeys, reconcileAll: reconcileAll));
+  }
+
+  /// Delete exactly the User calibration keys held by [base]. The caller reads
+  /// back after the plan, so a device-side change cannot be adopted silently.
+  Future<void> revertUserCalibration(KvsSnapshot base) async {
+    await _execute(base.userCalRevertPlan());
   }
 }

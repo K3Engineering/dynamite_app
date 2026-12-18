@@ -15,10 +15,8 @@ import 'link_backend.dart';
 /// and the cross-device cell history. Unsaved edits die with a disconnect or
 /// a replaced document; typed-in cell values survive in [history].
 class RigState extends ChangeNotifier {
-  /// [_backend] yields the active link's device operations; [_prefs] is injected
-  /// so history loads synchronously in the constructor.
+  /// [_prefs] is injected so history loads synchronously in the constructor.
   new({
-    required this._backend,
     required this._connectedDeviceName,
     required this._prefs,
     required this._events,
@@ -32,7 +30,6 @@ class RigState extends ChangeNotifier {
   /// History is a suggestion list, not an archive; least-recently-seen evicted.
   static const int historyCap = 50;
 
-  final LinkBackend? Function() _backend;
   final String Function() _connectedDeviceName;
   final SharedPreferences _prefs;
   final AppEvents _events;
@@ -64,13 +61,19 @@ class RigState extends ChangeNotifier {
   bool get hasPending => _doc is _Dirty;
 
   /// Whether this connection has delivered its flash document.
-  bool get hasDeviceDoc => _doc.flash != null;
+  bool get hasDeviceDoc => _doc is _LoadedDoc;
 
   /// The board half of the flash document.
-  BoardCalibration? get boardCalibration => _doc.flash?.board;
+  BoardCalibration? get boardCalibration => switch (_doc) {
+    _NoDoc() => null,
+    _LoadedDoc(:final flash) => flash.board,
+  };
 
   /// The raw KVS snapshot as last read (refreshed by a verified save).
-  KvsSnapshot? get kvsSnapshot => _doc.flash?.kvs;
+  KvsSnapshot? get kvsSnapshot => switch (_doc) {
+    _NoDoc() => null,
+    _LoadedDoc(:final flash) => flash.kvs,
+  };
 
   /// The connected device's display name, live off the link.
   String get connectedDeviceName => _connectedDeviceName();
@@ -87,14 +90,19 @@ class RigState extends ChangeNotifier {
   /// emitted): keeping them would apply a buffer to a document it was never
   /// diffed against, so a save could write the old document's slots to a
   /// different device.
-  void onFlashRead(String deviceId, String deviceName, DeviceFlash flash) {
+  void onFlashRead(
+    String deviceId,
+    String deviceName,
+    DeviceFlash flash,
+    LinkBackend backend,
+  ) {
     assert(deviceId.isNotEmpty, 'a flash read belongs to an identified device');
 
     final replacedDirty = _doc is _Dirty;
     if (replacedDirty) _events.emit(const RigEditsDiscarded());
     // Assert fires with the safe state already established: debug/test trips
     // loudly, release lands on the discard branch above.
-    _doc = _Clean(flash);
+    _doc = _Clean(_RigDocument(flash: flash, backend: backend));
     assert(
       !replacedDirty,
       'flash read while dirty: unsaved edits were discarded',
@@ -136,8 +144,11 @@ class RigState extends ChangeNotifier {
     _assertNotRecording();
     _doc = switch (doc) {
       _NoDoc() => throw StateError('edits require a read flash document'),
-      _Clean(:final flash) => _Dirty(flash, edit(flash.slots)),
-      _Dirty(:final flash, :final slots) => _Dirty(flash, edit(slots)),
+      _Clean(:final document, :final flash) => _Dirty(
+        document,
+        edit(flash.slots),
+      ),
+      _Dirty(:final document, :final slots) => _Dirty(document, edit(slots)),
     };
   }
 
@@ -168,7 +179,7 @@ class RigState extends ChangeNotifier {
     final doc = _doc;
     if (doc is! _Dirty) return;
     _assertNotRecording();
-    _doc = _Clean(doc.flash);
+    _doc = _Clean(doc.document);
     notifyListeners();
   }
 
@@ -180,18 +191,17 @@ class RigState extends ChangeNotifier {
     if (doc is! _Dirty) return true;
     _assertNotRecording();
     final edited = doc.slots;
-    final backend = _backend();
-    // Edits die with the link (see [onLinkDropped]), so a dirty state on a
-    // dead link is a caller bug, not a race.
-    if (backend == null) {
-      throw StateError('saveToDevice with pending edits but no live link');
-    }
     final KvsSnapshot readBack;
     final RigSlots verified;
     try {
-      readBack = await backend.writeSlots(edited.toKv());
+      readBack = await doc.backend.writeSlots(
+        doc.flash.kvs,
+        edited.toKv(),
+        reconcileAll: doc.document.slotBaseIsUncertain,
+      );
       verified = RigSlots.fromKv(readBack.user);
     } catch (_) {
+      _markSlotBaseUncertain(doc);
       return false;
     }
     // A mismatched read-back and a state that moved under the in-flight write
@@ -201,16 +211,20 @@ class RigState extends ChangeNotifier {
     // runs in names flatten, integral values lose their fraction) can't fail
     // every save on formatting alone.
     if (!mapEquals(verified.toKv(), edited.toKv()) || !identical(_doc, doc)) {
+      _markSlotBaseUncertain(doc);
       return false;
     }
     // Adopt the read-back's slots (with any normalization), the read-time
     // board, and the fresh KVS.
     _doc = _Clean(
-      DeviceFlash(
-        board: doc.flash.board,
-        slots: verified,
-        kvs: readBack,
-        pgaGains: doc.flash.pgaGains,
+      _RigDocument(
+        backend: doc.backend,
+        flash: DeviceFlash(
+          board: doc.flash.board,
+          slots: verified,
+          kvs: readBack,
+          pgaGains: doc.flash.pgaGains,
+        ),
       ),
     );
     notifyListeners();
@@ -219,36 +233,54 @@ class RigState extends ChangeNotifier {
 
   /// Delete the User-namespace recalibration so the factory calibration applies
   /// again, returning the verifying snapshot under the same feed pause. False
-  /// on a backend failure, leaving the document untouched; a missing document
-  /// or backend is a caller bug, as in [saveToDevice]. The
-  /// lc* slot keys are disjoint from the board's cal.*/ch* keys, so pending
-  /// slot edits stay attached to the new base document.
+  /// on a backend failure, leaving the document untouched. A missing document
+  /// is a caller bug. The lc* slot keys are disjoint from the board's
+  /// cal.*/ch* keys, so pending slot edits stay attached to the new base.
   @useResult
   Future<bool> revertUserCalibration() async {
     final doc = _doc;
-    final oldFlash = doc.flash;
     _assertNotRecording();
-    if (oldFlash == null) {
+    if (doc is! _LoadedDoc) {
       throw StateError('calibration revert requires a read flash document');
-    }
-    final backend = _backend();
-    if (backend == null) {
-      throw StateError('calibration revert with a document but no live link');
     }
     late final KvsSnapshot readBack;
     try {
-      readBack = await backend.revertUserCalibration();
+      readBack = await doc.backend.revertUserCalibration(doc.flash.kvs);
     } catch (_) {
       return false;
     }
     if (!identical(_doc, doc)) return false;
-    final flash = DeviceFlash.fromKvs(readBack, pgaGains: oldFlash.pgaGains);
+    final updated = _RigDocument(
+      backend: doc.backend,
+      flash: DeviceFlash.fromKvs(readBack, pgaGains: doc.flash.pgaGains),
+    );
     _doc = switch (doc) {
-      _Dirty(:final slots) => _Dirty(flash, slots),
-      _ => _Clean(flash),
+      _Dirty(:final slots) => _Dirty(updated, slots),
+      _Clean() => _Clean(updated),
     };
     notifyListeners();
     return true;
+  }
+
+  /// A failed attempt can leave confirmed device writes on either side of the
+  /// old base, including when the user edited while the attempt was in flight.
+  /// Pin a full reconciliation to every edit buffer still sharing that base.
+  void _markSlotBaseUncertain(_Dirty failed) {
+    if (failed.document.slotBaseIsUncertain) return;
+    final current = _doc;
+    if (current is! _LoadedDoc ||
+        !identical(current.document, failed.document)) {
+      return;
+    }
+    final updated = _RigDocument(
+      flash: failed.flash,
+      backend: failed.backend,
+      slotBaseIsUncertain: true,
+    );
+    _doc = switch (current) {
+      _Clean() => _Clean(updated),
+      _Dirty(:final slots) => _Dirty(updated, slots),
+    };
   }
 
   void _assertNotRecording() {
@@ -339,35 +371,49 @@ class RigState extends ChangeNotifier {
 /// [RigState.saveToDevice]).
 sealed class _DocState {
   const new();
-
-  /// The read document, when one exists.
-  DeviceFlash? get flash;
 }
 
 /// No flash document read yet, or it died with the link (see
 /// [RigState.onLinkDropped]).
-class _NoDoc extends _DocState {
+final class _NoDoc extends _DocState {
   const new();
+}
 
-  @override
-  Null get flash => null;
+/// A flash value and the backend that read it. Saves pin both the write target
+/// and its diff base to this one delivery.
+final class _RigDocument {
+  const new({
+    required this.flash,
+    required this.backend,
+    this.slotBaseIsUncertain = false,
+  });
+
+  final DeviceFlash flash;
+  final LinkBackend backend;
+
+  /// The next slot save must not trust equality with the last verified base.
+  final bool slotBaseIsUncertain;
+}
+
+sealed class _LoadedDoc extends _DocState {
+  const new(this.document);
+
+  final _RigDocument document;
+
+  DeviceFlash get flash => document.flash;
+
+  LinkBackend get backend => document.backend;
 }
 
 /// The flash document as read; no unsaved edits.
-class _Clean extends _DocState {
-  const new(this.flash);
-
-  @override
-  final DeviceFlash flash;
+final class _Clean extends _LoadedDoc {
+  const new(super.document);
 }
 
 /// The flash document plus [slots], its unsaved edit buffer (seeded from the
 /// document by the first edit — see [RigState._edit]).
-class _Dirty extends _DocState {
-  const new(this.flash, this.slots);
-
-  @override
-  final DeviceFlash flash;
+final class _Dirty extends _LoadedDoc {
+  const new(super.document, this.slots);
 
   /// The pending edit buffer.
   final RigSlots slots;

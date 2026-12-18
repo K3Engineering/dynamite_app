@@ -616,7 +616,7 @@ void main() {
       final link = BleLinkManager(
         events: events,
         demo: DemoDevice(),
-        onDeviceFlash: (_) {},
+        onDeviceFlash: (_, _) {},
         onAdcData: (_) {},
         onSampleRate: (_) {},
       );

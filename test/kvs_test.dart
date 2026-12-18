@@ -9,6 +9,7 @@ import 'package:universal_ble/universal_ble.dart';
 import 'package:dynamite_app/models/board_calibration.dart';
 import 'package:dynamite_app/models/device_flash.dart';
 import 'package:dynamite_app/models/device_profile.dart';
+import 'package:dynamite_app/models/load_cell.dart';
 import 'package:dynamite_app/services/bt_device_config.dart';
 import 'package:dynamite_app/services/gatt_link_backend.dart';
 import 'package:dynamite_app/services/kvs_client.dart';
@@ -754,13 +755,15 @@ void main() {
 
     Object? writeSlots(
       KvsFlashTransport transport,
+      KvsSnapshot base,
       Map<String, String> lcKeys,
-      FakeAsync async,
-    ) {
+      FakeAsync async, {
+      bool reconcileAll = false,
+    }) {
       Object? error;
       unawaited(
         transport
-            .writeSlots(lcKeys)
+            .writeSlots(base, lcKeys, reconcileAll: reconcileAll)
             .then((_) {}, onError: (Object e) => error = e),
       );
       async.flushMicrotasks();
@@ -773,13 +776,16 @@ void main() {
       pgaGains: const [1, 1, 1, 1],
     ).slots.toKv();
 
-    Object? revert(KvsFlashTransport transport, FakeAsync async) {
+    Object? revert(
+      KvsFlashTransport transport,
+      KvsSnapshot base,
+      FakeAsync async,
+    ) {
       Object? error;
       unawaited(
-        transport.revertUserCalibration().then(
-          (_) {},
-          onError: (Object e) => error = e,
-        ),
+        transport
+            .revertUserCalibration(base)
+            .then((_) {}, onError: (Object e) => error = e),
       );
       async.flushMicrotasks();
       return error;
@@ -801,7 +807,7 @@ void main() {
         final before = read(transport, async)!;
         final userKeysBefore = before.user.keys.toSet();
 
-        expect(revert(transport, async), isNull);
+        expect(revert(transport, before, async), isNull);
 
         final userAfter = mock.kvsStore[kvsFolderUser]!;
         // Every cal-group key went; the slot keys and unknown User keys stayed.
@@ -822,8 +828,8 @@ void main() {
     test('revertUserCalibration fails loudly with no User group', () {
       fakeAsync((async) {
         final (transport, _) = wire();
-        read(transport, async);
-        expect(revert(transport, async), isA<StateError>());
+        final base = read(transport, async)!;
+        expect(revert(transport, base, async), isA<StateError>());
       });
     });
 
@@ -853,10 +859,10 @@ void main() {
     test('a write with unchanged content issues no commands', () {
       fakeAsync((async) {
         final (transport, _) = wire();
-        read(transport, async);
+        final base = read(transport, async)!;
         mock.kvsCommandLog.clear();
 
-        expect(writeSlots(transport, fixtureSlots(), async), isNull);
+        expect(writeSlots(transport, base, fixtureSlots(), async), isNull);
         expect(mock.kvsCommandLog, isEmpty);
       });
     });
@@ -864,7 +870,7 @@ void main() {
     test('writes are a minimal, User-folder diff of slot keys only', () {
       fakeAsync((async) {
         final (transport, _) = wire();
-        read(transport, async);
+        final base = read(transport, async)!;
         mock.kvsCommandLog.clear();
 
         // Change one slot value, empty slot 5, add slot 7.
@@ -876,7 +882,7 @@ void main() {
           ..['lc6.cap'] = '50'
           ..['lc6.sens'] = '2';
 
-        expect(writeSlots(transport, modified, async), isNull);
+        expect(writeSlots(transport, base, modified, async), isNull);
 
         // Only the changed keys were touched: two SETs for the new slot, one
         // for the edited value, three DELs for the emptied slot — all in U,
@@ -915,18 +921,18 @@ void main() {
 
         // A slot write leaves the unknown keys alone (slot writes only ever
         // name exact schema slot keys, and DELs are scoped to the same set).
-        expect(writeSlots(transport, fixtureSlots(), async), isNull);
+        expect(writeSlots(transport, snapshot, fixtureSlots(), async), isNull);
         expect(mock.kvsCommandLog, isEmpty);
         expect(mock.kvsStore[kvsFolderFactory]!['vendor.x'], '42');
         expect(mock.kvsStore[kvsFolderUser]!['lc3.tare'], '123');
 
         // A non-slot key can never be submitted to the device through here.
         expect(
-          writeSlots(transport, {'vendor.x': '43'}, async),
+          writeSlots(transport, snapshot, {'vendor.x': '43'}, async),
           isA<ArgumentError>(),
         );
         expect(
-          writeSlots(transport, {'lcx.cap': '1'}, async),
+          writeSlots(transport, snapshot, {'lcx.cap': '1'}, async),
           isA<ArgumentError>(),
         );
         expect(mock.kvsStore[kvsFolderFactory]!['vendor.x'], '42');
@@ -938,28 +944,27 @@ void main() {
       fakeAsync((async) {
         final (transport, _) = wire();
         mock.kvsStore[kvsFolderUser]!['lc3.tare'] = '123';
-        read(transport, async);
+        final base = read(transport, async)!;
         mock.kvsCommandLog.clear();
 
-        expect(writeSlots(transport, const {}, async), isNull);
+        expect(writeSlots(transport, base, const {}, async), isNull);
         expect(mock.kvsStore[kvsFolderUser]!['lc3.tare'], '123');
         expect(mock.kvsCommandLog.where((c) => c == 'DELUlc3.tare'), isEmpty);
         expect(mock.kvsStore[kvsFolderUser]!.containsKey('lc0.cap'), isFalse);
       });
     });
 
-    test('a write without a prior read writes every slot key', () {
+    test('a write against an empty base writes every desired slot key', () {
       fakeAsync((async) {
         final (transport, client) = wire();
-        // Empty the device, then write slot keys with no snapshot (every key
-        // is new; nothing is deleted without a snapshot to diff against).
         mock.kvsStore.forEach((_, folder) => folder.clear());
+        final base = KvsSnapshot(factory: const {}, user: const {});
         const lcKeys = {
           'lc0.name': 'Thrust cell',
           'lc0.cap': '200',
           'lc0.sens': '1.9993',
         };
-        expect(writeSlots(transport, lcKeys, async), isNull);
+        expect(writeSlots(transport, base, lcKeys, async), isNull);
 
         // Everything landed in the User folder.
         expect(mock.kvsStore[kvsFolderUser]!['lc0.name'], 'Thrust cell');
@@ -993,7 +998,7 @@ void main() {
         'state, and the remaining diff completes it', () {
       fakeAsync((async) {
         final (transport, _) = wire();
-        read(transport, async);
+        final base = read(transport, async)!;
         mock.kvsCommandLog.clear();
 
         // The same six-op diff as the minimal-diff test above: one changed
@@ -1013,7 +1018,7 @@ void main() {
         Object? error;
         unawaited(
           transport
-              .writeSlots(modified)
+              .writeSlots(base, modified)
               .then((_) {}, onError: (Object e) => error = e),
         );
         mock.kvsCommandsToFail = 1;
@@ -1031,9 +1036,9 @@ void main() {
         // the confirmed first op, so only the unapplied remainder is re-issued;
         // every SET overwrites and a DEL of an absent key is absorbed.
         final (retry, client) = wire(reset: false);
-        read(retry, async);
+        final retryBase = read(retry, async)!;
         mock.kvsCommandLog.clear();
-        expect(writeSlots(retry, modified, async), isNull);
+        expect(writeSlots(retry, retryBase, modified, async), isNull);
         expect(mock.kvsCommandLog, [
           'SETUlc6.cap=50',
           'SETUlc6.sens=2',
@@ -1054,10 +1059,10 @@ void main() {
       });
     });
 
-    test('a partial protocol failure keeps confirmed keys in the retry diff', () {
+    test('a partial protocol failure triggers a converging full-slot retry', () {
       fakeAsync((async) {
         final (transport, _) = wire();
-        read(transport, async);
+        final base = read(transport, async)!;
         mock.kvsCommandLog.clear();
 
         final unchanged = fixtureSlots()
@@ -1069,19 +1074,26 @@ void main() {
         // The first SET is confirmed; the second is an ordinary busy response,
         // which must leave the same client usable for a retry.
         expect(
-          writeSlots(transport, firstAttempt, async),
+          writeSlots(transport, base, firstAttempt, async),
           isA<KvsBusyException>(),
         );
         expect(mock.kvsStore[kvsFolderUser]!['lc0.cap'], '250');
         expect(mock.kvsCommandLog, ['SETUlc0.cap=250', 'SETUlc0.sens=2']);
 
-        // Revert the confirmed key to its original value and retry the rejected
-        // one. Both must be written; the pre-save snapshot would skip cap.
+        // Revert the confirmed key to its original base value. A minimal diff
+        // would skip that repair, so the document requests full reconciliation.
         mock.kvsBusyCommand = null;
         mock.kvsCommandLog.clear();
         final retry = {'lc0.cap': '200', 'lc0.sens': '2', ...unchanged};
-        expect(writeSlots(transport, retry, async), isNull);
-        expect(mock.kvsCommandLog, ['SETUlc0.cap=200', 'SETUlc0.sens=2']);
+        expect(
+          writeSlots(transport, base, retry, async, reconcileAll: true),
+          isNull,
+        );
+        expect(mock.kvsCommandLog, hasLength(rigSlotKeys.length));
+        expect(
+          mock.kvsCommandLog,
+          containsAll(['SETUlc0.cap=200', 'SETUlc0.sens=2']),
+        );
         expect(mock.kvsStore[kvsFolderUser]!['lc0.cap'], '200');
         expect(mock.kvsStore[kvsFolderUser]!['lc0.sens'], '2');
       });
@@ -1103,7 +1115,12 @@ void main() {
         expect(readError, isA<StateError>());
 
         expect(
-          writeSlots(transport, {'lc0.cap': '100', 'lc0.sens': '2'}, async),
+          writeSlots(
+            transport,
+            KvsSnapshot(factory: const {}, user: const {}),
+            {'lc0.cap': '100', 'lc0.sens': '2'},
+            async,
+          ),
           isA<StateError>(),
         );
       });
