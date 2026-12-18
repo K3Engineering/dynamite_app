@@ -52,7 +52,7 @@ void main() {
     );
 
     Finder tareButton() => find.ancestor(
-      of: find.text('TARE'),
+      of: find.text('→T←'),
       matching: find.bySubtype<OutlinedButton>(),
     );
 
@@ -191,21 +191,23 @@ void main() {
       }
     });
 
-    testWidgets('tare options is named on its actionable semantics node', (
+    testWidgets('tare actions are named on their actionable semantics nodes', (
       tester,
     ) async {
       final semantics = tester.ensureSemantics();
       await pumpButtons(tester);
 
-      final options = find.bySemanticsLabel('Tare options');
-      expect(options, findsOneWidget);
-      expect(
-        tester
-            .getSemantics(options)
-            .getSemanticsData()
-            .hasAction(SemanticsAction.tap),
-        isTrue,
-      );
+      for (final label in ['Tare all channels', 'Tare options']) {
+        final action = find.bySemanticsLabel(label);
+        expect(action, findsOneWidget);
+        expect(
+          tester
+              .getSemantics(action)
+              .getSemanticsData()
+              .hasAction(SemanticsAction.tap),
+          isTrue,
+        );
+      }
       semantics.dispose();
     });
   });
