@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../models/app_meta.dart';
 import '../models/display_unit.dart';
+import '../models/stats_table_options.dart';
 import '../services/app_settings.dart';
 import '../services/data_hub.dart';
 import '../widgets/middle_click_autoscroll.dart';
@@ -111,6 +112,47 @@ class _SettingsTabState extends State<SettingsTab> {
                 onChanged: settings.setShowDebugLiveValues,
                 contentPadding: EdgeInsets.zero,
               ),
+              const SizedBox(height: 16),
+
+              Text(
+                'Stats table experiments',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              const SizedBox(height: 8),
+              _StatsChoice<StatsTableLayout>(
+                name: 'layout',
+                label: 'Channel arrangement',
+                value: settings.statsTableLayout,
+                options: const [
+                  (StatsTableLayout.channelsAsColumns, 'Columns'),
+                  (StatsTableLayout.twoDeckHeader, 'Two-deck'),
+                  (StatsTableLayout.channelsAsRows, 'Rows'),
+                ],
+                onChanged: (value) =>
+                    unawaited(settings.setStatsTableLayout(value)),
+              ),
+              _StatsChoice<ChannelHeaderStyle>(
+                name: 'header',
+                label: 'Visibility control',
+                value: settings.channelHeaderStyle,
+                options: const [
+                  (ChannelHeaderStyle.eyeIcons, 'Eye icons'),
+                  (ChannelHeaderStyle.pills, 'Pills'),
+                ],
+                onChanged: (value) =>
+                    unawaited(settings.setChannelHeaderStyle(value)),
+              ),
+              _StatsChoice<ClipIndicatorStyle>(
+                name: 'clip',
+                label: 'ADC rail warning',
+                value: settings.clipIndicatorStyle,
+                options: const [
+                  (ClipIndicatorStyle.headerIcon, 'Header'),
+                  (ClipIndicatorStyle.liveCell, 'Live value'),
+                ],
+                onChanged: (value) =>
+                    unawaited(settings.setClipIndicatorStyle(value)),
+              ),
               const SizedBox(height: 24),
 
               const SectionHeader('About'),
@@ -126,6 +168,51 @@ class _SettingsTabState extends State<SettingsTab> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _StatsChoice<T extends Enum> extends StatelessWidget {
+  const new({
+    required this.name,
+    required this.label,
+    required this.value,
+    required this.options,
+    required this.onChanged,
+  });
+
+  final String name;
+  final String label;
+  final T value;
+  final List<(T, String)> options;
+  final ValueChanged<T> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: .start,
+        children: [
+          Text(label, style: Theme.of(context).textTheme.bodyMedium),
+          const SizedBox(height: 4),
+          SegmentedButton<T>(
+            segments: [
+              for (final (option, text) in options)
+                ButtonSegment(
+                  value: option,
+                  label: Text(
+                    text,
+                    key: ValueKey('stats-choice-$name-${option.name}'),
+                  ),
+                ),
+            ],
+            selected: {value},
+            showSelectedIcon: false,
+            onSelectionChanged: (selection) => onChanged(selection.single),
+          ),
+        ],
       ),
     );
   }

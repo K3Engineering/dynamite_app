@@ -6,9 +6,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:dynamite_app/models/app_meta.dart';
 import 'package:dynamite_app/models/device_profile.dart';
 import 'package:dynamite_app/models/display_unit.dart';
+import 'package:dynamite_app/models/stats_table_options.dart';
 import 'package:dynamite_app/screens/live_tab.dart';
+import 'package:dynamite_app/screens/settings_tab.dart';
 import 'package:dynamite_app/services/app_events.dart';
 import 'package:dynamite_app/services/app_settings.dart';
 import 'package:dynamite_app/services/data_hub.dart';
@@ -34,6 +37,9 @@ void main() {
         await settings.setChannelActive(1, false);
         await settings.setWakelockEnabled(true);
         await settings.setShowDebugLiveValues(true);
+        await settings.setStatsTableLayout(StatsTableLayout.twoDeckHeader);
+        await settings.setChannelHeaderStyle(ChannelHeaderStyle.pills);
+        await settings.setClipIndicatorStyle(ClipIndicatorStyle.liveCell);
 
         final restored = AppSettings(prefs: prefs);
         expect(restored.displayUnit, DisplayUnit.kgf);
@@ -41,8 +47,65 @@ void main() {
         expect(restored.activeChannelIndices, [0, 2, 3]);
         expect(restored.wakelockEnabled, isTrue);
         expect(restored.showDebugLiveValues, isTrue);
+        expect(restored.statsTableLayout, StatsTableLayout.twoDeckHeader);
+        expect(restored.channelHeaderStyle, ChannelHeaderStyle.pills);
+        expect(restored.clipIndicatorStyle, ClipIndicatorStyle.liveCell);
       },
     );
+
+    test(
+      'unknown experimental presentation names use the current UI',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          'stats_table_layout': 'removed-layout',
+          'channel_header_style': 'removed-header',
+          'clip_indicator_style': 'removed-indicator',
+        });
+        final prefs = await SharedPreferences.getInstance();
+        final settings = AppSettings(prefs: prefs);
+        expect(settings.statsTableLayout, StatsTableLayout.channelsAsColumns);
+        expect(settings.channelHeaderStyle, ChannelHeaderStyle.eyeIcons);
+        expect(settings.clipIndicatorStyle, ClipIndicatorStyle.headerIcon);
+      },
+    );
+  });
+
+  group('stats table experiments', () {
+    testWidgets('settings controls update all three presentation choices', (
+      tester,
+    ) async {
+      final prefs = await SharedPreferences.getInstance();
+      final settings = AppSettings(prefs: prefs);
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<AppSettings>.value(value: settings),
+            ChangeNotifierProvider<DataHub>.value(value: DataHub()),
+            Provider<AppMeta>.value(
+              value: const AppMeta(version: '0.0.0', buildNumber: 'test'),
+            ),
+          ],
+          child: const MaterialApp(home: Scaffold(body: SettingsTab())),
+        ),
+      );
+
+      Future<void> choose(String key) async {
+        final finder = find.byKey(ValueKey(key));
+        await tester.ensureVisible(finder);
+        await tester.tap(finder);
+        await tester.pump();
+      }
+
+      await choose('stats-choice-layout-twoDeckHeader');
+      await choose('stats-choice-header-pills');
+      await choose('stats-choice-clip-liveCell');
+      expect(settings.statsTableLayout, StatsTableLayout.twoDeckHeader);
+      expect(settings.channelHeaderStyle, ChannelHeaderStyle.pills);
+      expect(settings.clipIndicatorStyle, ClipIndicatorStyle.liveCell);
+
+      await choose('stats-choice-layout-channelsAsRows');
+      expect(settings.statsTableLayout, StatsTableLayout.channelsAsRows);
+    });
   });
 
   group('live action safety', () {
