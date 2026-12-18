@@ -1,6 +1,6 @@
 # Privacy Policy
 
-This privacy policy applies to the Dynamite Sampler app for mobile devices, Windows devices, and web browsers, together with any related services operated by K3 Engineering (collectively, the "Application"). K3 Engineering is hereby referred to as the "Service Provider".
+This privacy policy applies to the Dynamite Sampler app for mobile devices, Windows devices, macOS devices, Linux devices, and web browsers, together with any related services operated by K3 Engineering (collectively, the "Application"). K3 Engineering is hereby referred to as the "Service Provider".
 
 ## Information Collection and Use
 
@@ -49,7 +49,7 @@ The Service Provider may disclose User Provided and Automatically Collected Info
 
 ## Opt-Out Rights
 
-You can stop further collection of information from your mobile device, Windows device, or computer by uninstalling the Application. Uninstalling will stop the Application from collecting data from your device, but it does not automatically delete information that has already been transmitted to the Service Provider or to third parties.
+You can stop further collection of information from your mobile device, Windows device, macOS device, or Linux device by uninstalling the Application. Uninstalling will stop the Application from collecting data from your device, but it does not automatically delete information that has already been transmitted to the Service Provider or to third parties.
 
 You can stop further collection of information from your device by ceasing to use the website. Ceasing to use will stop the website from collecting data from your device, but it does not automatically delete information that has already been transmitted to the Service Provider or to third parties.
 
