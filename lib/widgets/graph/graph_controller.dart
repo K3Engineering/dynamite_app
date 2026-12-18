@@ -2,6 +2,11 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
+/// One data-source snapshot against which viewport state is validated.
+/// Samples are retained in `[oldestSample, totalSamples)`; [generation]
+/// identifies the data stream.
+typedef GraphBounds = ({int totalSamples, int oldestSample, int generation});
+
 @immutable
 sealed class GraphViewport {
   const new(this.generation);
@@ -33,6 +38,12 @@ final class GraphWindow extends GraphViewport {
   final int start;
   final int end;
 }
+
+/// The viewport and integer range derived from one [GraphBounds] snapshot.
+typedef GraphResolution = ({
+  GraphViewport viewport,
+  (int start, int end) range,
+});
 
 class GraphController extends ChangeNotifier {
   final int minLiveSpan;
@@ -75,22 +86,17 @@ class GraphController extends ChangeNotifier {
     notifyListeners();
   }
 
-  int defaultLiveSpan(int totalSamples, int oldestSample) =>
-      math.max(totalSamples - oldestSample, minLiveSpan);
+  int defaultLiveSpan(GraphBounds bounds) =>
+      math.max(bounds.totalSamples - bounds.oldestSample, minLiveSpan);
 
-  static int _minWindowStart(int oldestSample, int totalSamples, int span) =>
-      math.min(oldestSample, totalSamples - span);
+  static int _minWindowStart(GraphBounds bounds, int span) =>
+      math.min(bounds.oldestSample, bounds.totalSamples - span);
 
-  void goLive({
-    required int span,
-    required int totalSamples,
-    required int oldestSample,
-    int generation = 0,
-  }) {
+  void goLive({required int span, required GraphBounds bounds}) {
     if (!isLiveSource) {
       throw StateError('a static graph cannot follow a live edge');
     }
-    final defaultSpan = defaultLiveSpan(totalSamples, oldestSample);
+    final defaultSpan = defaultLiveSpan(bounds);
     final int? lockedSpan;
     if (span > 0 && span < defaultSpan) {
       lockedSpan = span;
@@ -99,79 +105,72 @@ class GraphController extends ChangeNotifier {
     } else {
       lockedSpan = null;
     }
-    _viewport = GraphLive(lockedSpan, generation);
+    _viewport = GraphLive(lockedSpan, bounds.generation);
     notifyListeners();
   }
 
   /// Resolve the current window and reconcile it with the stream identity.
   /// A source notification is already driving this read, so resetting a stale
   /// generation here need not emit a nested controller notification.
-  (int start, int end) effectiveRange(
-    int totalSamples,
-    int oldestSample, {
-    int generation = 0,
-  }) {
-    if (_viewport.generation != generation) {
+  GraphResolution resolve(GraphBounds bounds) {
+    if (_viewport.generation != bounds.generation) {
       _viewport = _initialViewport(
         minLiveSpan,
         isLiveSource: isLiveSource,
-        generation: generation,
+        generation: bounds.generation,
       );
     }
-    switch (_viewport) {
+    final viewport = _viewport;
+    switch (viewport) {
       case GraphLive(:final span):
-        final s = span ?? defaultLiveSpan(totalSamples, oldestSample);
-        return (totalSamples - s, totalSamples);
+        final s = span ?? defaultLiveSpan(bounds);
+        return (
+          viewport: viewport,
+          range: (bounds.totalSamples - s, bounds.totalSamples),
+        );
       case GraphFull():
-        if (oldestSample > totalSamples) {
+        if (bounds.oldestSample > bounds.totalSamples) {
           throw StateError(
-            'invalid data bounds [$oldestSample, $totalSamples)',
+            'invalid data bounds [${bounds.oldestSample}, ${bounds.totalSamples})',
           );
         }
-        return (oldestSample, totalSamples);
+        return (
+          viewport: viewport,
+          range: (bounds.oldestSample, bounds.totalSamples),
+        );
       case GraphWindow(:final start, :final end):
-        if (start >= end || end > totalSamples) {
+        if (start >= end || end > bounds.totalSamples) {
           throw StateError(
-            'window [$start, $end) out of bounds for $totalSamples samples',
+            'window [$start, $end) out of bounds for ${bounds.totalSamples} samples',
           );
         }
-        return (start, end);
+        return (viewport: viewport, range: (start, end));
     }
   }
 
   /// Apply a window, clamped to available data. Live sources snap to follow
   /// mode at the right edge; static sources remain parked there.
-  void applyWindow(
-    int newStart,
-    int span,
-    int totalSamples,
-    int oldestSample, {
-    int generation = 0,
-  }) {
-    if (!isLiveSource && (totalSamples <= oldestSample || span <= 0)) {
-      _viewport = GraphFull(generation);
+  void applyWindow(int newStart, int span, GraphBounds bounds) {
+    if (!isLiveSource &&
+        (bounds.totalSamples <= bounds.oldestSample || span <= 0)) {
+      _viewport = GraphFull(bounds.generation);
       notifyListeners();
       return;
     }
     final effectiveSpan = isLiveSource
         ? span
-        : math.min(span, totalSamples - oldestSample);
-    final minStart = _minWindowStart(oldestSample, totalSamples, effectiveSpan);
-    final maxStart = totalSamples - effectiveSpan;
+        : math.min(span, bounds.totalSamples - bounds.oldestSample);
+    final minStart = _minWindowStart(bounds, effectiveSpan);
+    final maxStart = bounds.totalSamples - effectiveSpan;
     final start = math.min(math.max(newStart, minStart), maxStart);
-    if (isLiveSource && start + effectiveSpan >= totalSamples) {
-      goLive(
-        span: effectiveSpan,
-        totalSamples: totalSamples,
-        oldestSample: oldestSample,
-        generation: generation,
-      );
+    if (isLiveSource && start + effectiveSpan >= bounds.totalSamples) {
+      goLive(span: effectiveSpan, bounds: bounds);
       return;
     }
     if (effectiveSpan <= 0) {
       throw ArgumentError.value(span, 'span', 'must be positive');
     }
-    _viewport = GraphWindow(start, start + effectiveSpan, generation);
+    _viewport = GraphWindow(start, start + effectiveSpan, bounds.generation);
     notifyListeners();
   }
 
@@ -181,86 +180,37 @@ class GraphController extends ChangeNotifier {
     required int baseStart,
     required int baseSpan,
     required bool anchorLiveEdge,
-    required int totalSamples,
-    required int oldestSample,
-    int generation = 0,
+    required GraphBounds bounds,
   }) {
-    final maxSpan = defaultLiveSpan(totalSamples, oldestSample);
+    final maxSpan = defaultLiveSpan(bounds);
     final minSpan = math.min(50, maxSpan);
     final span = newSpan.clamp(minSpan, maxSpan);
     final focal = anchorLiveEdge && focalFraction > 0.8 ? 1.0 : focalFraction;
     final start =
         baseStart + (focal * baseSpan).round() - (focal * span).round();
-    applyWindow(
-      start,
-      span,
-      totalSamples,
-      oldestSample,
-      generation: generation,
-    );
+    applyWindow(start, span, bounds);
   }
 
-  void pan(
-    int deltaSamples,
-    int totalSamples,
-    int oldestSample, {
-    int generation = 0,
-  }) {
-    final (s, e) = effectiveRange(
-      totalSamples,
-      oldestSample,
-      generation: generation,
-    );
-    applyWindow(
-      s + deltaSamples,
-      e - s,
-      totalSamples,
-      oldestSample,
-      generation: generation,
-    );
+  void pan(int deltaSamples, GraphBounds bounds) {
+    final (s, e) = resolve(bounds).range;
+    applyWindow(s + deltaSamples, e - s, bounds);
   }
 
-  void centerOn(
-    int centerSample,
-    int totalSamples,
-    int oldestSample, {
-    int generation = 0,
-  }) {
-    final (s, e) = effectiveRange(
-      totalSamples,
-      oldestSample,
-      generation: generation,
-    );
-    applyWindow(
-      centerSample - (e - s) ~/ 2,
-      e - s,
-      totalSamples,
-      oldestSample,
-      generation: generation,
-    );
+  void centerOn(int centerSample, GraphBounds bounds) {
+    final (s, e) = resolve(bounds).range;
+    applyWindow(centerSample - (e - s) ~/ 2, e - s, bounds);
   }
 
-  void zoom(
-    double factor,
-    double focalFraction,
-    int totalSamples,
-    int oldestSample, {
-    int generation = 0,
-  }) {
-    final (s, e) = effectiveRange(
-      totalSamples,
-      oldestSample,
-      generation: generation,
-    );
+  void zoom(double factor, double focalFraction, GraphBounds bounds) {
+    final resolution = resolve(bounds);
+    final (s, e) = resolution.range;
     zoomTo(
       ((e - s) / factor).round(),
       focalFraction,
       baseStart: s,
       baseSpan: e - s,
-      anchorLiveEdge: isLive,
-      totalSamples: totalSamples,
-      oldestSample: oldestSample,
-      generation: generation,
+      anchorLiveEdge: resolution.viewport is GraphLive,
+      bounds: bounds,
     );
   }
 }

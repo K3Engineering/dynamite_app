@@ -551,11 +551,7 @@ class _LiveStatsState extends State<LiveStats> {
     final clipped = [
       for (int i = 0; i < kAdcChannelCount; i++) hub.statsClipped(i),
     ];
-    final (viewStart, viewEnd) = ctrl.effectiveRange(
-      hub.totalSamples,
-      hub.oldestSample,
-      generation: hub.dataGeneration,
-    );
+    final (viewStart, viewEnd) = ctrl.resolve(hub.graphBounds).range;
 
     return Column(
       children: [
