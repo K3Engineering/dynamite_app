@@ -197,6 +197,7 @@ class _FirmwareCard extends StatelessWidget {
     final (subtitle, failed) = switch (state) {
       CheckNeverRan() => ('Tap to check for updates', false),
       CheckRunning() => ('Checking for updates…', false),
+      CheckUnsupported() => ('Unavailable on the demo device', false),
       CheckOk(:final result) when result.target == null => (
         'No release available',
         false,

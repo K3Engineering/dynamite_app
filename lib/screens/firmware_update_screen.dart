@@ -1,7 +1,5 @@
 import 'dart:async';
-import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -23,54 +21,15 @@ void openFirmwareUpdate(BuildContext context, {required VoidCallback onDone}) {
   );
 }
 
-/// The update flow's page state. Each payload stage carries the data its
-/// page renders, so there is no "failed with no error" or "flashing with a
-/// stale progress" state.
-sealed class _Stage {
-  const new();
-}
-
-/// Pick-a-release view; also where the failure page's Back button returns.
-final class _Overview extends _Stage {
-  const new();
-}
-
-/// Image download in flight; [headline] names the asset so the page reads
-/// "Downloading foo.bin…".
-final class _Downloading extends _Stage {
-  const new(this.headline);
-
-  final String headline;
-}
-
-/// Transfer to the device in flight. [progress] mutates in place; the
-/// progress callback re-reads it via setState.
-final class _Flashing extends _Stage {
-  new();
-
-  double progress = 0;
-}
-
-/// Image accepted; the device reboots on its own.
-final class _Done extends _Stage {
-  const new();
-}
-
-/// Flash failed; [error] is the thrown error, shown verbatim.
-final class _Failed extends _Stage {
-  const new(this.error);
-
-  final String error;
-}
-
 /// The OTA update flow, pushed from the device-details firmware card or an
 /// update-available notice.
 ///
 /// Offer rule (see `firmware_release.dart`): the device should run the
 /// channel's target whatever the direction — "differs" flashes it, same-tag
-/// included. This screen owns the flash stages (download -> transfer); the
-/// check lives in [FirmwareUpdateService]. An accepted image ends at the done
-/// banner (the device reboots on its own, so no modal state past the transfer);
+/// included. [FirmwareUpdateService] owns the complete flash workflow; this
+/// screen supplies confirmation and renders its stages. An accepted image ends
+/// at the done banner (the device reboots on its own, so no modal state past
+/// the transfer);
 /// a taken flash is confirmed by the next check's [FirmwareFlashVerified], one
 /// that didn't re-flags the banner.
 class FirmwareUpdateScreen extends StatefulWidget {
@@ -86,17 +45,16 @@ class FirmwareUpdateScreen extends StatefulWidget {
 }
 
 class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
-  late final BleLinkManager _link = context.read<BleLinkManager>();
   late final FirmwareUpdateService _updates = context
       .read<FirmwareUpdateService>();
-
-  _Stage _stage = const _Overview();
-
-  bool get _busy => _stage is _Downloading || _stage is _Flashing;
 
   @override
   void initState() {
     super.initState();
+    final flashState = _updates.flashState;
+    if (flashState is FlashDone || flashState is FlashFailed) {
+      _updates.clearFlashResult();
+    }
     if (_updates.checkState is CheckNeverRan) {
       unawaited(_updates.checkForUpdates());
     }
@@ -110,36 +68,19 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
           'The device will reboot when done. Your settings will not be erased.',
     );
     if (!confirmed || !mounted) return;
-    setState(() {
-      _stage = _Downloading('Downloading ${release.assetName}…');
-    });
-    Uint8List image;
-    try {
-      image = await _updates.catalog.downloadImage(release);
-    } catch (e) {
-      setState(() {
-        _stage = _Failed('$e');
-      });
-      return;
-    }
-    await _flash(image, flashedTag: release.tag);
+    await _updates.flashRelease(release);
   }
 
-  Future<void> _flashFromFile() async {
-    final file = await FilePicker.pickFile(
-      type: .custom,
-      allowedExtensions: ['bin'],
-    );
-    if (!mounted || file == null) return;
-    final bytes = await file.readAsBytes();
-    if (!mounted) return;
-    final confirmed = await _confirmFlash(
-      'Flash ${file.name}?',
-      '${bytes.length} bytes. Keep the app open. The device reboots when done. ',
-    );
-    if (!confirmed || !mounted) return;
-    await _flash(bytes, flashedTag: null);
-  }
+  Future<void> _flashFromFile() => _updates.flashLocal(
+    confirm: (name, byteCount) async {
+      if (!mounted) return false;
+      final confirmed = await _confirmFlash(
+        'Flash $name?',
+        '$byteCount bytes. Keep the app open. The device reboots when done. ',
+      );
+      return confirmed && mounted;
+    },
+  );
 
   Future<bool> _confirmFlash(String title, String body) async {
     final confirmed = await showDialog<bool>(
@@ -162,46 +103,9 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
     return confirmed ?? false;
   }
 
-  Future<void> _flash(Uint8List image, {required String? flashedTag}) async {
-    final flashing = _Flashing();
-    // runOta disconnects before returning, so [noteFlashAccepted] cannot read
-    // the id off the link afterwards — capture it while the link is ready.
-    final deviceId = _link.connectedDeviceId;
-    setState(() {
-      _stage = flashing;
-    });
-    _updates.flashInProgress.value = true;
-    try {
-      await _link.runOta(
-        (client) => client.flash(
-          image: image,
-          onProgress: (sent) {
-            if (mounted) {
-              setState(() => flashing.progress = sent / image.length);
-            }
-          },
-        ),
-      );
-      if (!mounted) return;
-      final tag = flashedTag;
-      if (tag != null) _updates.noteFlashAccepted(tag: tag, deviceId: deviceId);
-      setState(() => _stage = const _Done());
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _stage = _Failed('$e');
-      });
-    } finally {
-      _updates.flashInProgress.value = false;
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final service = context.watch<FirmwareUpdateService>();
-    final simulated = context.select<BleLinkManager, bool>(
-      (l) => l.linkIsSimulated,
-    );
     final linkUp = context.select<BleLinkManager, bool>(
       (l) => l.connectedDeviceId.isNotEmpty,
     );
@@ -211,17 +115,19 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
     final hardwareRev = context.select<BleLinkManager, String?>(
       (l) => l.connectedDeviceInfo?.hardwareRev,
     );
-    final inProgress = _stage is! _Overview;
+    final stage = service.flashState;
+    final busy = stage is FlashPreparing || stage is Flashing;
+    final inProgress = stage is! FlashIdle;
 
     return PopScope(
-      canPop: !_busy,
+      canPop: !busy,
       child: Scaffold(
         appBar: AppBar(
           // A blocked pop that looks tappable reads as a dead button.
           // BackButton(onPressed: null) is not disabled — null means "use
           // Navigator.maybePop", so the disabled state needs a plain
           // IconButton.
-          leading: _busy
+          leading: busy
               ? const IconButton(icon: BackButtonIcon(), onPressed: null)
               : null,
           title: const Text('Firmware update'),
@@ -242,7 +148,7 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
                     child: Column(
                       mainAxisSize: .min,
                       crossAxisAlignment: .stretch,
-                      children: _buildProgress(),
+                      children: _buildProgress(stage),
                     ),
                   ),
                 );
@@ -251,7 +157,6 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
                 padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 16),
                 children: _buildOverview(
                   service,
-                  simulated: simulated,
                   linkUp: linkUp,
                   recording: recording,
                   hardwareRev: hardwareRev,
@@ -266,11 +171,11 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
 
   /// The in-progress page for the current stage (only called off the
   /// overview page).
-  List<Widget> _buildProgress() {
+  List<Widget> _buildProgress(FirmwareFlashState stage) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    switch (_stage) {
-      case _Done():
+    switch (stage) {
+      case FlashDone():
         return [
           Icon(Icons.check_circle_outline, color: scheme.primary, size: 48),
           const SizedBox(height: 16),
@@ -283,42 +188,43 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
           const SizedBox(height: 24),
           FilledButton(
             onPressed: () {
+              _updates.clearFlashResult();
               Navigator.of(context).pop();
               widget.onDone();
             },
             child: const Text('Done'),
           ),
         ];
-      case _Failed(:final error):
+      case FlashFailed(:final error):
         return [
           Icon(Icons.error_outline, color: scheme.error, size: 48),
           const SizedBox(height: 16),
           Text(
-            error,
+            '$error',
             style: TextStyle(color: scheme.error),
             textAlign: .center,
           ),
           const SizedBox(height: 24),
           OutlinedButton(
-            onPressed: () => setState(() => _stage = const _Overview()),
+            onPressed: _updates.clearFlashResult,
             child: const Text('Back'),
           ),
         ];
-      case _Downloading(:final headline):
-        return _transferPage(headline, 'Step 1 of 2, downloading', null);
-      case _Flashing(:final progress):
+      case FlashPreparing(:final headline, :final step):
+        return _transferPage(headline, step, null);
+      case Flashing(:final progress):
         return _transferPage(
           'Flashing - do not disconnect…',
           'Step 2 of 2, flashing · ${(progress * 100).toStringAsFixed(0)}%',
           progress,
         );
-      case _Overview():
-        throw StateError('overviews never reach the progress page');
+      case FlashIdle():
+        throw StateError('idle flashes never reach the progress page');
     }
   }
 
-  /// The transfer page shared by [_Downloading] and [_Flashing]: headline,
-  /// progress bar ([value] null = indeterminate), step caption.
+  /// Transfer page shared by preparation and OTA: headline, progress bar
+  /// ([value] null = indeterminate), step caption.
   List<Widget> _transferPage(String headline, String step, double? value) {
     final theme = Theme.of(context);
     return [
@@ -350,6 +256,8 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
       case CheckNeverRan():
       case CheckRunning():
         return linkUp ? 'Checking…' : 'No device connected';
+      case CheckUnsupported():
+        return 'Unavailable on the demo device';
       case CheckFailed():
         return 'Could not check for updates';
       case CheckOk(:final result):
@@ -369,7 +277,6 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
 
   List<Widget> _buildOverview(
     FirmwareUpdateService service, {
-    required bool simulated,
     required bool linkUp,
     required bool recording,
     required String? hardwareRev,
@@ -379,7 +286,8 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
     final check = state is CheckOk ? state.result : null;
     final target = check?.target;
     final running = state is CheckRunning;
-    final canFlash = linkUp && !simulated && !running && !recording;
+    final supported = service.firmwareUpdateSupported;
+    final canFlash = linkUp && supported && !running && !recording;
     final flashLabel = target == null
         ? 'No release to flash'
         : check!.differsFromDevice
@@ -421,7 +329,7 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
               ),
               const SizedBox(height: 16),
               OutlinedButton(
-                onPressed: running || !linkUp
+                onPressed: running || !linkUp || !supported
                     ? null
                     : () => unawaited(service.checkForUpdates()),
                 child: const Text('Check now'),
@@ -452,7 +360,7 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
                   child: const Text('Choose another version…'),
                 ),
               ),
-              if (simulated)
+              if (!supported)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
                   child: Text(
@@ -512,7 +420,9 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
       CheckOk() => 'No flashable releases published yet.',
       CheckFailed(:final error) =>
         'No version list — the check failed.\n$error',
-      _ =>
+      CheckUnsupported() =>
+        'Firmware update is unavailable for the demo device.',
+      CheckNeverRan() || CheckRunning() =>
         'No version list yet — the release check has not produced one. '
             'Tap "Check now" to retry.',
     };

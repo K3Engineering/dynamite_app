@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -53,14 +54,20 @@ sealed class FirmwareCheckState {
 }
 
 /// No check has produced a result for the current link (app start, or the
-/// disconnect reset in [FirmwareUpdateService]). With a link up this is only
-/// the transient window before the auto-check's DIS read lands.
+/// disconnect reset in [FirmwareUpdateService]). With a real link up this is
+/// only the transient window before the auto-check's DIS read lands.
 class CheckNeverRan extends FirmwareCheckState {
   const new();
 }
 
 /// A check is fetching; its outcome replaces this state.
 class CheckRunning extends FirmwareCheckState {
+  const new();
+}
+
+/// Checks are unavailable on this device. The demo has no meaningful
+/// installed revision to compare with the catalog.
+class CheckUnsupported extends FirmwareCheckState {
   const new();
 }
 
@@ -78,18 +85,81 @@ class CheckFailed extends FirmwareCheckState {
   final Object error;
 }
 
-/// Owns everything about release checks: the user's channel (persisted), the
-/// release-check state ([checkState]), the once-per-connect background check,
-/// and the post-flash verdict (see [noteFlashAccepted]). The flash itself
-/// belongs to the update screen; this only answers "what should the device be
-/// running?". [link] is listened to from the constructor — construction is the
-/// wiring.
+/// The flash workflow, including image preparation. The service owns these
+/// states so no caller has to coordinate single-flight or wake-lock cleanup.
+@immutable
+sealed class FirmwareFlashState {
+  const new();
+}
+
+/// No operation, or the most recent operation ended without flashing.
+class FlashIdle extends FirmwareFlashState {
+  const new();
+}
+
+/// The image is being selected, read, confirmed, or downloaded.
+class FlashPreparing extends FirmwareFlashState {
+  const new(this.headline, this.step);
+
+  final String headline;
+  final String step;
+}
+
+/// The device is receiving the image; [progress] is the fraction sent.
+class Flashing extends FirmwareFlashState {
+  const new(this.progress);
+
+  final double progress;
+}
+
+/// Image accepted; the device reboots on its own.
+class FlashDone extends FirmwareFlashState {
+  const new();
+}
+
+/// Preparation or flashing failed; [error] is shown verbatim.
+class FlashFailed extends FirmwareFlashState {
+  const new(this.error);
+
+  final Object error;
+}
+
+/// A picked local image. [readAsBytes] stays separate from picking so both I/O
+/// failures pass through the flash workflow independently.
+class FirmwareImageFile {
+  const new({required this.name, required this.read});
+
+  final String name;
+  final Future<Uint8List> Function() read;
+
+  Future<Uint8List> readAsBytes() => read();
+}
+
+typedef FirmwareImagePicker = Future<FirmwareImageFile?> Function();
+typedef FlashConfirmation = Future<bool> Function(String name, int byteCount);
+
+/// Platform adapter for local-image preparation. Tests inject a picker into
+/// [FirmwareUpdateService] instead of installing file-picker platform mocks.
+Future<FirmwareImageFile?> pickFirmwareImage() async {
+  final file = await FilePicker.pickFile(
+    type: .custom,
+    allowedExtensions: ['bin'],
+  );
+  if (file == null) return null;
+  return FirmwareImageFile(name: file.name, read: file.readAsBytes);
+}
+
+/// Owns release checks, one complete flash workflow at a time, and the
+/// post-flash verdict. The screen supplies confirmation UI and renders these
+/// states; it does not own OTA bookkeeping. [link] is listened to from the
+/// constructor — construction is the wiring.
 class FirmwareUpdateService extends ChangeNotifier {
   new({
     required this._prefs,
     required this._link,
     required this._events,
     required this.catalog,
+    this.pickLocalImage = pickFirmwareImage,
   }) {
     _channel = FirmwareChannel.fromName(_prefs.getString(_keyChannel));
     _link.addListener(_maybeAutoCheck);
@@ -101,16 +171,28 @@ class FirmwareUpdateService extends ChangeNotifier {
   final BleLinkManager _link;
   final AppEvents _events;
 
-  // Mutable so the update screen can substitute a fake catalog in tests.
+  /// Injectable platform preparation; public so tests can supply deterministic
+  /// picker/read behavior when constructing the service.
+  final FirmwareImagePicker pickLocalImage;
+
+  // Existing check tests replace the catalog between operations.
   FirmwareCatalog catalog;
 
-  /// Held high for a flash's whole duration; the wakelock policy takes it
-  /// as a second keep-awake input (the feed is unsubscribed during a flash,
-  /// which would otherwise clear the streaming-based hold).
-  final ValueNotifier<bool> flashInProgress = ValueNotifier(false);
+  final ValueNotifier<bool> _flashInProgress = ValueNotifier(false);
+
+  /// Held high from preparation entry through every flash exit. The wakelock
+  /// policy takes it as a second keep-awake input (the feed is unsubscribed
+  /// during a flash, which would otherwise clear the streaming-based hold).
+  ValueListenable<bool> get flashInProgress => _flashInProgress;
+
+  FirmwareFlashState _flashState = const FlashIdle();
+  FirmwareFlashState get flashState => _flashState;
 
   FirmwareChannel _channel = FirmwareChannel.stable;
   FirmwareChannel get channel => _channel;
+
+  /// The demo has neither a real revision nor an OTA service.
+  bool get firmwareUpdateSupported => !_link.linkIsSimulated;
 
   /// The one piece of mutable check data; every transition is a single
   /// assignment (see [FirmwareCheckState]).
@@ -125,22 +207,6 @@ class FirmwareUpdateService extends ChangeNotifier {
   /// device it was flashed onto, held until a successful check of that device
   /// proves or disproves it (see [noteFlashAccepted]).
   ({String deviceId, String tag})? _pendingFlash;
-
-  /// Record that [deviceId] accepted a flash of [tag], supplied by the update
-  /// screen from the id it captured before [BleLinkManager.runOta] released
-  /// the link (the connected id is empty by the time a flash returns). The
-  /// device reboots on its own, so
-  /// the verdict rides the next check of that device (typically the
-  /// reconnect's auto-check) rather than a screen staying open: a match emits
-  /// [FirmwareFlashVerified] and the pend is consumed either way (a mismatch
-  /// raises the update-available banner). The pend is keyed by device because
-  /// fleet boards tend to run the channel target, so a check of any OTHER
-  /// board would "verify" a flash it never saw. A from-file flash records
-  /// nothing — no identity to compare.
-  void noteFlashAccepted({required String deviceId, required String tag}) {
-    assert(deviceId.isNotEmpty);
-    _pendingFlash = (deviceId: deviceId, tag: tag);
-  }
 
   Future<void> setChannel(FirmwareChannel channel) async {
     if (channel == _channel) return;
@@ -158,12 +224,107 @@ class FirmwareUpdateService extends ChangeNotifier {
     await _prefs.setString(_keyChannel, channel.name);
   }
 
+  /// Flash [release] after the screen has confirmed it. Catalog download is
+  /// part of the operation, not a preliminary screen task.
+  Future<void> flashRelease(FirmwareRelease release) => _runFlash(
+    initialStage: FlashPreparing(
+      'Downloading ${release.assetName}…',
+      'Step 1 of 2, downloading',
+    ),
+    prepare: () async =>
+        (image: await catalog.downloadImage(release), tag: release.tag),
+  );
+
+  /// Select, read, and confirm a local image, then flash it. Null from the
+  /// picker or false from [confirm] returns to [FlashIdle] without an error.
+  Future<void> flashLocal({required FlashConfirmation confirm}) => _runFlash(
+    initialStage: const FlashPreparing(
+      'Preparing local image…',
+      'Step 1 of 2, reading',
+    ),
+    prepare: () async {
+      final file = await pickLocalImage();
+      if (file == null) return null;
+      _setFlashState(
+        FlashPreparing('Reading ${file.name}…', 'Step 1 of 2, reading'),
+      );
+      final image = await file.readAsBytes();
+      if (!await confirm(file.name, image.length)) return null;
+      return (image: image, tag: null);
+    },
+  );
+
+  /// Clear a terminal result when its page is dismissed. Active operations
+  /// cannot be hidden by another screen resetting the shared state.
+  void clearFlashResult() {
+    if (_flashInProgress.value) {
+      throw StateError('Cannot clear an active firmware flash');
+    }
+    _setFlashState(const FlashIdle());
+  }
+
+  Future<void> _runFlash({
+    required FlashPreparing initialStage,
+    required Future<({Uint8List image, String? tag})?> Function() prepare,
+  }) async {
+    if (_flashInProgress.value) {
+      throw StateError('A firmware flash is already in progress');
+    }
+    _flashInProgress.value = true;
+    _setFlashState(initialStage);
+    try {
+      final prepared = await prepare();
+      if (prepared == null) {
+        _setFlashState(const FlashIdle());
+        return;
+      }
+
+      // runOta disconnects before returning, so the pending verdict cannot
+      // read the id off the link afterwards.
+      final deviceId = _link.connectedDeviceId;
+      final image = prepared.image;
+      _setFlashState(const Flashing(0));
+      await _link.runOta(
+        (client) => client.flash(
+          image: image,
+          onProgress: (sent) {
+            _setFlashState(Flashing(sent / image.length));
+          },
+        ),
+      );
+      final tag = prepared.tag;
+      if (tag != null) noteFlashAccepted(tag: tag, deviceId: deviceId);
+      _setFlashState(const FlashDone());
+    } catch (e) {
+      _setFlashState(FlashFailed(e));
+    } finally {
+      _flashInProgress.value = false;
+    }
+  }
+
+  /// Record that [deviceId] accepted a flash of [tag]. The device reboots on
+  /// its own, so the verdict rides the next check of that device (typically the
+  /// reconnect's auto-check): a match emits [FirmwareFlashVerified] and the
+  /// pend is consumed either way (a mismatch raises the update banner). The
+  /// pend is keyed by device because another board could spuriously "verify" a
+  /// flash it never saw. A from-file flash records nothing — no identity to
+  /// compare. Tests use this to exercise verification without an OTA session.
+  @visibleForTesting
+  void noteFlashAccepted({required String deviceId, required String tag}) {
+    assert(deviceId.isNotEmpty);
+    _pendingFlash = (deviceId: deviceId, tag: tag);
+  }
+
   /// Check the connected device against the release catalog. No-op while a
-  /// check is running, on a simulated link (the demo device has no real
-  /// revision), or without a link's DIS identity read.
+  /// check is running or without a link's DIS identity read. A demo link gets
+  /// an explicit terminal state rather than a no-op that looks like checking.
   Future<void> checkForUpdates() async {
+    if (_link.linkIsSimulated) {
+      checkState = const CheckUnsupported();
+      notifyListeners();
+      return;
+    }
     if (checkState is CheckRunning) return;
-    if (_link.linkIsSimulated) return;
     final info = _link.connectedDeviceInfo;
     if (info == null) return;
     // Snapshot link inputs; the worker must not re-read them after it suspends.
@@ -210,8 +371,8 @@ class FirmwareUpdateService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// The background check: once per GATT link, after the DIS identity read
-  /// lands. Simulated links and re-notifies of the same link are skipped.
+  /// The background check: once per real GATT link, after the DIS identity
+  /// read lands. Re-notifies of the same link are skipped.
   void _maybeAutoCheck() {
     final deviceId = _link.connectedDeviceId;
     if (deviceId.isEmpty) {
@@ -220,9 +381,19 @@ class FirmwareUpdateService extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    if (_link.linkIsSimulated || _link.connectedDeviceInfo == null) return;
+    if (_link.linkIsSimulated) {
+      checkState = const CheckUnsupported();
+      notifyListeners();
+      return;
+    }
+    if (_link.connectedDeviceInfo == null) return;
     if (_checkedForDevice == deviceId) return;
     _checkedForDevice = deviceId;
     unawaited(checkForUpdates());
+  }
+
+  void _setFlashState(FirmwareFlashState state) {
+    _flashState = state;
+    notifyListeners();
   }
 }
