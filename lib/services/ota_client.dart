@@ -153,11 +153,14 @@ class OtaClient {
     final waiting = Completer<Uint8List>();
     _waiting = waiting;
     try {
-      final operation = () async {
-        await writeControl(bytes, withoutResponse: withoutResponse);
-        return await waiting.future;
-      }();
-      // Both the write and the reply must settle before the round trip counts.
+      final write = writeControl(bytes, withoutResponse: withoutResponse);
+      final operation = Future.any<Uint8List>([
+        waiting.future,
+        write.then((_) => waiting.future),
+      ]);
+      // A reply is authoritative even if its platform write settles later:
+      // DONE_ACK can precede the expected reboot while the no-response write
+      // is pending. The write branch still reports failures before any reply.
       // [Future.any] retains an error handler on [operation] when [_abort]
       // wins, and the outer timeout also covers a hung control write.
       final data = await Future.any<Uint8List>([operation, _abort.future])
