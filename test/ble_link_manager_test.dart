@@ -1547,7 +1547,7 @@ void main() {
       });
     });
 
-    test('a completed flash ends the link: no feed resume, no lost notice', () {
+    test('a completed flash chunks at 495 B and ends the link', () {
       fakeAsync((async) {
         final (link, seen) = wire();
 
@@ -1557,7 +1557,7 @@ void main() {
 
         MockBlePlatform.instance.gattOpLog.clear();
         Object? error;
-        // 600 B: two full 244-byte chunks plus a 112-byte tail.
+        // A full two-DLE-payload chunk plus its tail.
         unawaited(
           link
               .runOta((client) => client.flash(image: Uint8List(600)))
@@ -1567,6 +1567,7 @@ void main() {
 
         expect(error, isNull);
         expect(MockBlePlatform.instance.otaDataBytes, 600);
+        expect(MockBlePlatform.instance.otaChunkSizes, [495, 105]);
         // An accepted image reboots the device, so the session ends the link
         // on its own initiative rather than resuming the feed into the dying
         // radio: the pause unwound without a resubscribe, the platform side
