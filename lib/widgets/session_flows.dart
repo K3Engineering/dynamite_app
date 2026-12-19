@@ -5,6 +5,7 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
 
 import '../services/session_store.dart';
 import '../utils/format.dart';
@@ -32,7 +33,7 @@ Future<bool> _sessionMutationFlow(
   String currentNotes = '',
   String renameTitle = 'Rename session',
 }) async {
-  final store = SessionStore.instance;
+  final store = context.read<SessionStore>();
   try {
     switch (action) {
       case .rename:

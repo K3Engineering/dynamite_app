@@ -9,7 +9,6 @@ import '../models/session_summary.dart';
 import '../utils/future_chain.dart';
 import 'live_session_writer.dart';
 import 'session_data.dart';
-import 'session_files.dart';
 import 'session_id.dart';
 import 'session_journal.dart';
 import 'session_preparation.dart';
@@ -20,29 +19,18 @@ import 'session_store_backend.dart';
 /// model). Recording-side operations ([startSession], [finalizeSession],
 /// [createDataSink]) are RecordingController's.
 class SessionStore {
-  new _(Future<SessionFilesBackend> backend) : _backend = backend;
-
-  static SessionStore? _instance;
-
-  /// The app-wide store at the platform's default sessions root.
-  static SessionStore get instance =>
-      _instance ??= SessionStore._(createDefaultSessionFilesBackend());
-
-  /// Swap the shared store (e.g. one pointing at a temp sessions root) so
-  /// static storage APIs and the screens hit the test store.
-  @visibleForTesting
-  static set instance(SessionStore? store) => _instance = store;
+  new(Future<SessionFilesBackend> backend) : _backend = backend;
 
   /// Wrap [backend] (a temp root in tests) instead of the platform default.
   @visibleForTesting
   factory over(SessionFilesBackend backend) =>
-      SessionStore._(Future.value(backend));
+      SessionStore(Future.value(backend));
 
   /// Wrap a backend future (a rejecting one exercises the construction-failure
   /// path).
   @visibleForTesting
   factory overFuture(Future<SessionFilesBackend> backend) =>
-      SessionStore._(backend);
+      SessionStore(backend);
 
   final Future<SessionFilesBackend> _backend;
 

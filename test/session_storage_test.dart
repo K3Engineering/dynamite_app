@@ -84,12 +84,9 @@ void main() {
 
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('session_store_test');
-    SessionStore.instance = store = SessionStore.over(
-      IoSessionFilesBackend('${tmp.path}/sessions'),
-    );
+    store = SessionStore.over(IoSessionFilesBackend('${tmp.path}/sessions'));
   });
   tearDown(() {
-    SessionStore.instance = null;
     tmp.deleteSync(recursive: true);
   });
 
@@ -106,7 +103,7 @@ void main() {
     if (hub.packetAnchor == null) {
       hub.notePacketCounter(0);
     }
-    return SessionStore.instance.startSession(
+    return store.startSession(
       (
         name: name,
         sampleRate: hub.sampleRateHz,
@@ -374,7 +371,7 @@ void main() {
       expect((await catalog()).sessions, isEmpty);
 
       await writer.appendData(hub.snapshotRange(0, hub.totalSamples));
-      await SessionStore.instance.finalizeSession(writer: writer);
+      await store.finalizeSession(writer: writer);
 
       final summary = (await catalog()).session(writer.sessionId!)!;
       expect(summary.sampleRate, 1000);
@@ -418,7 +415,7 @@ void main() {
       await dropping.appendData(hub.snapshotRange(perAppend, perAppend));
 
       await expectLater(
-        () => SessionStore.instance.finalizeSession(writer: dropping),
+        () => store.finalizeSession(writer: dropping),
         throwsA(
           isA<StateError>().having(
             (e) => e.toString(),
@@ -507,7 +504,7 @@ void main() {
       // cannot vouch for the session, so it lists as interrupted with its
       // (fully written) bytes loading and exporting like a complete one.
       await expectLater(
-        () => SessionStore.instance.finalizeSession(writer: writer),
+        () => store.finalizeSession(writer: writer),
         throwsA(same(closeBoom)),
       );
       final listed = await catalog();
@@ -521,7 +518,7 @@ void main() {
       final failing = _FaultBackend(
         IoSessionFilesBackend('${tmp.path}/sessions'),
       );
-      SessionStore.instance = store = SessionStore.over(failing);
+      store = SessionStore.over(failing);
 
       final hub = DataHub();
       hub.notePacketCounter(0);
@@ -536,7 +533,7 @@ void main() {
 
       // The marker error propagates like every other finalize failure, ...
       await expectLater(
-        () => SessionStore.instance.finalizeSession(writer: writer),
+        () => store.finalizeSession(writer: writer),
         throwsA(
           isA<StateError>().having(
             (e) => e.toString(),
@@ -563,7 +560,7 @@ void main() {
         final failing = _FaultBackend(
           IoSessionFilesBackend('${tmp.path}/sessions'),
         );
-        SessionStore.instance = store = SessionStore.over(failing);
+        store = SessionStore.over(failing);
         final hub = DataHub();
         hub.notePacketCounter(0);
         final frame = Int32List(channels);
@@ -575,7 +572,7 @@ void main() {
 
         failing.failNextListings = 1;
         await expectLater(store.refreshCatalog(), throwsStateError);
-        await SessionStore.instance.finalizeSession(writer: writer);
+        await store.finalizeSession(writer: writer);
 
         final listed = readyCatalog();
         expect(await failing.isFinalized(writer.sessionId!), isTrue);
@@ -588,7 +585,7 @@ void main() {
       final failing = _FaultBackend(
         IoSessionFilesBackend('${tmp.path}/sessions'),
       );
-      SessionStore.instance = store = SessionStore.over(failing);
+      store = SessionStore.over(failing);
       final hub = DataHub();
       hub.notePacketCounter(0);
       final frame = Int32List(channels);
@@ -605,7 +602,7 @@ void main() {
         ..failListings = true;
 
       await expectLater(
-        () => SessionStore.instance.finalizeSession(writer: writer),
+        () => store.finalizeSession(writer: writer),
         throwsA(
           isA<StateError>().having(
             (error) => error.message,
@@ -638,7 +635,7 @@ void main() {
       final writer = startFromHub(hub, name: 'ok');
       await writer.appendData(hub.snapshotRange(0, perAppend));
       await writer.appendData(hub.snapshotRange(perAppend, perAppend));
-      await SessionStore.instance.finalizeSession(writer: writer);
+      await store.finalizeSession(writer: writer);
 
       final loaded = await store.loadSession(writer.sessionId!);
       expect(loaded.sampleCount, total);
@@ -678,9 +675,7 @@ void main() {
       // death would (so teardown can delete the temp root), and a fresh
       // store over the same root knows nothing of the in-flight recorder.
       await writer.closeSink();
-      SessionStore.instance = store = SessionStore.over(
-        IoSessionFilesBackend('${tmp.path}/sessions'),
-      );
+      store = SessionStore.over(IoSessionFilesBackend('${tmp.path}/sessions'));
 
       // No finalize ever ran, so no marker ever got written: the
       // recording lists as interrupted — permanently; nothing promotes it.
@@ -768,7 +763,7 @@ void main() {
 
         final writer = startFromHub(hub, name: 'cal');
         await writer.appendData(hub.snapshotRange(0, hub.totalSamples));
-        await SessionStore.instance.finalizeSession(writer: writer);
+        await store.finalizeSession(writer: writer);
 
         final loaded = await store.loadSession(writer.sessionId!);
 
@@ -840,7 +835,7 @@ void main() {
       }
       final writer = startFromHub(hub, name: 'meta');
       await writer.appendData(hub.snapshotRange(0, hub.totalSamples));
-      await SessionStore.instance.finalizeSession(writer: writer);
+      await store.finalizeSession(writer: writer);
 
       final loaded = await store.loadSession(writer.sessionId!);
       // The calibrated snapshot itself round-trips (channels carry the
@@ -857,7 +852,7 @@ void main() {
       // silently corrupt session on disk. This is a programming error at the
       // one call site, so it fails loudly in every build mode.
       expect(
-        () => SessionStore.instance.startSession(
+        () => store.startSession(
           (
             name: 'bad width',
             sampleRate: 1000,
@@ -994,7 +989,7 @@ void main() {
 
     test('a catalog read failure is terminal', () async {
       final failing = _FaultBackend(backend)..failListings = true;
-      SessionStore.instance = store = SessionStore.over(failing);
+      store = SessionStore.over(failing);
 
       await expectLater(
         store.ensureCatalogLoaded(),
@@ -1015,7 +1010,7 @@ void main() {
 
     test('a backend construction failure fails the catalog loudly', () async {
       final backend = Completer<SessionFilesBackend>();
-      SessionStore.instance = store = SessionStore.overFuture(backend.future);
+      store = store = SessionStore.overFuture(backend.future);
 
       // The listing surfaces the failure instead of spinning forever —
       // the catalog is Loading until a publish lands, so construction is
@@ -1029,7 +1024,7 @@ void main() {
     test('a classify failure on a delta falls back to a full rescan', () async {
       const id = '2026-08-29T09-00-00-delt';
       final failing = _FaultBackend(backend);
-      SessionStore.instance = store = SessionStore.over(failing);
+      store = SessionStore.over(failing);
       await seedSession(id, finalized: false);
       await store.ensureCatalogLoaded();
 
@@ -1046,7 +1041,7 @@ void main() {
     test('a delta failure with a failing rescan is terminal', () async {
       const id = '2026-08-29T09-00-00-term';
       final failing = _FaultBackend(backend);
-      SessionStore.instance = store = SessionStore.over(failing);
+      store = SessionStore.over(failing);
       await seedSession(id, finalized: false);
       await store.ensureCatalogLoaded();
 
@@ -1186,7 +1181,7 @@ void main() {
       'a torn first-packet create lists as damaged at the next scan',
       () async {
         final failing = _FaultBackend(backend)..failCreateAfterJournal = true;
-        SessionStore.instance = store = SessionStore.over(failing);
+        store = SessionStore.over(failing);
         await store.ensureCatalogLoaded();
 
         await expectLater(

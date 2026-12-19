@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
 
 import '../models/damaged_session.dart';
 import '../models/session_catalog.dart';
@@ -28,8 +29,8 @@ class SessionsTab extends StatefulWidget {
 
 class _SessionsTabState extends State<SessionsTab> {
   final _scrollController = ScrollController();
-  late final ValueListenable<SessionCatalogState> _catalog =
-      SessionStore.instance.catalog;
+  late final SessionStore _store = context.read<SessionStore>();
+  late final ValueListenable<SessionCatalogState> _catalog = _store.catalog;
 
   /// The platform's storage verdict for the strip; null where probing is
   /// unsupported (desktop), failed, or there's nothing to warn about
@@ -42,14 +43,14 @@ class _SessionsTabState extends State<SessionsTab> {
   @override
   void initState() {
     super.initState();
-    unawaited(SessionStore.instance.ensureCatalogLoaded().catchError((_) {}));
+    unawaited(_store.ensureCatalogLoaded().catchError((_) {}));
     _requestCapacityRefresh();
     // The liveness cue rides the recording's append acks (during a
     // recording, sizes only exist in the store, not on the listing), plus
     // every mutation. Errors are swallowed: on hosts without platform
     // channels the store never opens, and the strip simply stays hidden
     // (the smoke test pumps all tabs in exactly that situation).
-    _capacityCueSub = SessionStore.instance.byteChanges.listen(
+    _capacityCueSub = _store.byteChanges.listen(
       (_) => _requestCapacityRefresh(),
       onError: (_) {},
     );
@@ -72,9 +73,7 @@ class _SessionsTabState extends State<SessionsTab> {
     try {
       while (_capacityDirty && mounted) {
         _capacityDirty = false;
-        final state = await fetchStorageState(
-          usedBytes: SessionStore.instance.usedBytes,
-        );
+        final state = await fetchStorageState(usedBytes: _store.usedBytes);
         if (mounted) setState(() => _storageState = state);
       }
     } finally {
@@ -214,13 +213,13 @@ class _SessionsTabState extends State<SessionsTab> {
   Future<void> _exportDamagedSamples(DamagedSession damaged) => _exportDamaged(
     fileName: exportFileNameFor(damaged.id, 'data.raw', fallback: 'damaged'),
     dialogTitle: 'Export samples (raw)',
-    readBytes: () => SessionStore.instance.rawDataBytes(damaged.id),
+    readBytes: () => _store.rawDataBytes(damaged.id),
   );
 
   Future<void> _exportDamagedMetadata(DamagedSession damaged) => _exportDamaged(
     fileName: exportFileNameFor(damaged.id, 'meta', fallback: 'damaged'),
     dialogTitle: 'Export metadata (raw)',
-    readBytes: () => SessionStore.instance.rawJournalBytes(damaged.id),
+    readBytes: () => _store.rawJournalBytes(damaged.id),
   );
 
   /// Hand a damaged entry's surviving bytes to the user, verbatim, named

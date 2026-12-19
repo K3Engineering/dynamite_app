@@ -121,6 +121,7 @@ final class _Stopping extends _RecordingLifecycle {
 class RecordingController extends ChangeNotifier {
   new({
     required this._dataHub,
+    required this._store,
 
     /// Stream liveness source; a recording whose stream dies is auto-stopped.
     /// Same port shape as [FeedHealthTracker].
@@ -144,6 +145,7 @@ class RecordingController extends ChangeNotifier {
   }
 
   final DataHub _dataHub;
+  final SessionStore _store;
   final Listenable _streamingChanges;
   final bool Function() _streamingNow;
   final Map<String, Object?> Function() _deviceMetadataSnapshot;
@@ -220,7 +222,7 @@ class RecordingController extends ChangeNotifier {
       deviceKvs: _deviceKvsSnapshot(),
       recordedAt: iso8601WithOffset(startedAt),
     );
-    final writer = SessionStore.instance.startSession(
+    final writer = _store.startSession(
       header,
       sourceRingCapacity: DataHub.maxDataSz,
       // A latched storage failure stops the session the moment it latches, not
@@ -272,7 +274,7 @@ class RecordingController extends ChangeNotifier {
     // throw would be an unhandled async error.
     Object? error;
     try {
-      await SessionStore.instance.finalizeSession(writer: writer);
+      await _store.finalizeSession(writer: writer);
     } catch (e) {
       error = e;
     }

@@ -42,19 +42,19 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
   /// dF/dt pane visibility for the replay graph.
   bool _showDerivative = false;
 
-  late final ValueListenable<SessionCatalogState> _catalog;
+  late final SessionStore _store = context.read<SessionStore>();
+  late final ValueListenable<SessionCatalogState> _catalog = _store.catalog;
 
   @override
   void initState() {
     super.initState();
-    _catalog = SessionStore.instance.catalog;
-    unawaited(SessionStore.instance.ensureCatalogLoaded().catchError((_) {}));
+    unawaited(_store.ensureCatalogLoaded().catchError((_) {}));
     unawaited(_loadData());
   }
 
   Future<void> _loadData() async {
     try {
-      final data = await SessionStore.instance.loadSession(widget.session.id);
+      final data = await _store.loadSession(widget.session.id);
       if (!mounted) return;
       setState(() => _loadState = _Ready(data));
     } catch (e) {
@@ -177,7 +177,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
                 unit.isForce && calibration.loadCell == null,
             ],
             onToggleChannel: (index) => unawaited(
-              SessionStore.instance
+              _store
                   .toggleVisibleChannel(session.id, index)
                   .catchError(_showActionError),
             ),
