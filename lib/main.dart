@@ -26,6 +26,7 @@ import 'services/rig_state.dart';
 import 'widgets/scroll_affordances.dart';
 import 'services/session_files.dart';
 import 'services/session_metadata.dart';
+import 'services/session_store.dart';
 import 'services/stream_reset_coordinator.dart';
 import 'services/wakelock_policy.dart';
 import 'screens/app_shell.dart';
@@ -47,6 +48,7 @@ void main() async {
   // Session storage installs lazily: an interrupted-on-crash recording just
   // lists as such (no recovery pass), and a store that can't open fails loudly
   // at the first op that touches it.
+  final sessionStore = SessionStore(createDefaultSessionFilesBackend());
   // Prefs are resolved here and injected into their owners, so their loads
   // are synchronous constructor work and can never race a user edit.
   // Overlapped: on web the package info is an uncacheable version.json
@@ -88,6 +90,7 @@ void main() async {
   );
   recording = RecordingController(
     dataHub: dataHub,
+    store: sessionStore,
     streamingChanges: linkManager,
     streamingNow: () => linkManager.isStreaming,
     deviceMetadataSnapshot: () => toSessionDeviceMetadata(
@@ -165,6 +168,7 @@ void main() async {
         // App-lifetime singletons, provided individually so each screen depends
         // only on the layer it uses.
         Provider.value(value: appEvents),
+        Provider.value(value: sessionStore),
         Provider.value(value: feedHealth),
         ChangeNotifierProvider.value(value: dataHub),
         ChangeNotifierProvider.value(value: linkManager),

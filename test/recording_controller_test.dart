@@ -44,15 +44,13 @@ void main() {
   );
 
   late Directory tmp;
+  late SessionStore store;
 
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('recording_test');
-    SessionStore.instance = SessionStore.over(
-      IoSessionFilesBackend('${tmp.path}/sessions'),
-    );
+    store = SessionStore.over(IoSessionFilesBackend('${tmp.path}/sessions'));
   });
   tearDown(() {
-    SessionStore.instance = null;
     tmp.deleteSync(recursive: true);
   });
 
@@ -65,6 +63,7 @@ void main() {
     final streaming = ValueNotifier<bool>(true);
     final recording = RecordingController(
       dataHub: hub,
+      store: store,
       streamingChanges: streaming,
       streamingNow: () => streaming.value,
       deviceMetadataSnapshot: () =>
@@ -158,7 +157,7 @@ void main() {
       expect(recording.sessionInProgress, isTrue);
       // No data yet, so no directory: the writer creates it on its first
       // packet (no artifact without data).
-      expect(await loadSessionCount(), 0);
+      expect(await loadSessionCount(store), 0);
 
       // Record a few frames so the finalized session has data. The controller
       // streams hub slices to the writer via the samples-appended listener,
@@ -172,8 +171,7 @@ void main() {
 
       // The saved session carries the auto-generated name, and stop hands it
       // back directly — the caller never re-queries the store for it.
-      final saved = _readyCatalog(SessionStore.instance)
-          .session(savedRun.sessionId)!;
+      final saved = _readyCatalog(store).session(savedRun.sessionId)!;
       expect(
         saved.name,
         matches(RegExp(r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$')),
@@ -202,9 +200,7 @@ void main() {
         'manufacturer': 'K3 Engineering',
       });
       // Counts derive from the data, so the load is the truth.
-      final loaded = await SessionStore.instance.loadSession(
-        savedRun.sessionId,
-      );
+      final loaded = await store.loadSession(savedRun.sessionId);
       expect(loaded.sampleCount, 10);
       expect(loaded.channels[0][3], 1003);
     },
@@ -222,7 +218,7 @@ void main() {
     final stop = await recording.stopSession();
     expect(stop, isA<StopSessionSaved>());
 
-    final loaded = await SessionStore.instance.loadSession(
+    final loaded = await store.loadSession(
       (stop as StopSessionSaved).sessionId,
     );
     expect(loaded.deviceKvs!.factory, snapshot.factory);
@@ -240,7 +236,7 @@ void main() {
     // finalizes nothing (recorded nothing saves nothing).
     final stop = await recording.stopSession();
     expect(stop, isA<StopSessionNothingRecorded>());
-    expect(await loadSessionCount(), 0);
+    expect(await loadSessionCount(store), 0);
   });
 
   test('a start while finalization is in flight is refused', () async {
@@ -286,7 +282,7 @@ void main() {
     final held = _HoldCloseBackend(
       IoSessionFilesBackend('${tmp.path}/sessions'),
     );
-    SessionStore.instance = SessionStore.over(held);
+    store = SessionStore.over(held);
     final (recording, hub, _) = wire();
 
     expect(start(recording), isA<StartSessionOk>());
@@ -311,7 +307,7 @@ void main() {
     final held = _HoldCloseBackend(
       IoSessionFilesBackend('${tmp.path}/sessions'),
     );
-    SessionStore.instance = SessionStore.over(held);
+    store = SessionStore.over(held);
     final (recording, hub, _) = wire();
 
     expect(start(recording), isA<StartSessionOk>());
@@ -336,7 +332,7 @@ void main() {
     expect(stop, isA<StopSessionSaved>());
 
     // The finalized session holds exactly the four pre-stop samples.
-    final loaded = await SessionStore.instance.loadSession(
+    final loaded = await store.loadSession(
       (stop as StopSessionSaved).sessionId,
     );
     expect(loaded.sampleCount, 4);
@@ -351,9 +347,7 @@ void main() {
       // unawaited auto-stop paths, so it must never throw itself.
       final blocker = File('${tmp.path}/sessions');
       await blocker.create();
-      SessionStore.instance = SessionStore.over(
-        IoSessionFilesBackend(blocker.path),
-      );
+      store = SessionStore.over(IoSessionFilesBackend(blocker.path));
 
       final (recording, hub, _) = wire();
 
@@ -372,7 +366,7 @@ void main() {
       // Real backend, but every post-create append throws: the writer latches
       // the failure, and its error callback must auto-stop the recording
       // without waiting for another batch.
-      SessionStore.instance = SessionStore.over(
+      store = SessionStore.over(
         _FailAppendBackend(IoSessionFilesBackend('${tmp.path}/sessions')),
       );
       final events = AppEvents();
@@ -381,6 +375,7 @@ void main() {
       final streaming = ValueNotifier<bool>(true);
       final recording = RecordingController(
         dataHub: hub,
+        store: store,
         streamingChanges: streaming,
         streamingNow: () => streaming.value,
         deviceMetadataSnapshot: () =>
@@ -416,13 +411,11 @@ void main() {
       // What the first packet wrote survives on disk, but the store cannot
       // vouch for the session — no completion marker, no "complete" listing:
       // it lists as interrupted, and its bytes load through the normal path.
-      final listed = _readyCatalog(SessionStore.instance);
+      final listed = _readyCatalog(store);
       expect(listed.sessions, hasLength(1));
       expect(listed.sessions.single.interrupted, isTrue);
       expect(listed.damaged, isEmpty);
-      final loaded = await SessionStore.instance.loadSession(
-        listed.sessions.single.id,
-      );
+      final loaded = await store.loadSession(listed.sessions.single.id);
       expect(loaded.channels.first.length, 10);
       expect(loaded.channels[0][3], 1003);
     },
@@ -445,7 +438,7 @@ void main() {
     expect(hub.gaps.rangesIn(0, hub.totalSamples).toList(), [(5, 25)]);
 
     final stop = await recording.stopSession();
-    final loaded = await SessionStore.instance.loadSession(
+    final loaded = await store.loadSession(
       (stop as StopSessionSaved).sessionId,
     );
     // ...and the recorded session carries the full 35-sample timeline with
@@ -499,8 +492,7 @@ void main() {
 
 /// Number of finalized sessions the store lists (the old "row exists?"
 /// assertions' file-store equivalent).
-Future<int> loadSessionCount() async {
-  final store = SessionStore.instance;
+Future<int> loadSessionCount(SessionStore store) async {
   await store.ensureCatalogLoaded();
   return _readyCatalog(store).sessions.length;
 }

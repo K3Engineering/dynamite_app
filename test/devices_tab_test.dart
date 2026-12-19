@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -21,6 +23,8 @@ import 'package:dynamite_app/services/recording_controller.dart';
 import 'package:dynamite_app/services/rig_state.dart';
 import 'package:dynamite_app/services/stream_reset_coordinator.dart';
 import 'package:dynamite_app/services/session_metadata.dart';
+import 'package:dynamite_app/services/session_store.dart';
+import 'package:dynamite_app/services/session_store_backend.dart';
 import 'package:dynamite_app/status_colors.dart';
 import 'package:dynamite_app/widgets/rig_slots_section.dart';
 
@@ -49,6 +53,7 @@ void main() {
     final streaming = ValueNotifier<bool>(false);
     final recording = RecordingController(
       dataHub: hub,
+      store: SessionStore.overFuture(Completer<SessionFilesBackend>().future),
       streamingChanges: streaming,
       streamingNow: () => streaming.value,
       deviceMetadataSnapshot: () => toSessionDeviceMetadata(
@@ -326,6 +331,7 @@ class _DevicesFixture {
     streaming = ValueNotifier(false);
     recording = RecordingController(
       dataHub: hub,
+      store: SessionStore.overFuture(Completer<SessionFilesBackend>().future),
       streamingChanges: streaming,
       streamingNow: () => streaming.value,
       deviceMetadataSnapshot: () => toSessionDeviceMetadata(
