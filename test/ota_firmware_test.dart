@@ -200,6 +200,40 @@ void main() {
       },
     );
 
+    test('DONE ACK succeeds when reboot aborts an unsettled write', () {
+      fakeAsync((async) {
+        final doneWrite = Completer<void>();
+        final client = OtaClient(
+          chunkSize: chunkSize,
+          ackTimeout: ackTimeout,
+          writeControl: (bytes, {withoutResponse = false}) =>
+              bytes.first == otaRequestOpcode
+              ? Future<void>.value()
+              : doneWrite.future,
+          writeData: (_) => Future<void>.value(),
+        );
+        final errors = <Object>[];
+        var settled = false;
+        track(
+          client.flash(image: Uint8List(10)).whenComplete(() => settled = true),
+          errors,
+        );
+        async.flushMicrotasks();
+        reply(client, otaRequestAck);
+        async.flushMicrotasks();
+        reply(client, otaDoneAck);
+        async.flushMicrotasks();
+
+        expect(settled, isTrue);
+        expect(errors, isEmpty);
+
+        client.abort();
+        doneWrite.completeError(StateError('late platform failure'));
+        async.flushMicrotasks();
+        expect(errors, isEmpty);
+      });
+    });
+
     test('a hung control write also fails after the round-trip timeout', () {
       fakeAsync((async) {
         final write = Completer<void>();
