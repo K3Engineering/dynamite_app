@@ -32,7 +32,8 @@ class OtaClient {
   new({
     required this.writeControl,
     required this.writeData,
-    this.chunkSize = 244,
+    this.chunkSize =
+        244, // note that this is a default, see link_transport.dart
     this.ackTimeout = const Duration(seconds: 30),
   });
 
@@ -44,8 +45,7 @@ class OtaClient {
   /// Write one image chunk to the Data characteristic (with-response).
   final Future<void> Function(Uint8List bytes) writeData;
 
-  /// Image chunk size: min(MTU - 3, 244); the cap fits platforms that don't
-  /// report an MTU (web) but negotiate 247.
+  /// Image bytes per Data write; the transport sizes this for its connection.
   final int chunkSize;
 
   /// Upper bound on one Control round trip (start covers erasing the slot,

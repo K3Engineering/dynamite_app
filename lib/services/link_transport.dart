@@ -350,12 +350,11 @@ class BleLinkTransport implements LinkTransport {
           await _subscribe(otaServiceId, btChrOtaControl);
           if (_disposed) throw StateError('OTA on a disposed link transport');
 
-          // Chunk cap mirrors the reference client (min(mtu - 3, 244)). Web
-          // never reports the negotiated MTU; the platforms in use negotiate
-          // 247, so fall through to the 247 -> 244 cap.
+          // Combine two 244-byte reference-client chunks per response when the
+          // MTU permits. Web does not report it, so retain its 247 -> 244 fallback.
           final mtu = _mtu;
           final client = OtaClient(
-            chunkSize: mtu == null ? 244 : min(mtu - 3, 244),
+            chunkSize: mtu == null ? 244 : min(mtu - 3, 488),
             writeControl: (bytes, {withoutResponse = false}) =>
                 UniversalBle.write(
                   deviceId,
