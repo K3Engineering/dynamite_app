@@ -60,7 +60,6 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
     }
   }
 
-  /// TODO double-check "several minutes"
   Future<void> _flashRelease(FirmwareRelease release) async {
     final confirmed = await _confirmFlash(
       'Flash ${release.tag} to this device?',

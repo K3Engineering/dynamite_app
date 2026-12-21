@@ -113,6 +113,9 @@ class MockBlePlatform extends UniversalBlePlatform {
   /// Test spy: image bytes received on the OTA Data characteristic.
   int otaDataBytes = 0;
 
+  /// Test spy: write properties used on either OTA characteristic, in order.
+  final List<BleOutputProperty> otaWritePropertyLog = [];
+
   /// Test spy: every KVS command received, in order.
   final List<String> kvsCommandLog = [];
 
@@ -227,6 +230,7 @@ class MockBlePlatform extends UniversalBlePlatform {
     refuseOtaStart = false;
     suppressOtaReplies = false;
     otaDataBytes = 0;
+    otaWritePropertyLog.clear();
     kvsCommandLog.clear();
     gattOpLog.clear();
     seedKvs(demoKvs);
@@ -546,6 +550,9 @@ class MockBlePlatform extends UniversalBlePlatform {
     Uint8List value,
     BleOutputProperty bleOutputProperty,
   ) async {
+    if (service == otaServiceId) {
+      otaWritePropertyLog.add(bleOutputProperty);
+    }
     if (characteristic == btChrKvs) {
       if (failKvsCommands) {
         throw StateError('Mock KVS command failure');
