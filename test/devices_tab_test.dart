@@ -15,11 +15,14 @@ import 'package:dynamite_app/screens/load_cell_wiring_screen.dart';
 import 'package:dynamite_app/services/app_events.dart';
 import 'package:dynamite_app/services/ble_link_manager.dart';
 import 'package:dynamite_app/services/data_hub.dart';
+import 'package:dynamite_app/services/data_hub_feed_health_source.dart';
+import 'package:dynamite_app/services/data_hub_recording_source.dart';
 import 'package:dynamite_app/services/demo_device.dart';
 import 'package:dynamite_app/services/device_operation_tracker.dart';
 import 'package:dynamite_app/services/device_session_gate.dart';
 import 'package:dynamite_app/services/feed_health_tracker.dart';
 import 'package:dynamite_app/services/firmware_catalog.dart';
+import 'package:dynamite_app/services/firmware_link.dart';
 import 'package:dynamite_app/services/firmware_update_service.dart';
 import 'package:dynamite_app/services/recording_controller.dart';
 import 'package:dynamite_app/services/rig_state.dart';
@@ -60,7 +63,7 @@ void main() {
     final link = linkAccess.link;
     final streaming = ValueNotifier<bool>(false);
     final recording = RecordingController(
-      dataHub: hub,
+      dataSource: DataHubRecordingSource(hub),
       store: SessionStore.overFuture(Completer<SessionFilesBackend>().future),
       deviceOperations: deviceOperations,
       streamingChanges: streaming,
@@ -360,7 +363,7 @@ class _DevicesFixture {
     );
     link = linkAccess.link;
     recording = RecordingController(
-      dataHub: hub,
+      dataSource: DataHubRecordingSource(hub),
       store: SessionStore.overFuture(Completer<SessionFilesBackend>().future),
       deviceOperations: deviceOperations,
       streamingChanges: streaming,
@@ -383,20 +386,25 @@ class _DevicesFixture {
     );
     rigEditor = gate.rigEditor!;
     reset = StreamResetCoordinator(
-      hub: hub,
+      clearHub: hub.clear,
       linkChanges: link,
       streamingNow: () => link.isStreaming,
       linkUpNow: () => link.isLinkUp,
       onLinkDropped: rigAccess.linkEvents.onLinkDropped,
     );
     feedHealth = FeedHealthTracker(
-      hub: hub,
+      source: DataHubFeedHealthSource(hub),
       streamingChanges: link,
       streamingNow: () => link.isStreaming,
     );
     firmware = FirmwareUpdateService(
       prefs: prefs,
-      link: link,
+      link: FirmwareLink(
+        changes: link,
+        connectedDeviceId: () => link.connectedDeviceId,
+        connectedDeviceInfo: () => link.connectedDeviceInfo,
+        linkIsSimulated: () => link.linkIsSimulated,
+      ),
       events: events,
       catalog: GithubReleaseCatalog(),
     );

@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../models/load_cell.dart';
 import 'ble_link_manager.dart';
 import 'device_operation_tracker.dart';
+import 'firmware_link.dart';
 import 'ota_client.dart';
 import 'rig_state.dart';
 
@@ -126,7 +127,7 @@ class RigEditor {
 
 /// Guarded link-maintenance actions exposed by
 /// [DeviceSessionGate.maintenance].
-class LinkMaintenance {
+class LinkMaintenance implements FirmwareFlashAccess {
   // Private constructor cannot use the lint's `new` shorthand.
   // ignore: unnecessary_type_name_in_constructor
   LinkMaintenance._(
@@ -142,6 +143,7 @@ class LinkMaintenance {
   /// Runs a multi-step maintenance workflow (such as firmware preparation +
   /// OTA) while holding the device-operation lock so recording cannot start
   /// mid-workflow. Fails immediately if already recording.
+  @override
   Future<T> runOperation<T>(Future<T> Function() body) =>
       _runDeviceOp(_isRecording, _deviceOperations, body);
 
@@ -154,6 +156,7 @@ class LinkMaintenance {
     () => _maintenance.setDeviceName(name),
   );
 
+  @override
   Future<T> runOta<T>(Future<T> Function(OtaClient client) body) =>
       _runDeviceOp(
         _isRecording,

@@ -13,11 +13,14 @@ import 'services/adc_packet_decoder.dart';
 import 'services/app_events.dart';
 import 'services/ble_link_manager.dart';
 import 'services/data_hub.dart';
+import 'services/data_hub_feed_health_source.dart';
+import 'services/data_hub_recording_source.dart';
 import 'services/demo_device.dart';
 import 'services/device_operation_tracker.dart';
 import 'services/device_session_gate.dart';
 import 'services/feed_health_tracker.dart';
 import 'services/firmware_catalog.dart';
+import 'services/firmware_link.dart';
 import 'services/firmware_update_service.dart';
 // Debug-only hot-restart hook: web BLE listeners and timers survive a hot
 // restart, so each generation registers a cleanup the next one runs first.
@@ -78,12 +81,12 @@ void main() async {
   );
   final linkManager = linkAccess.link;
   final feedHealth = FeedHealthTracker(
-    hub: dataHub,
+    source: DataHubFeedHealthSource(dataHub),
     streamingChanges: linkManager,
     streamingNow: () => linkManager.isStreaming,
   );
   final recording = RecordingController(
-    dataHub: dataHub,
+    dataSource: DataHubRecordingSource(dataHub),
     store: sessionStore,
     deviceOperations: deviceOperations,
     streamingChanges: linkManager,
@@ -109,7 +112,7 @@ void main() async {
   // A new stream clears the live hub; link loss ends the rig session and
   // surfaces a dirty discard.
   StreamResetCoordinator(
-    hub: dataHub,
+    clearHub: dataHub.clear,
     linkChanges: linkManager,
     streamingNow: () => linkManager.isStreaming,
     linkUpNow: () => linkManager.isLinkUp,
@@ -119,7 +122,12 @@ void main() async {
   // Release checks + once-per-link update banner; holds the flash wake lock.
   final firmwareUpdates = FirmwareUpdateService(
     prefs: prefs,
-    link: linkManager,
+    link: FirmwareLink(
+      changes: linkManager,
+      connectedDeviceId: () => linkManager.connectedDeviceId,
+      connectedDeviceInfo: () => linkManager.connectedDeviceInfo,
+      linkIsSimulated: () => linkManager.linkIsSimulated,
+    ),
     events: appEvents,
     catalog: GithubReleaseCatalog(),
   );

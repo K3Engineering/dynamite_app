@@ -15,6 +15,7 @@ import 'package:dynamite_app/models/device_profile.dart';
 import 'package:dynamite_app/services/app_events.dart';
 import 'package:dynamite_app/services/csv_export.dart';
 import 'package:dynamite_app/services/data_hub.dart';
+import 'package:dynamite_app/services/data_hub_recording_source.dart';
 import 'package:dynamite_app/services/device_operation_tracker.dart';
 import 'package:dynamite_app/services/session_files_io.dart';
 import 'package:dynamite_app/services/recording_controller.dart';
@@ -63,7 +64,7 @@ void main() {
     final decoder = AdcPacketDecoder(hub);
     final streaming = ValueNotifier<bool>(true);
     final recording = RecordingController(
-      dataHub: hub,
+      dataSource: DataHubRecordingSource(hub),
       store: store,
       deviceOperations: DeviceOperationTracker(),
       streamingChanges: streaming,
@@ -248,7 +249,7 @@ void main() {
     final streaming = ValueNotifier<bool>(true);
     final deviceOperations = DeviceOperationTracker();
     final recording = RecordingController(
-      dataHub: hub,
+      dataSource: DataHubRecordingSource(hub),
       store: store,
       deviceOperations: deviceOperations,
       streamingChanges: streaming,
@@ -409,7 +410,7 @@ void main() {
       final decoder = AdcPacketDecoder(hub);
       final streaming = ValueNotifier<bool>(true);
       final recording = RecordingController(
-        dataHub: hub,
+        dataSource: DataHubRecordingSource(hub),
         store: store,
         deviceOperations: DeviceOperationTracker(),
         streamingChanges: streaming,

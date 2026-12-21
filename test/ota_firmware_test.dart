@@ -19,6 +19,7 @@ import 'package:dynamite_app/services/demo_device.dart';
 import 'package:dynamite_app/services/device_operation_tracker.dart';
 import 'package:dynamite_app/services/device_session_gate.dart';
 import 'package:dynamite_app/services/firmware_catalog.dart';
+import 'package:dynamite_app/services/firmware_link.dart';
 import 'package:dynamite_app/services/firmware_update_service.dart';
 import 'package:dynamite_app/services/ota_client.dart';
 import 'package:dynamite_app/services/ota_protocol.dart';
@@ -684,7 +685,12 @@ void main() {
       final maintenance = gate.maintenance!;
       final service = FirmwareUpdateService(
         prefs: prefs!,
-        link: link,
+        link: FirmwareLink(
+          changes: link,
+          connectedDeviceId: () => link.connectedDeviceId,
+          connectedDeviceInfo: () => link.connectedDeviceInfo,
+          linkIsSimulated: () => link.linkIsSimulated,
+        ),
         events: events,
         catalog: catalog ?? _FixedCatalog(const []),
         pickLocalImage: pickLocalImage ?? () async => null,

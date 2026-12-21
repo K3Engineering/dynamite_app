@@ -7,9 +7,10 @@
 /// delivery starts, after any asynchronous artifact-building UI has closed.
 library;
 
+import 'dart:ui' show Rect;
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/widgets.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'export_temp_stub.dart' if (dart.library.io) 'export_temp_io.dart';
@@ -37,24 +38,6 @@ bool get fileShareSupportedHere {
 /// only thing a caller varies.
 ExportDelivery downloadDelivery(String dialogTitle) =>
     (artifact) => downloadExport(artifact, dialogTitle: dialogTitle);
-
-/// [shareExport] as an [ExportDelivery], centered in the view containing
-/// [context]. Geometry is resolved at delivery, after any export dialogs.
-ExportDelivery shareDelivery(String dialogTitle, BuildContext context) =>
-    (artifact) => shareExport(
-      artifact,
-      dialogTitle: dialogTitle,
-      anchor: shareAnchorFor(context),
-    );
-
-/// A small rect at the view's center positions iPad popovers and macOS share
-/// menus without depending on button geometry that may change during export.
-@visibleForTesting
-Rect shareAnchorFor(BuildContext context) => Rect.fromCenter(
-  center: (Offset.zero & MediaQuery.sizeOf(context)).center,
-  width: 2,
-  height: 2,
-);
 
 /// Download the export as a save-as dialog on native platforms, a browser
 /// download on web.

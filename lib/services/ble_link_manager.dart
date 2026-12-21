@@ -428,7 +428,7 @@ class BleLinkManager extends ChangeNotifier {
 
   int? get connectedRssi => _link.isStreaming ? _link.telemetry?.rssi : null;
 
-  LinkBackend? get backend => _link.backend;
+  LinkBackend? get _backend => _link.backend;
 
   /// Web throws notImplemented for UniversalBle.readRssi.
   bool get _supportsRssi => !isWeb;
@@ -1169,7 +1169,7 @@ class BleLinkManager extends ChangeNotifier {
     if (characteristicId == btChrAdcFeedId) {
       _deliverAdcData(data);
     } else if (characteristicId == btChrKvs) {
-      _link.backend?.handleKvsFrame(data);
+      _backend?.handleKvsFrame(data);
     } else if (characteristicId == btChrOtaControl) {
       _link.transport?.handleOtaFrame(data);
     } else {

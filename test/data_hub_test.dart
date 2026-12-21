@@ -12,6 +12,7 @@ import 'package:dynamite_app/models/graph_data_source.dart';
 import 'package:dynamite_app/models/hub_event.dart';
 import 'package:dynamite_app/models/load_cell.dart';
 import 'package:dynamite_app/services/data_hub.dart';
+import 'package:dynamite_app/services/data_hub_feed_health_source.dart';
 import 'package:dynamite_app/services/feed_health_tracker.dart';
 
 import 'helpers/flash_docs.dart';
@@ -1389,7 +1390,7 @@ void main() {
       hub = DataHub();
       streaming = ValueNotifier(false);
       tracker = FeedHealthTracker(
-        hub: hub,
+        source: DataHubFeedHealthSource(hub),
         streamingChanges: streaming,
         streamingNow: () => streaming.value,
       );
