@@ -351,11 +351,11 @@ class BleLinkTransport implements LinkTransport {
       await _subscribe(otaServiceId, btChrOtaControl);
       if (_disposed) throw StateError('OTA on a disposed link transport');
 
-      // Combine two 244-byte reference-client chunks per response when the
-      // MTU permits. Web does not report it, so retain its 247 -> 244 fallback.
+      // Fill two DLE payloads: 495 + ATT(3) + L2CAP(4) = 2 * 251.
+      // Web has no reported MTU; keep the single-payload 247 -> 244 fallback.
       final mtu = _mtu;
       final client = OtaClient(
-        chunkSize: mtu == null ? 244 : min(mtu - 3, 488),
+        chunkSize: mtu == null ? 244 : min(mtu - 3, 495),
         writeControl: (bytes) =>
             UniversalBle.write(deviceId, otaServiceId, btChrOtaControl, bytes),
         writeData: (bytes) =>
