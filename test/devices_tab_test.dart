@@ -397,7 +397,6 @@ class _DevicesFixture {
     firmware = FirmwareUpdateService(
       prefs: prefs,
       link: link,
-      linkMaintenance: gate.requireMaintenance,
       events: events,
       catalog: GithubReleaseCatalog(),
     );

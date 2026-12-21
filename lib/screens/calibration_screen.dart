@@ -33,8 +33,8 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
     final deviceName = context.select<BleLinkManager, String>(
       (l) => l.connectedDeviceName,
     );
-    final recording = context.select<DeviceSessionGate, bool>(
-      (g) => g.recording,
+    final editor = context.select<DeviceSessionGate, RigEditor?>(
+      (g) => g.rigEditor,
     );
     return Scaffold(
       appBar: AppBar(title: const Text('Board calibration')),
@@ -51,7 +51,7 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
           if (board is ProvisionedBoardCalibration &&
               board.calGroup?.namespace == CalNamespace.user) ...[
             const SizedBox(height: 16),
-            _revertCard(context, recording: recording),
+            _revertCard(context, editor: editor),
           ],
           // TODO: surface both calibrations side by side (Factory vs User)
           // and/or their per-point delta, instead of only the effective one.
@@ -60,11 +60,10 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
     );
   }
 
-  Future<void> _revertUserCalibration() async {
+  Future<void> _revertUserCalibration(RigEditor editor) async {
     if (_reverting) return;
     final rig = context.read<RigState>();
-    final editor = context.read<DeviceSessionGate>().rigEditor;
-    if (!rig.hasDeviceDoc || editor == null) return;
+    if (!rig.hasDeviceDoc) return;
     setState(() => _reverting = true);
 
     final ok = await editor.revertUserCalibration();
@@ -83,15 +82,15 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
   }
 
   /// The way back from a User recalibration: delete it, Factory applies again.
-  Widget _revertCard(BuildContext context, {required bool recording}) {
+  Widget _revertCard(BuildContext context, {required RigEditor? editor}) {
     final hasDoc = context.select<RigState, bool>((r) => r.hasDeviceDoc);
-    final enabled = hasDoc && !recording && !_reverting;
+    final activeEditor = hasDoc && !_reverting ? editor : null;
     return Card(
       child: ListTile(
-        enabled: enabled,
+        enabled: activeEditor != null,
         leading: const Icon(Icons.restore),
         title: const Text('Revert to factory calibration'),
-        subtitle: recording
+        subtitle: editor == null
             ? const Text(
                 'Stop the active recording before reverting to factory '
                 'calibration.',
@@ -100,7 +99,9 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
                 'Deletes the recalibration from the device. The factory '
                 'calibration applies again.',
               ),
-        onTap: enabled ? _revertUserCalibration : null,
+        onTap: activeEditor != null
+            ? () => _revertUserCalibration(activeEditor)
+            : null,
       ),
     );
   }

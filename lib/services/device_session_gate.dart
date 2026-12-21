@@ -6,6 +6,19 @@ import 'device_operation_tracker.dart';
 import 'ota_client.dart';
 import 'rig_state.dart';
 
+const _kRecordingError = 'Cannot modify device state while recording';
+
+Future<T> _runDeviceOp<T>(
+  bool Function() isRecording,
+  DeviceOperationTracker deviceOperations,
+  Future<T> Function() body,
+) {
+  if (isRecording()) {
+    return Future<T>.error(StateError(_kRecordingError));
+  }
+  return deviceOperations.run(body);
+}
+
 /// Session-level access control for the rig and maintenance capabilities.
 ///
 /// UI reads capabilities from here: while recording both getters are null, so
@@ -14,59 +27,56 @@ import 'rig_state.dart';
 /// or mode change still fails loudly.
 class DeviceSessionGate extends ChangeNotifier {
   new({
-    required this.recordingChanges,
-    required bool Function() isRecording,
+    required this._recordingChanges,
+    required this._isRecording,
     required RigMutator rigMutator,
     required BleLinkMaintenance linkMaintenance,
     required DeviceOperationTracker deviceOperations,
     required String Function() connectedDeviceName,
-  }) : _isRecording = isRecording,
-       _deviceOperations = deviceOperations {
-    _rigEditor = RigEditor(
+  }) : _lastRecording = _isRecording() {
+    _rigEditor = RigEditor._(
       rigMutator,
-      isRecording,
+      _isRecording,
       deviceOperations,
       connectedDeviceName,
     );
-    _maintenance = LinkMaintenance(
+    _maintenance = LinkMaintenance._(
       linkMaintenance,
-      isRecording,
+      _isRecording,
       deviceOperations,
     );
-    recordingChanges.addListener(_onRecordingChanged);
+    _recordingChanges.addListener(_onRecordingChanged);
   }
 
-  final Listenable recordingChanges;
+  final Listenable _recordingChanges;
   final bool Function() _isRecording;
-  final DeviceOperationTracker _deviceOperations;
+  bool _lastRecording;
   late final RigEditor _rigEditor;
   late final LinkMaintenance _maintenance;
 
-  bool get recording => _isRecording();
+  RigEditor? get rigEditor => _isRecording() ? null : _rigEditor;
 
-  /// True when no recording or device operation is already in flight.
-  bool get canStartRecording => !recording && !_deviceOperations.busy;
+  LinkMaintenance? get maintenance => _isRecording() ? null : _maintenance;
 
-  RigEditor? get rigEditor => recording ? null : _rigEditor;
-
-  LinkMaintenance? get maintenance => recording ? null : _maintenance;
-
-  /// The guarded maintenance capability for app-lifetime services that retain
-  /// it across session transitions; each call still checks recording.
-  LinkMaintenance get requireMaintenance => _maintenance;
-
-  void _onRecordingChanged() => notifyListeners();
+  void _onRecordingChanged() {
+    final next = _isRecording();
+    if (next == _lastRecording) return;
+    _lastRecording = next;
+    notifyListeners();
+  }
 
   @override
   void dispose() {
-    recordingChanges.removeListener(_onRecordingChanged);
+    _recordingChanges.removeListener(_onRecordingChanged);
     super.dispose();
   }
 }
 
 /// Guarded rig mutations exposed by [DeviceSessionGate.rigEditor].
 class RigEditor {
-  new(
+  // Private constructor cannot use the lint's `new` shorthand.
+  // ignore: unnecessary_type_name_in_constructor
+  RigEditor._(
     this._mutator,
     this._isRecording,
     this._deviceOperations,
@@ -80,17 +90,8 @@ class RigEditor {
 
   void _ensureIdle() {
     if (_isRecording()) {
-      throw StateError('Cannot modify device state while recording');
+      throw StateError(_kRecordingError);
     }
-  }
-
-  Future<T> _runDevice<T>(Future<T> Function() body) {
-    if (_isRecording()) {
-      return Future<T>.error(
-        StateError('Cannot modify device state while recording'),
-      );
-    }
-    return _deviceOperations.run(body);
   }
 
   void setSlot(int i, LoadCellProfile cell) {
@@ -113,35 +114,50 @@ class RigEditor {
     _mutator.revert();
   }
 
-  Future<bool> saveToDevice() => _runDevice(_mutator.saveToDevice);
+  Future<bool> saveToDevice() =>
+      _runDeviceOp(_isRecording, _deviceOperations, _mutator.saveToDevice);
 
-  Future<bool> revertUserCalibration() =>
-      _runDevice(_mutator.revertUserCalibration);
+  Future<bool> revertUserCalibration() => _runDeviceOp(
+    _isRecording,
+    _deviceOperations,
+    _mutator.revertUserCalibration,
+  );
 }
 
 /// Guarded link-maintenance actions exposed by
 /// [DeviceSessionGate.maintenance].
 class LinkMaintenance {
-  new(this._maintenance, this._isRecording, this._deviceOperations);
+  // Private constructor cannot use the lint's `new` shorthand.
+  // ignore: unnecessary_type_name_in_constructor
+  LinkMaintenance._(
+    this._maintenance,
+    this._isRecording,
+    this._deviceOperations,
+  );
 
   final BleLinkMaintenance _maintenance;
   final bool Function() _isRecording;
   final DeviceOperationTracker _deviceOperations;
 
-  Future<T> _runDevice<T>(Future<T> Function() body) {
-    if (_isRecording()) {
-      return Future<T>.error(
-        StateError('Cannot modify device state while recording'),
-      );
-    }
-    return _deviceOperations.run(body);
-  }
+  /// Runs a multi-step maintenance workflow (such as firmware preparation +
+  /// OTA) while holding the device-operation lock so recording cannot start
+  /// mid-workflow. Fails immediately if already recording.
+  Future<T> runOperation<T>(Future<T> Function() body) =>
+      _runDeviceOp(_isRecording, _deviceOperations, body);
 
-  Future<void> startScan() => _runDevice(_maintenance.startScan);
+  Future<void> startScan() =>
+      _runDeviceOp(_isRecording, _deviceOperations, _maintenance.startScan);
 
-  Future<bool> setDeviceName(String name) =>
-      _runDevice(() => _maintenance.setDeviceName(name));
+  Future<bool> setDeviceName(String name) => _runDeviceOp(
+    _isRecording,
+    _deviceOperations,
+    () => _maintenance.setDeviceName(name),
+  );
 
   Future<T> runOta<T>(Future<T> Function(OtaClient client) body) =>
-      _runDevice(() => _maintenance.runOta(body));
+      _runDeviceOp(
+        _isRecording,
+        _deviceOperations,
+        () => _maintenance.runOta(body),
+      );
 }

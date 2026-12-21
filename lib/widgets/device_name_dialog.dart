@@ -38,12 +38,8 @@ class _DeviceNameEditorDialogState extends State<_DeviceNameEditorDialog> {
     super.dispose();
   }
 
-  Future<void> _save() async {
+  Future<void> _save(LinkMaintenance maintenance) async {
     final link = context.read<BleLinkManager>();
-    final maintenance = context.read<DeviceSessionGate>().maintenance;
-    if (maintenance == null) {
-      throw StateError('Device rename is unavailable while recording');
-    }
     setState(() => _saving = true);
     final ok = await maintenance.setDeviceName(_controller.text);
     if (!mounted) return;
@@ -64,11 +60,14 @@ class _DeviceNameEditorDialogState extends State<_DeviceNameEditorDialog> {
   @override
   Widget build(BuildContext context) {
     final link = context.watch<BleLinkManager>();
-    final maintenance = context.watch<DeviceSessionGate>().maintenance;
+    final maintenance = context.select<DeviceSessionGate, LinkMaintenance?>(
+      (g) => g.maintenance,
+    );
     final trimmed = _controller.text.trim();
     final dirty = trimmed != (widget.storedName ?? '');
     final invalid = trimmed.isNotEmpty && !isValidDeviceName(trimmed);
     final enabled = link.isStreaming && maintenance != null && !_saving;
+    final saveMaintenance = enabled && dirty && !invalid ? maintenance : null;
 
     return AlertDialog(
       title: const Text('Device name'),
@@ -99,7 +98,9 @@ class _DeviceNameEditorDialogState extends State<_DeviceNameEditorDialog> {
         ),
         FilledButton(
           key: const Key('device_name_save'),
-          onPressed: enabled && dirty && !invalid ? _save : null,
+          onPressed: saveMaintenance != null
+              ? () => _save(saveMaintenance)
+              : null,
           child: Text(_saving ? 'Saving…' : 'Save to device'),
         ),
       ],

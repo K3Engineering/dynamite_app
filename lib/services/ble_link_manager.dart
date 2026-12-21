@@ -592,7 +592,7 @@ class BleLinkManager extends ChangeNotifier {
 
   /// Input is trimmed; empty (post-trim) CLEARS the name. Returns false when
   /// the device rejects the write, the transport fails, or the link drops.
-  /// Throws on recording, invalid input, or no ready link.
+  /// Throws on invalid input or no ready link.
   @useResult
   Future<bool> _setDeviceName(String name) async {
     final link = _link;

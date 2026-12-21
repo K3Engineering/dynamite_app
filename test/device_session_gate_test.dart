@@ -108,22 +108,22 @@ _Fixture _wire() {
 }
 
 void main() {
-  test('capabilities disappear during recording and changes notify', () {
+  test('capabilities disappear during recording and only edges notify', () {
     final f = _wire();
     addTearDown(f.gate.dispose);
     var notifications = 0;
     f.gate.addListener(() => notifications++);
 
-    expect(f.gate.recording, isFalse);
     expect(f.gate.rigEditor, isNotNull);
     expect(f.gate.maintenance, isNotNull);
-    expect(f.gate.canStartRecording, isTrue);
 
     f.flag.set(true);
-    expect(f.gate.recording, isTrue);
     expect(f.gate.rigEditor, isNull);
     expect(f.gate.maintenance, isNull);
-    expect(f.gate.canStartRecording, isFalse);
+    expect(notifications, 1);
+
+    // Same-state notifications (e.g. Recording -> Stopping) must not re-fire.
+    f.flag.set(true);
     expect(notifications, 1);
 
     f.flag.set(false);
@@ -136,7 +136,7 @@ void main() {
     final f = _wire();
     addTearDown(f.gate.dispose);
     final editor = f.gate.rigEditor!;
-    final maintenance = f.gate.requireMaintenance;
+    final maintenance = f.gate.maintenance!;
     f.flag.set(true);
 
     expect(
@@ -150,18 +150,24 @@ void main() {
     expect(() => editor.swapSlots(0, 1), throwsStateError);
     expect(editor.revert, throwsStateError);
 
+    var operationRan = false;
     final save = editor.saveToDevice();
     final revertCalibration = editor.revertUserCalibration();
+    final operation = maintenance.runOperation(() async {
+      operationRan = true;
+    });
     final scan = maintenance.startScan();
     final rename = maintenance.setDeviceName('Renamed');
     final ota = maintenance.runOta((_) async => 1);
 
     await expectLater(save, throwsStateError);
     await expectLater(revertCalibration, throwsStateError);
+    await expectLater(operation, throwsStateError);
     await expectLater(scan, throwsStateError);
     await expectLater(rename, throwsStateError);
     await expectLater(ota, throwsStateError);
 
+    expect(operationRan, isFalse);
     expect(f.rig.setCalls, 0);
     expect(f.rig.clearCalls, 0);
     expect(f.rig.swapCalls, 0);
@@ -175,7 +181,7 @@ void main() {
   });
 
   test(
-    'an in-flight device operation blocks recording until it settles',
+    'an in-flight device operation marks the tracker busy until it settles',
     () async {
       final f = _wire();
       addTearDown(f.gate.dispose);
@@ -183,22 +189,28 @@ void main() {
 
       f.link.scanCompleter = Completer<void>();
       final first = maintenance.startScan();
-      expect(f.gate.canStartRecording, isFalse);
+      expect(f.operations.busy, isTrue);
       f.link.scanCompleter!.complete();
       await first;
-      expect(f.gate.canStartRecording, isTrue);
+      expect(f.operations.busy, isFalse);
 
       f.link.scanCompleter = Completer<void>();
       final second = maintenance.startScan();
-      expect(f.gate.canStartRecording, isFalse);
+      expect(f.operations.busy, isTrue);
       f.link.scanCompleter!.completeError(StateError('scan failed'));
       await expectLater(second, throwsStateError);
-      expect(f.gate.canStartRecording, isTrue);
+      expect(f.operations.busy, isFalse);
+
+      final workflow = Completer<void>();
+      final op = maintenance.runOperation(() => workflow.future);
+      expect(f.operations.busy, isTrue);
+      workflow.complete();
+      await op;
+      expect(f.operations.busy, isFalse);
 
       f.link.throwOnScan = true;
       await expectLater(maintenance.startScan(), throwsStateError);
       expect(f.operations.busy, isFalse);
-      expect(f.gate.canStartRecording, isTrue);
     },
   );
 

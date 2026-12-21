@@ -725,10 +725,11 @@ void main() {
       final link = linkAccess.link;
       final hub = DataHub();
       addTearDown(hub.dispose);
+      final deviceOperations = DeviceOperationTracker();
       final recorder = RecordingController(
         dataHub: hub,
         store: SessionStore.overFuture(Completer<SessionFilesBackend>().future),
-        deviceOperations: DeviceOperationTracker(),
+        deviceOperations: deviceOperations,
         streamingChanges: link,
         streamingNow: () => link.isStreaming,
         deviceMetadataSnapshot: () => const {},
@@ -742,7 +743,7 @@ void main() {
         isRecording: () => recorder.sessionInProgress,
         rigMutator: rigAccess.mutator,
         linkMaintenance: linkAccess.maintenance,
-        deviceOperations: DeviceOperationTracker(),
+        deviceOperations: deviceOperations,
         connectedDeviceName: () => link.connectedDeviceName,
       );
       addTearDown(gate.dispose);

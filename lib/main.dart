@@ -120,7 +120,6 @@ void main() async {
   final firmwareUpdates = FirmwareUpdateService(
     prefs: prefs,
     link: linkManager,
-    linkMaintenance: gate.requireMaintenance,
     events: appEvents,
     catalog: GithubReleaseCatalog(),
   );

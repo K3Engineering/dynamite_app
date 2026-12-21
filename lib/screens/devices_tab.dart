@@ -47,7 +47,7 @@ class _DevicesTabState extends State<DevicesTab> {
   Widget build(BuildContext context) {
     final bt = context.watch<BleLinkManager>();
     final gate = context.watch<DeviceSessionGate>();
-    final recording = gate.recording;
+    final maintenance = gate.maintenance;
     final scheme = Theme.of(context).colorScheme;
 
     // The top indicator reflects adapter/scan state only; link state lives on
@@ -155,9 +155,11 @@ class _DevicesTabState extends State<DevicesTab> {
                     SizedBox(
                       width: deviceActionButtonWidth,
                       child: FilledButton(
-                        onPressed:
-                            bt.isScanning || (!recording && bt.canStartScan)
-                            ? () => _scanWithFeedback(context, bt)
+                        onPressed: bt.isScanning
+                            ? () => _runScanAction(context, bt.stopScan)
+                            : maintenance != null && bt.canStartScan
+                            ? () =>
+                                  _runScanAction(context, maintenance.startScan)
                             : null,
                         child: Text(bt.isScanning ? 'Stop' : 'Scan'),
                       ),
@@ -459,19 +461,14 @@ Future<void> _connectWithFeedback(
   }
 }
 
-/// Run a scan toggle, surfacing a genuine start failure as a snackbar. Web
+/// Run a scan action, surfacing a genuine start failure as a snackbar. Web
 /// picker dismissals are already swallowed by the manager.
-Future<void> _scanWithFeedback(BuildContext context, BleLinkManager bt) async {
+Future<void> _runScanAction(
+  BuildContext context,
+  Future<void> Function() action,
+) async {
   try {
-    if (bt.isScanning) {
-      await bt.stopScan();
-    } else {
-      final maintenance = context.read<DeviceSessionGate>().maintenance;
-      if (maintenance == null) {
-        throw StateError('Scan is unavailable while recording');
-      }
-      await maintenance.startScan();
-    }
+    await action();
   } catch (e) {
     debugPrint('Scan toggle failed: $e');
     if (context.mounted) {
