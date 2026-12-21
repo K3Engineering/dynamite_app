@@ -20,14 +20,11 @@ class OtaFlashException implements Exception {
 ///
 /// The wire sequence: REQUEST with the declared size -> ACK/NAK -> image
 /// bytes on the Data characteristic -> DONE -> ACK/NAK, after which the
-/// device restarts on its own (~0.5 s later). Two rules come from the
-/// reference client (firmware/ota_update.py):
+/// device restarts on its own (~0.5 s later).
 ///
-///  * Data chunks MUST use write-with-response: the firmware applies each
-///    chunk inside the write handler and the ATT ack is the flow control.
-///    Chunking to write-without-response would silently overflow it.
-///  * The final DONE is written WITHOUT response — a with-response DONE
-///    hangs. TODO: re-verify against current firmware; drop this if fixed.
+/// All writes use write-with-response: Data uses the ATT ack as flow control,
+/// and Control advertises no write-without-response property. A DONE ACK can
+/// settle [_transact] before its write response; the device then reboots.
 class OtaClient {
   new({
     required this.writeControl,
@@ -37,10 +34,8 @@ class OtaClient {
     this.ackTimeout = const Duration(seconds: 30),
   });
 
-  /// Write the Control characteristic. [withoutResponse] is used only for
-  /// the final DONE (see class doc).
-  final Future<void> Function(Uint8List bytes, {bool withoutResponse})
-  writeControl;
+  /// Write the Control characteristic (with-response).
+  final Future<void> Function(Uint8List bytes) writeControl;
 
   /// Write one image chunk to the Data characteristic (with-response).
   final Future<void> Function(Uint8List bytes) writeData;
@@ -121,11 +116,9 @@ class OtaClient {
       onProgress?.call(end > image.length ? image.length : end);
     }
 
-    // DONE is sent without response (see class doc).
     final done = await _transact(
       Uint8List.fromList(const [otaDoneOpcode]),
       'finalize the update',
-      withoutResponse: true,
     );
     if (done == otaDoneNak) {
       throw const OtaFlashException(
@@ -144,23 +137,19 @@ class OtaClient {
   /// One handshake round trip. The wait is armed BEFORE the write goes out: the
   /// device notifies inside its write handler, so the reply can race the
   /// write's completion and a later-armed wait would drop it.
-  Future<int> _transact(
-    Uint8List bytes,
-    String what, {
-    bool withoutResponse = false,
-  }) async {
+  Future<int> _transact(Uint8List bytes, String what) async {
     if (_aborted) throw _abortError;
     final waiting = Completer<Uint8List>();
     _waiting = waiting;
     try {
-      final write = writeControl(bytes, withoutResponse: withoutResponse);
+      final write = writeControl(bytes);
       final operation = Future.any<Uint8List>([
         waiting.future,
         write.then((_) => waiting.future),
       ]);
       // A reply is authoritative even if its platform write settles later:
-      // DONE_ACK can precede the expected reboot while the no-response write
-      // is pending. The write branch still reports failures before any reply.
+      // DONE_ACK can precede the expected reboot while the write response is
+      // pending. The write branch still reports failures before any reply.
       // [Future.any] retains an error handler on [operation] when [_abort]
       // wins, and the outer timeout also covers a hung control write.
       final data = await Future.any<Uint8List>([operation, _abort.future])

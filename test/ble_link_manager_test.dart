@@ -1567,6 +1567,10 @@ void main() {
 
         expect(error, isNull);
         expect(MockBlePlatform.instance.otaDataBytes, 600);
+        expect(
+          MockBlePlatform.instance.otaWritePropertyLog,
+          everyElement(BleOutputProperty.withResponse),
+        );
         // An accepted image reboots the device, so the session ends the link
         // on its own initiative rather than resuming the feed into the dying
         // radio: the pause unwound without a resubscribe, the platform side

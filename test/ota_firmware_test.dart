@@ -77,11 +77,11 @@ void main() {
       final client = OtaClient(
         chunkSize: chunkSize,
         ackTimeout: ackTimeout,
-        writeControl: (bytes, {withoutResponse = false}) async {
+        writeControl: (bytes) async {
           writes.add((
             endpoint: 'control',
             bytes: Uint8List.fromList(bytes),
-            withoutResponse: withoutResponse,
+            withoutResponse: false,
           ));
         },
         writeData: (bytes) async {
@@ -123,7 +123,7 @@ void main() {
     }
 
     test(
-      'happy path: handshake order, chunked data, DONE without response',
+      'happy path: handshake order, chunked data, all writes with response',
       () {
         fakeAsync((async) {
           final (client, writes) = wire();
@@ -150,7 +150,7 @@ void main() {
           expect(writes[1].bytes.rangeEquals(0, 100, image), isTrue);
           expect(writes[3].bytes.rangeEquals(0, 50, image, 200), isTrue);
           expect(writes[4].bytes.single, otaDoneOpcode);
-          expect(writes[4].withoutResponse, isTrue);
+          expect(writes[4].withoutResponse, isFalse);
           // Every chunk write was with-response (flow control); none of the
           // data writes set the flag.
           expect(
@@ -175,7 +175,7 @@ void main() {
           client = OtaClient(
             chunkSize: chunkSize,
             ackTimeout: ackTimeout,
-            writeControl: (bytes, {withoutResponse = false}) {
+            writeControl: (bytes) {
               final reply = bytes.first == otaRequestOpcode
                   ? otaRequestAck
                   : otaDoneAck;
@@ -206,8 +206,7 @@ void main() {
         final client = OtaClient(
           chunkSize: chunkSize,
           ackTimeout: ackTimeout,
-          writeControl: (bytes, {withoutResponse = false}) =>
-              bytes.first == otaRequestOpcode
+          writeControl: (bytes) => bytes.first == otaRequestOpcode
               ? Future<void>.value()
               : doneWrite.future,
           writeData: (_) => Future<void>.value(),
@@ -240,7 +239,7 @@ void main() {
         final client = OtaClient(
           chunkSize: chunkSize,
           ackTimeout: ackTimeout,
-          writeControl: (bytes, {withoutResponse = false}) => write.future,
+          writeControl: (bytes) => write.future,
           writeData: (_) => Future<void>.value(),
         );
         final errors = <Object>[];
@@ -330,7 +329,7 @@ void main() {
         final client = OtaClient(
           chunkSize: chunkSize,
           ackTimeout: ackTimeout,
-          writeControl: (bytes, {withoutResponse = false}) => writeGate.future,
+          writeControl: (bytes) => writeGate.future,
           writeData: (_) => Future<void>.value(),
         );
         final errors = <Object>[];
@@ -372,7 +371,7 @@ void main() {
         final client = OtaClient(
           chunkSize: chunkSize,
           ackTimeout: ackTimeout,
-          writeControl: (bytes, {withoutResponse = false}) async {},
+          writeControl: (bytes) async {},
           writeData: (_) => dataGate.future,
         );
         final errors = <Object>[];
