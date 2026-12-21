@@ -7,6 +7,7 @@ import '../models/firmware_release.dart';
 import '../services/ble_link_manager.dart';
 import '../services/device_session_gate.dart';
 import '../services/firmware_update_service.dart';
+import '../status_colors.dart';
 import '../utils/format.dart';
 import '../widgets/wide_layout.dart';
 
@@ -287,6 +288,7 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
     required String? hardwareRev,
   }) {
     final theme = Theme.of(context);
+    final status = theme.extension<StatusColors>()!;
     final state = service.checkState;
     final check = state is CheckOk ? state.result : null;
     final target = check?.target;
@@ -352,6 +354,48 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
           child: Column(
             crossAxisAlignment: .stretch,
             children: [
+              if (maintenance == null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: status.warningContainer,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: .start,
+                      children: [
+                        Icon(
+                          Icons.fiber_manual_record,
+                          color: status.onWarningContainer,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: .start,
+                            children: [
+                              Text(
+                                'Recording in progress',
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  color: status.onWarningContainer,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Stop the recording on the Live tab to enable '
+                                'firmware updates.',
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: status.onWarningContainer,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               FilledButton(
                 onPressed: flashMaintenance != null && target != null
                     ? () => unawaited(_flashRelease(target, flashMaintenance))
@@ -373,14 +417,6 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
                   padding: const EdgeInsets.only(top: 8),
                   child: Text(
                     'Firmware update is unavailable for the demo device.',
-                    style: theme.textTheme.bodySmall,
-                  ),
-                ),
-              if (maintenance == null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(
-                    'Stop the recording on the Live tab to update.',
                     style: theme.textTheme.bodySmall,
                   ),
                 ),
