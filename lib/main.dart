@@ -50,7 +50,8 @@ void main() async {
   // Session storage installs lazily: an interrupted-on-crash recording just
   // lists as such (no recovery pass), and a store that can't open fails loudly
   // at the first op that touches it.
-  final sessionStore = SessionStore(createDefaultSessionFilesBackend());
+  final sessionAccess = SessionStore.create(createDefaultSessionFilesBackend());
+  final sessionStore = sessionAccess.store;
   // Prefs are resolved here and injected into their owners, so their loads
   // are synchronous constructor work and can never race a user edit.
   // Overlapped: on web the package info is an uncacheable version.json
@@ -78,13 +79,13 @@ void main() async {
   );
   final linkManager = linkAccess.link;
   final feedHealth = FeedHealthTracker(
-    hub: dataHub,
+    source: dataHub,
     streamingChanges: linkManager,
     streamingNow: () => linkManager.isStreaming,
   );
   final recording = RecordingController(
-    dataHub: dataHub,
-    store: sessionStore,
+    dataSource: dataHub,
+    store: sessionAccess.recorder,
     deviceOperations: deviceOperations,
     streamingChanges: linkManager,
     streamingNow: () => linkManager.isStreaming,
@@ -109,7 +110,7 @@ void main() async {
   // A new stream clears the live hub; link loss ends the rig session and
   // surfaces a dirty discard.
   StreamResetCoordinator(
-    hub: dataHub,
+    clearHub: dataHub.clear,
     linkChanges: linkManager,
     streamingNow: () => linkManager.isStreaming,
     linkUpNow: () => linkManager.isLinkUp,
@@ -126,7 +127,8 @@ void main() async {
   // Keep the screen awake while streaming (setting-gated) and during an OTA
   // flash. Nothing reads this; construction is the wiring.
   WakelockPolicy(
-    settings: appSettings,
+    enabledChanges: appSettings,
+    enabledNow: () => appSettings.wakelockEnabled,
     streamingChanges: linkManager,
     streamingNow: () => linkManager.isStreaming,
     holdChanges: firmwareUpdates.flashInProgress,

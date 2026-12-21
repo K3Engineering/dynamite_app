@@ -7,9 +7,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/device_info.dart';
 import '../models/firmware_release.dart';
 import 'app_events.dart';
-import 'ble_link_manager.dart';
-import 'device_session_gate.dart';
 import 'firmware_catalog.dart';
+import 'firmware_link.dart';
 
 /// One release-check result against the connected device.
 @immutable
@@ -169,7 +168,7 @@ class FirmwareUpdateService extends ChangeNotifier {
   static const _keyChannel = 'firmware_channel';
 
   final SharedPreferences _prefs;
-  final BleLinkManager _link;
+  final FirmwareLink _link;
   final AppEvents _events;
 
   /// Injectable platform preparation; public so tests can supply deterministic
@@ -229,7 +228,7 @@ class FirmwareUpdateService extends ChangeNotifier {
   /// part of the operation, not a preliminary screen task.
   Future<void> flashRelease(
     FirmwareRelease release, {
-    required LinkMaintenance maintenance,
+    required FirmwareFlashAccess maintenance,
   }) => _runFlash(
     maintenance: maintenance,
     initialStage: FlashPreparing(
@@ -243,7 +242,7 @@ class FirmwareUpdateService extends ChangeNotifier {
   /// Select, read, and confirm a local image, then flash it. Null from the
   /// picker or false from [confirm] returns to [FlashIdle] without an error.
   Future<void> flashLocal({
-    required LinkMaintenance maintenance,
+    required FirmwareFlashAccess maintenance,
     required FlashConfirmation confirm,
   }) => _runFlash(
     maintenance: maintenance,
@@ -273,7 +272,7 @@ class FirmwareUpdateService extends ChangeNotifier {
   }
 
   Future<void> _runFlash({
-    required LinkMaintenance maintenance,
+    required FirmwareFlashAccess maintenance,
     required FlashPreparing initialStage,
     required Future<({Uint8List image, String? tag})?> Function() prepare,
   }) {
@@ -409,5 +408,12 @@ class FirmwareUpdateService extends ChangeNotifier {
   void _setFlashState(FirmwareFlashState state) {
     _flashState = state;
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _link.removeListener(_maybeAutoCheck);
+    _flashInProgress.dispose();
+    super.dispose();
   }
 }

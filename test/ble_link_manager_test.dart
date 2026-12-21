@@ -447,13 +447,16 @@ void main() {
 
     test('stale feed work neither blocks nor pauses a replacement link', () {
       fakeAsync((async) {
-        final (link, _) = wire();
+        LinkBackend? backend;
+        final (link, _) = wire(
+          onDeviceFlash: (_, _, delivered, _) => backend = delivered,
+        );
         unawaited(link.connectToDevice(deviceId));
         async.elapse(const Duration(seconds: 4));
         expect(link.isStreaming, isTrue);
 
         final firstGate = Completer<void>();
-        final staleBackend = link.backend!;
+        final staleBackend = backend!;
         final errors = <Object>[];
         unawaited(
           maintenance
@@ -498,7 +501,7 @@ void main() {
         unawaited(link.disconnectSelectedDevice());
         async.flushMicrotasks();
         expect(link.linkState, BtLinkState.disconnecting);
-        expect(link.backend, isNull);
+        expect(link.connectedDeviceInfo, isNull);
 
         async.elapse(const Duration(seconds: 4));
         expect(link.linkState, BtLinkState.idle);
@@ -1223,7 +1226,10 @@ void main() {
         // the feed is NOT subscribed (busy answers otherwise) — so a
         // successful write proves the link manager unsubscribed around it.
         MockBlePlatform.instance.kvsLockWhenStreaming = true;
-        final (link, seen) = wire();
+        LinkBackend? backend;
+        final (link, seen) = wire(
+          onDeviceFlash: (_, _, delivered, _) => backend = delivered,
+        );
 
         unawaited(link.connectToDevice(deviceId));
         async.elapse(const Duration(seconds: 4));
@@ -1231,7 +1237,7 @@ void main() {
 
         Object? error;
         unawaited(
-          link.backend!
+          backend!
               .writeSlots(
                 kvsFromDoc(demoBoardCalibrationDoc),
                 slotsWith(cap: '250'),
@@ -1262,7 +1268,10 @@ void main() {
         // command delay is set only once streaming so the connect-time flash
         // read (~70 KVS round-trips) stays fast.
         MockBlePlatform.instance.kvsLockWhenStreaming = true;
-        final (link, seen) = wire();
+        LinkBackend? backend;
+        final (link, seen) = wire(
+          onDeviceFlash: (_, _, delivered, _) => backend = delivered,
+        );
 
         unawaited(link.connectToDevice(deviceId));
         async.elapse(const Duration(seconds: 4));
@@ -1275,7 +1284,7 @@ void main() {
         Object? writeError;
         Object? nameError;
         unawaited(
-          link.backend!
+          backend!
               .writeSlots(
                 kvsFromDoc(demoBoardCalibrationDoc),
                 slotsWith(cap: '250'),
@@ -1331,7 +1340,10 @@ void main() {
 
     test('a failed feed resume after a flash write tears the link down', () {
       fakeAsync((async) {
-        final (link, seen) = wire();
+        LinkBackend? backend;
+        final (link, seen) = wire(
+          onDeviceFlash: (_, _, delivered, _) => backend = delivered,
+        );
 
         unawaited(link.connectToDevice(deviceId));
         async.elapse(const Duration(seconds: 4));
@@ -1340,7 +1352,7 @@ void main() {
         MockBlePlatform.instance.failFeedSubscribe = true;
         Object? error;
         unawaited(
-          link.backend!
+          backend!
               .writeSlots(
                 kvsFromDoc(demoBoardCalibrationDoc),
                 slotsWith(cap: '250'),
@@ -1467,7 +1479,7 @@ void main() {
 
         expect(saved, isFalse);
         expect(link.linkState, BtLinkState.idle);
-        expect(link.backend, isNull);
+        expect(link.connectedDeviceInfo, isNull);
         expect(seen, [isA<BleConnectionLost>()]);
         expect(MockBlePlatform.instance.disconnectCalls, [deviceId]);
       });
@@ -2347,7 +2359,7 @@ void main() {
 
       rig.addListener(syncRigToHub);
       final reset = StreamResetCoordinator(
-        hub: hub,
+        clearHub: hub.clear,
         linkChanges: link,
         streamingNow: () => link.isStreaming,
         linkUpNow: () => link.isLinkUp,
@@ -2374,7 +2386,7 @@ void main() {
       addTearDown(hub.dispose);
       final linkChanges = _CoordinatorListenable();
       final reset = StreamResetCoordinator(
-        hub: hub,
+        clearHub: hub.clear,
         linkChanges: linkChanges,
         streamingNow: () => true,
         linkUpNow: () => false,

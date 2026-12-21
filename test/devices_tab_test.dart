@@ -60,8 +60,9 @@ void main() {
     final link = linkAccess.link;
     final streaming = ValueNotifier<bool>(false);
     final recording = RecordingController(
-      dataHub: hub,
-      store: SessionStore.overFuture(Completer<SessionFilesBackend>().future),
+      dataSource: hub,
+      store: SessionStore.overFuture(Completer<SessionFilesBackend>().future)
+          .recorder,
       deviceOperations: deviceOperations,
       streamingChanges: streaming,
       streamingNow: () => streaming.value,
@@ -360,8 +361,9 @@ class _DevicesFixture {
     );
     link = linkAccess.link;
     recording = RecordingController(
-      dataHub: hub,
-      store: SessionStore.overFuture(Completer<SessionFilesBackend>().future),
+      dataSource: hub,
+      store: SessionStore.overFuture(Completer<SessionFilesBackend>().future)
+          .recorder,
       deviceOperations: deviceOperations,
       streamingChanges: streaming,
       streamingNow: () => streaming.value,
@@ -383,14 +385,14 @@ class _DevicesFixture {
     );
     rigEditor = gate.rigEditor!;
     reset = StreamResetCoordinator(
-      hub: hub,
+      clearHub: hub.clear,
       linkChanges: link,
       streamingNow: () => link.isStreaming,
       linkUpNow: () => link.isLinkUp,
       onLinkDropped: rigAccess.linkEvents.onLinkDropped,
     );
     feedHealth = FeedHealthTracker(
-      hub: hub,
+      source: hub,
       streamingChanges: link,
       streamingNow: () => link.isStreaming,
     );

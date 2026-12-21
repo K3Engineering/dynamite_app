@@ -727,8 +727,9 @@ void main() {
       addTearDown(hub.dispose);
       final deviceOperations = DeviceOperationTracker();
       final recorder = RecordingController(
-        dataHub: hub,
-        store: SessionStore.overFuture(Completer<SessionFilesBackend>().future),
+        dataSource: hub,
+        store: SessionStore.overFuture(Completer<SessionFilesBackend>().future)
+            .recorder,
         deviceOperations: deviceOperations,
         streamingChanges: link,
         streamingNow: () => link.isStreaming,
@@ -749,7 +750,7 @@ void main() {
       addTearDown(gate.dispose);
       final rigEditor = gate.rigEditor!;
       final reset = StreamResetCoordinator(
-        hub: hub,
+        clearHub: hub.clear,
         linkChanges: link,
         streamingNow: () => link.isStreaming,
         linkUpNow: () => link.isLinkUp,

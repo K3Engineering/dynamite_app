@@ -3,9 +3,9 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import 'app_events.dart';
-import 'data_hub.dart';
 import 'device_operation_tracker.dart';
 import 'live_session_writer.dart';
+import 'recording_data_source.dart';
 import 'session_store.dart';
 import '../models/device_flash.dart';
 import '../models/device_profile.dart';
@@ -111,9 +111,9 @@ final class _Stopping extends _RecordingLifecycle {
 
 /// Owns the recording session lifecycle start to finish.
 ///
-/// Dependencies are injected ports: [DataHub] for the data plane,
+/// Dependencies are injected ports: [RecordingDataSource] for the data plane,
 /// [streamingChanges]/[streamingNow] for liveness, metadata and
-/// packet-boundary snapshots, and [SessionStore] for persistence.
+/// packet-boundary snapshots, and [SessionRecorder] for persistence.
 /// Link-transition resets live in `StreamResetCoordinator`.
 ///
 /// Failures are reported by audience: [startSession] returns its outcome for a
@@ -121,7 +121,7 @@ final class _Stopping extends _RecordingLifecycle {
 /// [RecordingStorageError] on [AppEvents] from [stopSession].
 class RecordingController extends ChangeNotifier {
   new({
-    required this._dataHub,
+    required this._dataSource,
     required this._store,
     required this._deviceOperations,
 
@@ -142,12 +142,12 @@ class RecordingController extends ChangeNotifier {
 
     required this._events,
   }) {
-    _dataHub.addEventListener(_onHubEvent);
+    _dataSource.addEventListener(_onHubEvent);
     _streamingChanges.addListener(_onStreamingChanged);
   }
 
-  final DataHub _dataHub;
-  final SessionStore _store;
+  final RecordingDataSource _dataSource;
+  final SessionRecorder _store;
   final DeviceOperationTracker _deviceOperations;
   final Listenable _streamingChanges;
   final bool Function() _streamingNow;
@@ -194,13 +194,13 @@ class RecordingController extends ChangeNotifier {
     if (_lifecycle is! _Idle || _deviceOperations.busy) {
       return const StartSessionBusy();
     }
-    if (_dataHub.taring) return const StartSessionTareInProgress();
+    if (_dataSource.taring) return const StartSessionTareInProgress();
     if (deriveFeedHealth(
           streaming: _streamingNow(),
-          totalSamples: _dataHub.totalSamples,
-          lastDataAt: _dataHub.lastDataAt,
-          lastMalformedPacketAt: _dataHub.lastMalformedPacketAt,
-          streamStartedAt: _dataHub.streamStartedAt,
+          totalSamples: _dataSource.totalSamples,
+          lastDataAt: _dataSource.lastDataAt,
+          lastMalformedPacketAt: _dataSource.lastMalformedPacketAt,
+          streamStartedAt: _dataSource.streamStartedAt,
         )?.noDataFlowing ??
         false) {
       return const StartSessionNoData();
@@ -213,13 +213,13 @@ class RecordingController extends ChangeNotifier {
     // The journal header is snapshotted here, at recording start.
     final header = (
       name: sessionName,
-      sampleRate: _dataHub.sampleRateHz,
+      sampleRate: _dataSource.sampleRateHz,
       channelCount: kAdcChannelCount,
       channelLabels: List.of(channelLabels),
-      tares: List.of(_dataHub.tare),
+      tares: List.of(_dataSource.tare),
       calibration: [
         for (int ch = 0; ch < kAdcChannelCount; ch++)
-          _dataHub.calibrationFor(ch),
+          _dataSource.calibrationFor(ch),
       ],
       visibleChannels: List.of(visibleChannels),
       displayUnit: displayUnit,
@@ -229,7 +229,7 @@ class RecordingController extends ChangeNotifier {
     );
     final writer = _store.startSession(
       header,
-      sourceRingCapacity: DataHub.maxDataSz,
+      sourceRingCapacity: _dataSource.sourceRingCapacity,
       // A latched storage failure stops the session the moment it latches, not
       // when a later batch would reveal it.
       onWriteError: (_) => _autoStopOnStorageError(),
@@ -311,7 +311,7 @@ class RecordingController extends ChangeNotifier {
     }
     unawaited(
       lifecycle.writer.appendData(
-        _dataHub.snapshotRange(batch.startIdx, batch.count),
+        _dataSource.snapshotRange(batch.startIdx, batch.count),
       ),
     );
   }
@@ -328,7 +328,7 @@ class RecordingController extends ChangeNotifier {
   @override
   void dispose() {
     _streamingChanges.removeListener(_onStreamingChanged);
-    _dataHub.removeEventListener(_onHubEvent);
+    _dataSource.removeEventListener(_onHubEvent);
     super.dispose();
   }
 }

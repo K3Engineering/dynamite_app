@@ -14,6 +14,7 @@ import 'link_transport.dart';
 import '../models/device_flash.dart';
 import '../models/device_info.dart';
 import '../models/device_name.dart';
+import 'firmware_link.dart';
 import '../utils/edge_watcher.dart';
 import '../utils/future_chain.dart';
 import '../utils/log.dart';
@@ -276,7 +277,7 @@ class BleLinkMaintenance {
 /// Owns only the link: feed bytes and the parsed flash leave through
 /// [_onAdcData]/[onDeviceFlash], and recording observes this notifier (see
 /// [RecordingController]).
-class BleLinkManager extends ChangeNotifier {
+class BleLinkManager extends ChangeNotifier implements FirmwareLink {
   /// Builds the read model and its separately-held maintenance capability.
   static BleLinkAccess create({
     required AppEvents events,
@@ -404,6 +405,7 @@ class BleLinkManager extends ChangeNotifier {
   /// must use [canConnectTo].
   bool get linkBusy => _link is! NoLink;
 
+  @override
   String get connectedDeviceId => _link.isLinkUp ? _link.activeDeviceId : '';
 
   String get activeDeviceId => _link.activeDeviceId;
@@ -415,6 +417,7 @@ class BleLinkManager extends ChangeNotifier {
   String? get connectedStoredDeviceName =>
       _link.isLinkUp ? _link.storedName : null;
 
+  @override
   DeviceInfo? get connectedDeviceInfo =>
       _link.isLinkUp ? _link.deviceInfo : null;
 
@@ -428,7 +431,7 @@ class BleLinkManager extends ChangeNotifier {
 
   int? get connectedRssi => _link.isStreaming ? _link.telemetry?.rssi : null;
 
-  LinkBackend? get backend => _link.backend;
+  LinkBackend? get _backend => _link.backend;
 
   /// Web throws notImplemented for UniversalBle.readRssi.
   bool get _supportsRssi => !isWeb;
@@ -479,6 +482,7 @@ class BleLinkManager extends ChangeNotifier {
 
   void Function(int sampleRateHz) _onSampleRate;
 
+  @override
   bool get linkIsSimulated =>
       (_link.transport?.isSimulated ?? false) && isLinkUp;
 
@@ -1169,7 +1173,7 @@ class BleLinkManager extends ChangeNotifier {
     if (characteristicId == btChrAdcFeedId) {
       _deliverAdcData(data);
     } else if (characteristicId == btChrKvs) {
-      _link.backend?.handleKvsFrame(data);
+      _backend?.handleKvsFrame(data);
     } else if (characteristicId == btChrOtaControl) {
       _link.transport?.handleOtaFrame(data);
     } else {

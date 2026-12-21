@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart';
 
 import '../utils/edge_watcher.dart';
-import 'data_hub.dart';
 
 /// Owns the per-link resets: a new stream clears the previous stream's live
 /// hub state, and a dropped link discards the rig document and unsaved edits.
@@ -9,7 +8,7 @@ import 'data_hub.dart';
 /// notify-plus-poll port shape [FeedHealthTracker] uses.
 class StreamResetCoordinator {
   new({
-    required DataHub hub,
+    required void Function() clearHub,
 
     /// Notifies when stream liveness or link liveness may have changed. main
     /// wires the link manager in.
@@ -46,7 +45,7 @@ class StreamResetCoordinator {
              // two connections never splice into one trace; the decoder restarts
              // continuity itself off the clear. This does not run on disconnect,
              // so a recording can still flush its pre-drop snapshot.
-             hub.clear();
+             clearHub();
            }
            if (!state.isLinkUp) {
              onLinkDropped();

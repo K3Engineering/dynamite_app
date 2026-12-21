@@ -20,6 +20,8 @@ import '../models/graph_data_source.dart';
 import '../models/sample_slice.dart';
 import 'adc_sink.dart';
 import 'device_clock.dart';
+import 'feed_health_source.dart';
+import 'recording_data_source.dart';
 import 'tare_controller.dart';
 
 /// Storage and derived statistics for the live ADC stream.
@@ -30,12 +32,20 @@ import 'tare_controller.dart';
 ///
 /// Channel count is [kAdcChannelCount]; channel index == storage index ==
 /// display index.
-class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
+class DataHub extends ChangeNotifier
+    implements
+        GraphDataSource,
+        AdcSink,
+        FeedHealthDataSource,
+        RecordingDataSource {
   /// Ring capacity in samples (~10 min at 1 kHz). A fixed capacity, not derived
   /// from the device rate.
   static const int maxDataSz = 600 * 1000;
   static const int bucketSize = kBucketSize;
   static const int numBuckets = maxDataSz ~/ bucketSize;
+
+  @override
+  int get sourceRingCapacity => maxDataSz;
 
   /// The active stream's sample rate (Hz), pushed by the link layer before
   /// streaming. 1000 before any link, a display default; trusted downstream
@@ -93,6 +103,7 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
   /// Per-channel tare offset in raw counts; null = no offset. Null is
   /// first-class, not zero counts (the board's physical zero is its dead-short
   /// reading).
+  @override
   List<double?> get tare => _tare.offsets;
   final TareController _tare = TareController(channelCount: kAdcChannelCount);
 
@@ -167,10 +178,12 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
 
   /// Time and byte length of the most recent malformed packet the decoder
   /// dropped; reset by [clear].
+  @override
   DateTime? lastMalformedPacketAt;
   int? lastMalformedPacketLen;
 
   /// When the current stream began accumulating (set by [clear]).
+  @override
   DateTime? streamStartedAt;
 
   /// Time of the last completed packet batch ([commitBatch]); null before the
@@ -210,6 +223,7 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
   void addEventListener(void Function(HubEvent) listener) =>
       _eventListeners.add(listener);
 
+  @override
   void removeEventListener(void Function(HubEvent) listener) =>
       _eventListeners.remove(listener);
 
@@ -296,6 +310,7 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
   /// The user-initiated monitoring pause. The decoder discards packets while
   /// true, so the retained buffer freezes and the projected live edge pins to
   /// [totalSamples]. The link itself stays active.
+  @override
   bool get paused => _paused;
   bool _paused = false;
 
@@ -322,6 +337,7 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
     notifyListeners();
   }
 
+  @override
   bool get taring => _tare.inProgress;
 
   /// Request a tare (zeros readings using the next second of real samples) for
@@ -444,6 +460,7 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
   /// ranges and packet-counter anchor ([SampleSlice]). Throws when no anchor
   /// was noted (a recording only latches on a flowing feed) or when the span
   /// falls outside the retained ring.
+  @override
   SampleSlice snapshotRange(int startIdx, int count) {
     final anchor = packetAnchor;
     if (anchor == null) {

@@ -1389,7 +1389,7 @@ void main() {
       hub = DataHub();
       streaming = ValueNotifier(false);
       tracker = FeedHealthTracker(
-        hub: hub,
+        source: hub,
         streamingChanges: streaming,
         streamingNow: () => streaming.value,
       );
