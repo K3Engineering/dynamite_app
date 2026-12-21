@@ -3,6 +3,7 @@ import 'package:flutter/semantics.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/load_cell.dart';
+import '../services/device_session_gate.dart';
 import '../services/rig_state.dart';
 import '../utils/format.dart';
 import '../utils/number_input.dart';
@@ -30,13 +31,14 @@ const quickSensitivitiesMvV = <double>[1, 2, 3];
 /// writes explicit). Document and unsaved edits die with the link, so the
 /// parent mounts this only while streaming. Both are blocked while recording.
 class RigSlotsSection extends StatefulWidget {
-  const new({super.key, required this.rig, this.recording = false});
+  const new({super.key, required this.rig, required this.editor});
 
   /// The rig's slot state. Passed in (not reached through Provider) so this
   /// section renders without an app-wide provider above it.
   final RigState rig;
 
-  final bool recording;
+  /// Null while recording: the section renders its disabled state.
+  final RigEditor? editor;
 
   @override
   State<RigSlotsSection> createState() => _RigSlotsSectionState();
@@ -56,9 +58,9 @@ class _RigSlotsSectionState extends State<RigSlotsSection> {
   /// Slot index currently being dragged (dims its source row), or null.
   int? _dragIndex;
 
-  Future<void> _save(RigState rig) async {
+  Future<void> _save(RigState rig, RigEditor editor) async {
     setState(() => _saving = true);
-    final ok = await rig.saveToDevice();
+    final ok = await editor.saveToDevice();
     if (!mounted) return;
     setState(() => _saving = false);
     if (ok) {
@@ -96,8 +98,9 @@ class _RigSlotsSectionState extends State<RigSlotsSection> {
     }
     final slots = rig.effectiveSlots;
     final dirty = rig.hasPending;
-    final recording = widget.recording;
-    final canSave = dirty && !_saving && !recording;
+    final editor = widget.editor;
+    final recording = editor == null;
+    final canSave = dirty && !_saving && editor != null;
 
     return Column(
       crossAxisAlignment: .start,
@@ -107,8 +110,8 @@ class _RigSlotsSectionState extends State<RigSlotsSection> {
           recording: recording,
           saving: _saving,
           canSave: canSave,
-          onRevert: rig.revert,
-          onSave: () => _save(rig),
+          onRevert: editor?.revert,
+          onSave: editor == null ? null : () => _save(rig, editor),
         ),
         const SizedBox(height: 8),
         Row(
@@ -129,7 +132,7 @@ class _RigSlotsSectionState extends State<RigSlotsSection> {
                     return Column(
                       children: [
                         for (int i = 0; i < kRigSlotCount; ++i)
-                          _slotTile(context, rig, slots, i, rowWidth),
+                          _slotTile(context, rig, editor, slots, i, rowWidth),
                       ],
                     );
                   },
@@ -162,22 +165,23 @@ class _RigSlotsSectionState extends State<RigSlotsSection> {
   ///
   /// All edit affordances close while a save is in flight: an edit landing
   /// mid-write would mutate the pending edits the save already snapshotted (see
-  /// [RigState.saveToDevice]).
+  /// [RigEditor.saveToDevice]).
   Widget _slotTile(
     BuildContext context,
     RigState rig,
+    RigEditor? editor,
     RigSlots slots,
     int i,
     double rowWidth,
   ) {
     final theme = Theme.of(context);
     final slot = slots[i];
-    final editable = !_saving && !widget.recording;
+    final editable = !_saving && editor != null;
 
     return DragTarget<int>(
       // Dropping a row onto itself is not offered (and not highlighted).
       onWillAcceptWithDetails: (details) => editable && details.data != i,
-      onAcceptWithDetails: (details) => rig.swapSlots(details.data, i),
+      onAcceptWithDetails: (details) => editor?.swapSlots(details.data, i),
       builder: (context, candidateData, rejectedData) {
         final highlighted = candidateData.isNotEmpty;
 
@@ -195,7 +199,9 @@ class _RigSlotsSectionState extends State<RigSlotsSection> {
               Icons.add_circle_outline,
               color: theme.colorScheme.outline,
             ),
-            onTap: editable ? () => showSlotEditor(context, rig, i) : null,
+            onTap: editable
+                ? () => showSlotEditor(context, rig, editor, i)
+                : null,
           );
         } else {
           final feedback = Material(
@@ -220,7 +226,9 @@ class _RigSlotsSectionState extends State<RigSlotsSection> {
                 color: theme.colorScheme.outline,
               ),
             ),
-            onTap: editable ? () => showSlotEditor(context, rig, i) : null,
+            onTap: editable
+                ? () => showSlotEditor(context, rig, editor, i)
+                : null,
           );
           tile = switch (defaultTargetPlatform) {
             TargetPlatform.android ||
@@ -252,13 +260,13 @@ class _RigSlotsSectionState extends State<RigSlotsSection> {
           semanticsActions[CustomSemanticsAction(
             label: localizations.reorderItemUp,
           )] = () =>
-              rig.swapSlots(i, i - 1);
+              editor.swapSlots(i, i - 1);
         }
         if (editable && i < kRigSlotCount - 1) {
           semanticsActions[CustomSemanticsAction(
             label: localizations.reorderItemDown,
           )] = () =>
-              rig.swapSlots(i, i + 1);
+              editor.swapSlots(i, i + 1);
         }
 
         return Semantics(
@@ -346,8 +354,8 @@ class _StatusBar extends StatelessWidget {
   final bool recording;
   final bool saving;
   final bool canSave;
-  final VoidCallback onRevert;
-  final VoidCallback onSave;
+  final VoidCallback? onRevert;
+  final VoidCallback? onSave;
 
   @override
   Widget build(BuildContext context) {
@@ -434,10 +442,15 @@ class _StatusBar extends StatelessWidget {
 /// in, or (when adding) tap a cell this app has met before on any device to
 /// pre-fill the fields. Saving writes a PENDING edit — it reaches the device
 /// only via "Save to device".
-Future<void> showSlotEditor(BuildContext context, RigState rig, int slot) {
+Future<void> showSlotEditor(
+  BuildContext context,
+  RigState rig,
+  RigEditor editor,
+  int slot,
+) {
   return showDialog<void>(
     context: context,
-    builder: (_) => _SlotEditorDialog(rig: rig, slot: slot),
+    builder: (_) => _SlotEditorDialog(rig: rig, editor: editor, slot: slot),
   );
 }
 
@@ -445,9 +458,10 @@ Future<void> showSlotEditor(BuildContext context, RigState rig, int slot) {
 /// [State], so they're disposed only when the route's pop animation finally
 /// unmounts the dialog.
 class _SlotEditorDialog extends StatefulWidget {
-  const new({required this.rig, required this.slot});
+  const new({required this.rig, required this.editor, required this.slot});
 
   final RigState rig;
+  final RigEditor editor;
   final int slot;
 
   @override
@@ -468,6 +482,7 @@ class _SlotEditorDialogState extends State<_SlotEditorDialog> {
   late bool inverted;
 
   RigState get rig => widget.rig;
+  RigEditor get editor => widget.editor;
   int get slot => widget.slot;
 
   static String _text(double? v) => v == null ? '' : formatDecimal(v);
@@ -513,12 +528,12 @@ class _SlotEditorDialogState extends State<_SlotEditorDialog> {
     // The Save button is gated on the same check, so null here is
     // unreachable.
     if (cell == null) return;
-    rig.setSlot(slot, cell);
+    editor.setSlot(slot, cell);
     Navigator.of(context).pop();
   }
 
   void _clear() {
-    rig.clearSlot(slot);
+    editor.clearSlot(slot);
     Navigator.of(context).pop();
   }
 

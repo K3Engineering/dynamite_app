@@ -5,8 +5,9 @@ import 'package:provider/provider.dart';
 
 import '../models/firmware_release.dart';
 import '../services/ble_link_manager.dart';
+import '../services/device_session_gate.dart';
 import '../services/firmware_update_service.dart';
-import '../services/recording_controller.dart';
+import '../status_colors.dart';
 import '../utils/format.dart';
 import '../widgets/wide_layout.dart';
 
@@ -60,17 +61,23 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
     }
   }
 
-  Future<void> _flashRelease(FirmwareRelease release) async {
+  Future<void> _flashRelease(
+    FirmwareRelease release,
+    LinkMaintenance maintenance,
+  ) async {
     final confirmed = await _confirmFlash(
       'Flash ${release.tag} to this device?',
       'Keep the app open during the flashing process. The process typically takes several minutes. '
           'The device will reboot when done. Your settings will not be erased.',
     );
     if (!confirmed || !mounted) return;
-    await _updates.flashRelease(release);
+    await _updates.flashRelease(release, maintenance: maintenance);
   }
 
-  Future<void> _flashFromFile() => _updates.flashLocal(
+  Future<void> _flashFromFile(
+    LinkMaintenance maintenance,
+  ) => _updates.flashLocal(
+    maintenance: maintenance,
     confirm: (name, byteCount) async {
       if (!mounted) return false;
       final confirmed = await _confirmFlash(
@@ -108,8 +115,8 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
     final linkUp = context.select<BleLinkManager, bool>(
       (l) => l.connectedDeviceId.isNotEmpty,
     );
-    final recording = context.select<RecordingController, bool>(
-      (r) => r.sessionInProgress,
+    final maintenance = context.select<DeviceSessionGate, LinkMaintenance?>(
+      (g) => g.maintenance,
     );
     final hardwareRev = context.select<BleLinkManager, String?>(
       (l) => l.connectedDeviceInfo?.hardwareRev,
@@ -157,7 +164,7 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
                 children: _buildOverview(
                   service,
                   linkUp: linkUp,
-                  recording: recording,
+                  maintenance: maintenance,
                   hardwareRev: hardwareRev,
                 ),
               );
@@ -277,16 +284,19 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
   List<Widget> _buildOverview(
     FirmwareUpdateService service, {
     required bool linkUp,
-    required bool recording,
+    required LinkMaintenance? maintenance,
     required String? hardwareRev,
   }) {
     final theme = Theme.of(context);
+    final status = theme.extension<StatusColors>()!;
     final state = service.checkState;
     final check = state is CheckOk ? state.result : null;
     final target = check?.target;
     final running = state is CheckRunning;
     final supported = service.firmwareUpdateSupported;
-    final canFlash = linkUp && supported && !running && !recording;
+    final flashMaintenance = linkUp && supported && !running
+        ? maintenance
+        : null;
     final flashLabel = target == null
         ? 'No release to flash'
         : check!.differsFromDevice
@@ -344,17 +354,60 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
           child: Column(
             crossAxisAlignment: .stretch,
             children: [
+              if (maintenance == null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: status.warningContainer,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: .start,
+                      children: [
+                        Icon(
+                          Icons.fiber_manual_record,
+                          color: status.onWarningContainer,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: .start,
+                            children: [
+                              Text(
+                                'Recording in progress',
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  color: status.onWarningContainer,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Stop the recording on the Live tab to enable '
+                                'firmware updates.',
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: status.onWarningContainer,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               FilledButton(
-                onPressed: canFlash && target != null
-                    ? () => unawaited(_flashRelease(target))
+                onPressed: flashMaintenance != null && target != null
+                    ? () => unawaited(_flashRelease(target, flashMaintenance))
                     : null,
                 child: Text(flashLabel),
               ),
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: OutlinedButton(
-                  onPressed: canFlash
-                      ? () => unawaited(_openVersions(service))
+                  onPressed: flashMaintenance != null
+                      ? () =>
+                            unawaited(_openVersions(service, flashMaintenance))
                       : null,
                   child: const Text('Choose another version…'),
                 ),
@@ -364,14 +417,6 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
                   padding: const EdgeInsets.only(top: 8),
                   child: Text(
                     'Firmware update is unavailable for the demo device.',
-                    style: theme.textTheme.bodySmall,
-                  ),
-                ),
-              if (recording)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(
-                    'Stop the recording on the Live tab to update.',
                     style: theme.textTheme.bodySmall,
                   ),
                 ),
@@ -386,7 +431,9 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: OutlinedButton(
-            onPressed: canFlash ? () => unawaited(_flashFromFile()) : null,
+            onPressed: flashMaintenance != null
+                ? () => unawaited(_flashFromFile(flashMaintenance))
+                : null,
             child: const Text('Flash image from file…'),
           ),
         ),
@@ -401,7 +448,10 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
   ///
   /// With no candidate list (check in flight, failed, or an empty catalog)
   /// the dialog explains why instead of listing — the button never hides.
-  Future<void> _openVersions(FirmwareUpdateService service) async {
+  Future<void> _openVersions(
+    FirmwareUpdateService service,
+    LinkMaintenance maintenance,
+  ) async {
     final state = service.checkState;
     if (state case CheckOk(:final result) when result.candidates.isNotEmpty) {
       final release = await showDialog<FirmwareRelease>(
@@ -412,7 +462,7 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
         ),
       );
       if (release == null || !mounted) return;
-      await _flashRelease(release);
+      await _flashRelease(release, maintenance);
       return;
     }
     final message = switch (state) {

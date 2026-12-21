@@ -16,6 +16,8 @@ import 'package:dynamite_app/services/app_events.dart';
 import 'package:dynamite_app/services/ble_link_manager.dart';
 import 'package:dynamite_app/services/data_hub.dart';
 import 'package:dynamite_app/services/demo_device.dart';
+import 'package:dynamite_app/services/device_operation_tracker.dart';
+import 'package:dynamite_app/services/device_session_gate.dart';
 import 'package:dynamite_app/services/feed_health_tracker.dart';
 import 'package:dynamite_app/services/firmware_catalog.dart';
 import 'package:dynamite_app/services/firmware_update_service.dart';
@@ -43,17 +45,24 @@ void main() {
     final events = AppEvents();
     final hub = DataHub();
     final demo = DemoDevice();
-    final link = BleLinkManager(
+    final deviceOperations = DeviceOperationTracker();
+    final rigAccess = RigState.create(
+      prefs: await SharedPreferences.getInstance(),
+      events: events,
+    );
+    final linkAccess = BleLinkManager.create(
       events: events,
       demo: demo,
-      onDeviceFlash: (_, _) {},
+      onDeviceFlash: (_, _, _, _) {},
       onAdcData: (_) {},
       onSampleRate: (_) {},
     );
+    final link = linkAccess.link;
     final streaming = ValueNotifier<bool>(false);
     final recording = RecordingController(
       dataHub: hub,
       store: SessionStore.overFuture(Completer<SessionFilesBackend>().future),
+      deviceOperations: deviceOperations,
       streamingChanges: streaming,
       streamingNow: () => streaming.value,
       deviceMetadataSnapshot: () => toSessionDeviceMetadata(
@@ -69,8 +78,18 @@ void main() {
       onSessionBoundary: () {},
       events: events,
     );
+    final gate = DeviceSessionGate(
+      recordingChanges: recording,
+      isRecording: () => recording.sessionInProgress,
+      rigMutator: rigAccess.mutator,
+      linkMaintenance: linkAccess.maintenance,
+      deviceOperations: deviceOperations,
+      connectedDeviceName: () => link.connectedDeviceName,
+    );
     addTearDown(() {
+      gate.dispose();
       recording.dispose();
+      rigAccess.state.dispose();
       streaming.dispose();
       link.dispose();
       demo.dispose();
@@ -80,6 +99,7 @@ void main() {
     await tester.pumpWidget(
       MultiProvider(
         providers: [
+          ChangeNotifierProvider.value(value: gate),
           ChangeNotifierProvider.value(value: link),
           ChangeNotifierProvider.value(value: recording),
         ],
@@ -136,7 +156,7 @@ void main() {
     expect(tester.getSize(cleanMessage).width, greaterThan(160));
     expect(tester.takeException(), isNull);
 
-    fixture.rig.setSlot(
+    fixture.rigEditor.setSlot(
       0,
       const LoadCellProfile(capacityKg: 50, sensitivityMvV: 2),
     );
@@ -329,9 +349,20 @@ void main() {
 class _DevicesFixture {
   new _(this.prefs) {
     streaming = ValueNotifier(false);
+    final rigAccess = RigState.create(prefs: prefs, events: events);
+    rig = rigAccess.state;
+    final linkAccess = BleLinkManager.create(
+      events: events,
+      demo: demo,
+      onDeviceFlash: rigAccess.linkEvents.onFlashRead,
+      onAdcData: (_) {},
+      onSampleRate: hub.setSampleRate,
+    );
+    link = linkAccess.link;
     recording = RecordingController(
       dataHub: hub,
       store: SessionStore.overFuture(Completer<SessionFilesBackend>().future),
+      deviceOperations: deviceOperations,
       streamingChanges: streaming,
       streamingNow: () => streaming.value,
       deviceMetadataSnapshot: () => toSessionDeviceMetadata(
@@ -342,31 +373,21 @@ class _DevicesFixture {
       onSessionBoundary: () {},
       events: events,
     );
-    link = BleLinkManager(
-      events: events,
-      demo: demo,
-      onDeviceFlash: (backend, flash) => rig.onFlashRead(
-        link.connectedDeviceId,
-        link.connectedDeviceName,
-        flash,
-        backend,
-      ),
-      onAdcData: (_) {},
-      onSampleRate: hub.setSampleRate,
+    gate = DeviceSessionGate(
+      recordingChanges: recording,
       isRecording: () => recording.sessionInProgress,
-    );
-    rig = RigState(
+      rigMutator: rigAccess.mutator,
+      linkMaintenance: linkAccess.maintenance,
+      deviceOperations: deviceOperations,
       connectedDeviceName: () => link.connectedDeviceName,
-      prefs: prefs,
-      events: events,
-      isRecording: () => recording.sessionInProgress,
     );
+    rigEditor = gate.rigEditor!;
     reset = StreamResetCoordinator(
       hub: hub,
       linkChanges: link,
       streamingNow: () => link.isStreaming,
       linkUpNow: () => link.isLinkUp,
-      onLinkDropped: rig.onLinkDropped,
+      onLinkDropped: rigAccess.linkEvents.onLinkDropped,
     );
     feedHealth = FeedHealthTracker(
       hub: hub,
@@ -388,10 +409,13 @@ class _DevicesFixture {
   final hub = DataHub();
   final demo = DemoDevice();
   final SharedPreferences prefs;
+  final DeviceOperationTracker deviceOperations = DeviceOperationTracker();
+  late final DeviceSessionGate gate;
   late final ValueNotifier<bool> streaming;
   late final RecordingController recording;
   late final BleLinkManager link;
   late final RigState rig;
+  late final RigEditor rigEditor;
   late final StreamResetCoordinator reset;
   late final FeedHealthTracker feedHealth;
   late final FirmwareUpdateService firmware;
@@ -400,6 +424,7 @@ class _DevicesFixture {
     providers: [
       Provider.value(value: feedHealth),
       ChangeNotifierProvider.value(value: hub),
+      ChangeNotifierProvider.value(value: gate),
       ChangeNotifierProvider.value(value: link),
       ChangeNotifierProvider.value(value: rig),
       ChangeNotifierProvider.value(value: recording),
@@ -418,6 +443,7 @@ class _DevicesFixture {
     firmware.dispose();
     rig.dispose();
     recording.dispose();
+    gate.dispose();
     streaming.dispose();
     link.dispose();
     demo.dispose();

@@ -8,6 +8,7 @@ import '../models/device_info.dart';
 import '../models/firmware_release.dart';
 import 'app_events.dart';
 import 'ble_link_manager.dart';
+import 'device_session_gate.dart';
 import 'firmware_catalog.dart';
 
 /// One release-check result against the connected device.
@@ -226,7 +227,11 @@ class FirmwareUpdateService extends ChangeNotifier {
 
   /// Flash [release] after the screen has confirmed it. Catalog download is
   /// part of the operation, not a preliminary screen task.
-  Future<void> flashRelease(FirmwareRelease release) => _runFlash(
+  Future<void> flashRelease(
+    FirmwareRelease release, {
+    required LinkMaintenance maintenance,
+  }) => _runFlash(
+    maintenance: maintenance,
     initialStage: FlashPreparing(
       'Downloading ${release.assetName}…',
       'Step 1 of 2, downloading',
@@ -237,7 +242,11 @@ class FirmwareUpdateService extends ChangeNotifier {
 
   /// Select, read, and confirm a local image, then flash it. Null from the
   /// picker or false from [confirm] returns to [FlashIdle] without an error.
-  Future<void> flashLocal({required FlashConfirmation confirm}) => _runFlash(
+  Future<void> flashLocal({
+    required LinkMaintenance maintenance,
+    required FlashConfirmation confirm,
+  }) => _runFlash(
+    maintenance: maintenance,
     initialStage: const FlashPreparing(
       'Preparing local image…',
       'Step 1 of 2, reading',
@@ -264,42 +273,47 @@ class FirmwareUpdateService extends ChangeNotifier {
   }
 
   Future<void> _runFlash({
+    required LinkMaintenance maintenance,
     required FlashPreparing initialStage,
     required Future<({Uint8List image, String? tag})?> Function() prepare,
-  }) async {
+  }) {
     if (_flashInProgress.value) {
-      throw StateError('A firmware flash is already in progress');
-    }
-    _flashInProgress.value = true;
-    _setFlashState(initialStage);
-    try {
-      final prepared = await prepare();
-      if (prepared == null) {
-        _setFlashState(const FlashIdle());
-        return;
-      }
-
-      // runOta disconnects before returning, so the pending verdict cannot
-      // read the id off the link afterwards.
-      final deviceId = _link.connectedDeviceId;
-      final image = prepared.image;
-      _setFlashState(const Flashing(0));
-      await _link.runOta(
-        (client) => client.flash(
-          image: image,
-          onProgress: (sent) {
-            _setFlashState(Flashing(sent / image.length));
-          },
-        ),
+      return Future<void>.error(
+        StateError('A firmware flash is already in progress'),
       );
-      final tag = prepared.tag;
-      if (tag != null) noteFlashAccepted(tag: tag, deviceId: deviceId);
-      _setFlashState(const FlashDone());
-    } catch (e) {
-      _setFlashState(FlashFailed(e));
-    } finally {
-      _flashInProgress.value = false;
     }
+    return maintenance.runOperation(() async {
+      _flashInProgress.value = true;
+      _setFlashState(initialStage);
+      try {
+        final prepared = await prepare();
+        if (prepared == null) {
+          _setFlashState(const FlashIdle());
+          return;
+        }
+
+        // runOta disconnects before returning, so the pending verdict cannot
+        // read the id off the link afterwards.
+        final deviceId = _link.connectedDeviceId;
+        final image = prepared.image;
+        _setFlashState(const Flashing(0));
+        await maintenance.runOta(
+          (client) => client.flash(
+            image: image,
+            onProgress: (sent) {
+              _setFlashState(Flashing(sent / image.length));
+            },
+          ),
+        );
+        final tag = prepared.tag;
+        if (tag != null) noteFlashAccepted(tag: tag, deviceId: deviceId);
+        _setFlashState(const FlashDone());
+      } catch (e) {
+        _setFlashState(FlashFailed(e));
+      } finally {
+        _flashInProgress.value = false;
+      }
+    });
   }
 
   /// Record that [deviceId] accepted a flash of [tag]. The device reboots on

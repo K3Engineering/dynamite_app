@@ -30,11 +30,7 @@ void main() {
     final ctrl = GraphController(minLiveSpan: 200);
     final stats = LiveStats(
       settings: AppSettings(prefs: prefs),
-      rig: RigState(
-        connectedDeviceName: () => 'Bench unit',
-        prefs: prefs,
-        events: AppEvents(),
-      ),
+      rig: RigState.create(prefs: prefs, events: AppEvents()).state,
       hub: hub,
       ctrl: ctrl,
       unit: DisplayUnit.raw,

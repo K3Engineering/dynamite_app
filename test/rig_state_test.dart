@@ -12,8 +12,13 @@ import 'package:dynamite_app/models/load_cell.dart';
 import 'package:dynamite_app/services/app_events.dart';
 import 'package:dynamite_app/services/ble_link_manager.dart';
 import 'package:dynamite_app/services/data_hub.dart';
+import 'package:dynamite_app/services/device_operation_tracker.dart';
+import 'package:dynamite_app/services/device_session_gate.dart';
 import 'package:dynamite_app/services/link_backend.dart';
+import 'package:dynamite_app/services/recording_controller.dart';
 import 'package:dynamite_app/services/rig_state.dart';
+import 'package:dynamite_app/services/session_store.dart';
+import 'package:dynamite_app/services/session_store_backend.dart';
 import 'package:dynamite_app/services/stream_reset_coordinator.dart';
 import 'package:dynamite_app/widgets/rig_slots_section.dart';
 
@@ -95,6 +100,38 @@ class _FakeBackend implements LinkBackend {
   void handleKvsFrame(Uint8List data) {}
 }
 
+class _RigTestHarness {
+  new(this.state, this.mutator, this.linkEvents);
+
+  final RigState state;
+  final RigMutator mutator;
+  final RigLinkEvents linkEvents;
+
+  BoardCalibration? get boardCalibration => state.boardCalibration;
+  List<LoadCellProfile?> get channelCells => state.channelCells;
+  List<String> get channelTitles => state.channelTitles;
+  RigSlots get effectiveSlots => state.effectiveSlots;
+  bool get hasDeviceDoc => state.hasDeviceDoc;
+  bool get hasPending => state.hasPending;
+  List<RigHistoryEntry> get history => state.history;
+  KvsSnapshot? get kvsSnapshot => state.kvsSnapshot;
+
+  void onFlashRead(
+    String deviceId,
+    String deviceName,
+    DeviceFlash flash,
+    LinkBackend backend,
+  ) => linkEvents.onFlashRead(deviceId, deviceName, backend, flash);
+  void onLinkDropped() => linkEvents.onLinkDropped();
+
+  void setSlot(int i, LoadCellProfile cell) =>
+      mutator.setSlot(i, cell, 'Bench unit');
+  void swapSlots(int a, int b) => mutator.swapSlots(a, b);
+  void revert() => mutator.revert();
+  Future<bool> saveToDevice() => mutator.saveToDevice();
+  Future<bool> revertUserCalibration() => mutator.revertUserCalibration();
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -102,12 +139,13 @@ void main() {
     late _FakeBackend transport;
     late AppEvents events;
 
-    Future<RigState> newRig({bool Function()? isRecording}) async => RigState(
-      connectedDeviceName: () => transport.deviceName,
-      prefs: await SharedPreferences.getInstance(),
-      events: events,
-      isRecording: isRecording,
-    );
+    Future<_RigTestHarness> newRig() async {
+      final access = RigState.create(
+        prefs: await SharedPreferences.getInstance(),
+        events: events,
+      );
+      return _RigTestHarness(access.state, access.mutator, access.linkEvents);
+    }
 
     DeviceFlash fixture() =>
         flashFromDoc(demoBoardCalibrationDoc, pgaGains: const [1, 1, 1, 1]);
@@ -657,43 +695,6 @@ void main() {
         expect(first.hasUserCalibration, isTrue);
       },
     );
-
-    test('recording refuses slot and calibration mutations', () async {
-      var recording = false;
-      transport.hasUserCalibration = true;
-      final rig = await newRig(isRecording: () => recording);
-      rig.onFlashRead(
-        'dev1',
-        'Bench unit',
-        DeviceFlash.fromKvs(
-          await transport.readKvsSnapshot(),
-          pgaGains: const [1, 1, 1, 1],
-        ),
-        transport,
-      );
-      rig.setSlot(
-        3,
-        const LoadCellProfile(name: 'New', capacityKg: 50, sensitivityMvV: 1),
-      );
-      recording = true;
-
-      expect(rig.revert, throwsStateError);
-      expect(
-        () => rig.setSlot(
-          4,
-          const LoadCellProfile(
-            name: 'Other',
-            capacityKg: 10,
-            sensitivityMvV: 2,
-          ),
-        ),
-        throwsStateError,
-      );
-      await expectLater(rig.saveToDevice(), throwsStateError);
-      await expectLater(rig.revertUserCalibration(), throwsStateError);
-      expect(transport.lastWrittenSlots, isNull);
-      expect(transport.hasUserCalibration, isTrue);
-    });
   });
 
   group('Save link-loss regression', () {
@@ -710,33 +711,49 @@ void main() {
       final seen = <AppEvent>[];
       final sub = events.stream.listen(seen.add);
       addTearDown(() => unawaited(sub.cancel()));
-      late final BleLinkManager link;
-      final rig = RigState(
-        connectedDeviceName: () => link.connectedDeviceName,
+      final rigAccess = RigState.create(
         prefs: await SharedPreferences.getInstance(),
         events: events,
       );
-      link = BleLinkManager(
+      final rig = rigAccess.state;
+      final linkAccess = BleLinkManager.create(
         events: events,
         onAdcData: (_) {},
         onSampleRate: (_) {},
-        onDeviceFlash: (backend, flash) {
-          rig.onFlashRead(
-            link.connectedDeviceId,
-            link.connectedDeviceName,
-            flash,
-            backend,
-          );
-        },
+        onDeviceFlash: rigAccess.linkEvents.onFlashRead,
       );
+      final link = linkAccess.link;
       final hub = DataHub();
       addTearDown(hub.dispose);
+      final deviceOperations = DeviceOperationTracker();
+      final recorder = RecordingController(
+        dataHub: hub,
+        store: SessionStore.overFuture(Completer<SessionFilesBackend>().future),
+        deviceOperations: deviceOperations,
+        streamingChanges: link,
+        streamingNow: () => link.isStreaming,
+        deviceMetadataSnapshot: () => const {},
+        deviceKvsSnapshot: () => null,
+        onSessionBoundary: () {},
+        events: events,
+      );
+      addTearDown(recorder.dispose);
+      final gate = DeviceSessionGate(
+        recordingChanges: recorder,
+        isRecording: () => recorder.sessionInProgress,
+        rigMutator: rigAccess.mutator,
+        linkMaintenance: linkAccess.maintenance,
+        deviceOperations: deviceOperations,
+        connectedDeviceName: () => link.connectedDeviceName,
+      );
+      addTearDown(gate.dispose);
+      final rigEditor = gate.rigEditor!;
       final reset = StreamResetCoordinator(
         hub: hub,
         linkChanges: link,
         streamingNow: () => link.isStreaming,
         linkUpNow: () => link.isLinkUp,
-        onLinkDropped: rig.onLinkDropped,
+        onLinkDropped: rigAccess.linkEvents.onLinkDropped,
       );
       addTearDown(reset.dispose);
 
@@ -748,14 +765,16 @@ void main() {
             body: ListenableBuilder(
               listenable: rig,
               builder: (context, _) => rig.hasDeviceDoc
-                  ? ListView(children: [RigSlotsSection(rig: rig)])
+                  ? ListView(
+                      children: [RigSlotsSection(rig: rig, editor: rigEditor)],
+                    )
                   : const SizedBox(),
             ),
           ),
         ),
       );
 
-      rig.setSlot(
+      rigEditor.setSlot(
         3,
         const LoadCellProfile(
           name: 'Pending',

@@ -14,6 +14,8 @@ import 'services/app_events.dart';
 import 'services/ble_link_manager.dart';
 import 'services/data_hub.dart';
 import 'services/demo_device.dart';
+import 'services/device_operation_tracker.dart';
+import 'services/device_session_gate.dart';
 import 'services/feed_health_tracker.dart';
 import 'services/firmware_catalog.dart';
 import 'services/firmware_update_service.dart';
@@ -64,33 +66,26 @@ void main() async {
 
   final dataHub = DataHub();
   final decoder = AdcPacketDecoder(dataHub, isPaused: () => dataHub.paused);
-  late final BleLinkManager linkManager;
-  late final RigState rigState;
-  late final RecordingController recording;
-  // Read off the link at delivery time, against the active link.
-  linkManager = BleLinkManager(
+  final deviceOperations = DeviceOperationTracker();
+  final rigAccess = RigState.create(prefs: prefs, events: appEvents);
+  final rigState = rigAccess.state;
+  final linkAccess = BleLinkManager.create(
     events: appEvents,
     demo: DemoDevice(),
     onAdcData: decoder.onDataPacket,
     onSampleRate: dataHub.setSampleRate,
-    onDeviceFlash: (backend, flash) {
-      rigState.onFlashRead(
-        linkManager.connectedDeviceId,
-        linkManager.connectedDeviceName,
-        flash,
-        backend,
-      );
-    },
-    isRecording: () => recording.sessionInProgress,
+    onDeviceFlash: rigAccess.linkEvents.onFlashRead,
   );
+  final linkManager = linkAccess.link;
   final feedHealth = FeedHealthTracker(
     hub: dataHub,
     streamingChanges: linkManager,
     streamingNow: () => linkManager.isStreaming,
   );
-  recording = RecordingController(
+  final recording = RecordingController(
     dataHub: dataHub,
     store: sessionStore,
+    deviceOperations: deviceOperations,
     streamingChanges: linkManager,
     streamingNow: () => linkManager.isStreaming,
     deviceMetadataSnapshot: () => toSessionDeviceMetadata(
@@ -103,11 +98,13 @@ void main() async {
     onSessionBoundary: decoder.resetContinuity,
     events: appEvents,
   );
-  rigState = RigState(
-    connectedDeviceName: () => linkManager.connectedDeviceName,
-    prefs: prefs,
-    events: appEvents,
+  final gate = DeviceSessionGate(
+    recordingChanges: recording,
     isRecording: () => recording.sessionInProgress,
+    rigMutator: rigAccess.mutator,
+    linkMaintenance: linkAccess.maintenance,
+    deviceOperations: deviceOperations,
+    connectedDeviceName: () => linkManager.connectedDeviceName,
   );
   // A new stream clears the live hub; link loss ends the rig session and
   // surfaces a dirty discard.
@@ -116,7 +113,7 @@ void main() async {
     linkChanges: linkManager,
     streamingNow: () => linkManager.isStreaming,
     linkUpNow: () => linkManager.isLinkUp,
-    onLinkDropped: rigState.onLinkDropped,
+    onLinkDropped: rigAccess.linkEvents.onLinkDropped,
   );
   final appSettings = AppSettings(prefs: prefs);
   // Release checks + once-per-link update banner; holds the flash wake lock.
@@ -170,6 +167,7 @@ void main() async {
         Provider.value(value: appEvents),
         Provider.value(value: sessionStore),
         Provider.value(value: feedHealth),
+        ChangeNotifierProvider.value(value: gate),
         ChangeNotifierProvider.value(value: dataHub),
         ChangeNotifierProvider.value(value: linkManager),
         ChangeNotifierProvider.value(value: rigState),

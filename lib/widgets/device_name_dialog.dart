@@ -3,7 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../models/device_name.dart';
 import '../services/ble_link_manager.dart';
-import '../services/recording_controller.dart';
+import '../services/device_session_gate.dart';
 import 'snackbars.dart';
 
 /// Edit the connected device's stored name. Empty input restores its factory
@@ -38,10 +38,10 @@ class _DeviceNameEditorDialogState extends State<_DeviceNameEditorDialog> {
     super.dispose();
   }
 
-  Future<void> _save() async {
+  Future<void> _save(LinkMaintenance maintenance) async {
     final link = context.read<BleLinkManager>();
     setState(() => _saving = true);
-    final ok = await link.setDeviceName(_controller.text);
+    final ok = await maintenance.setDeviceName(_controller.text);
     if (!mounted) return;
     if (ok) {
       Navigator.of(context).pop();
@@ -60,13 +60,14 @@ class _DeviceNameEditorDialogState extends State<_DeviceNameEditorDialog> {
   @override
   Widget build(BuildContext context) {
     final link = context.watch<BleLinkManager>();
-    final recording = context.select<RecordingController, bool>(
-      (r) => r.sessionInProgress,
+    final maintenance = context.select<DeviceSessionGate, LinkMaintenance?>(
+      (g) => g.maintenance,
     );
     final trimmed = _controller.text.trim();
     final dirty = trimmed != (widget.storedName ?? '');
     final invalid = trimmed.isNotEmpty && !isValidDeviceName(trimmed);
-    final enabled = link.isStreaming && !recording && !_saving;
+    final enabled = link.isStreaming && maintenance != null && !_saving;
+    final saveMaintenance = enabled && dirty && !invalid ? maintenance : null;
 
     return AlertDialog(
       title: const Text('Device name'),
@@ -79,7 +80,7 @@ class _DeviceNameEditorDialogState extends State<_DeviceNameEditorDialog> {
         decoration: InputDecoration(
           border: const OutlineInputBorder(),
           counterText: '',
-          helperText: recording
+          helperText: maintenance == null
               ? 'Stop the active recording to rename the device.'
               : link.isStreaming
               ? 'Empty reverts to the factory name.'
@@ -97,7 +98,9 @@ class _DeviceNameEditorDialogState extends State<_DeviceNameEditorDialog> {
         ),
         FilledButton(
           key: const Key('device_name_save'),
-          onPressed: enabled && dirty && !invalid ? _save : null,
+          onPressed: saveMaintenance != null
+              ? () => _save(saveMaintenance)
+              : null,
           child: Text(_saving ? 'Saving…' : 'Save to device'),
         ),
       ],

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fake_async/fake_async.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -15,10 +16,13 @@ import 'package:dynamite_app/models/firmware_release.dart';
 import 'package:dynamite_app/services/app_events.dart';
 import 'package:dynamite_app/services/ble_link_manager.dart';
 import 'package:dynamite_app/services/demo_device.dart';
+import 'package:dynamite_app/services/device_operation_tracker.dart';
+import 'package:dynamite_app/services/device_session_gate.dart';
 import 'package:dynamite_app/services/firmware_catalog.dart';
 import 'package:dynamite_app/services/firmware_update_service.dart';
 import 'package:dynamite_app/services/ota_client.dart';
 import 'package:dynamite_app/services/ota_protocol.dart';
+import 'package:dynamite_app/services/rig_state.dart';
 
 import '../tool/release_version.dart';
 import 'helpers/mockble.dart';
@@ -637,13 +641,17 @@ void main() {
       MockBlePlatform.instance.resetKnobs();
     });
 
-    /// Manager + service + event collector, built INSIDE the fake clock (the
-    /// manager's startup timers must belong to it — see ble_link_manager_test).
-    /// Mock prefs resolve in microtasks, so a flush is enough.
-    (BleLinkManager, FirmwareUpdateService, List<AppEvent>) wire(
+    /// Manager + service + maintenance capability + event collector, built
+    /// INSIDE the fake clock (the manager's startup timers must belong to it —
+    /// see ble_link_manager_test). Mock prefs resolve in microtasks, so a flush
+    /// is enough.
+    (BleLinkManager, FirmwareUpdateService, LinkMaintenance, List<AppEvent>)
+    wire(
       FakeAsync async, {
       FirmwareCatalog? catalog,
       FirmwareImagePicker? pickLocalImage,
+      ValueNotifier<bool>? recording,
+      DeviceOperationTracker? operations,
     }) {
       SharedPreferences? prefs;
       unawaited(SharedPreferences.getInstance().then((p) => prefs = p));
@@ -652,13 +660,28 @@ void main() {
       final seen = <AppEvent>[];
       final sub = events.stream.listen(seen.add);
       addTearDown(() => unawaited(sub.cancel()));
-      final link = BleLinkManager(
+      final rigAccess = RigState.create(prefs: prefs!, events: events);
+      addTearDown(rigAccess.state.dispose);
+      final linkAccess = BleLinkManager.create(
         events: events,
         demo: DemoDevice(),
-        onDeviceFlash: (_, _) {},
+        onDeviceFlash: (_, _, _, _) {},
         onAdcData: (_) {},
         onSampleRate: (_) {},
       );
+      final link = linkAccess.link;
+      final recordingFlag = recording ?? ValueNotifier<bool>(false);
+      if (recording == null) addTearDown(recordingFlag.dispose);
+      final gate = DeviceSessionGate(
+        recordingChanges: recordingFlag,
+        isRecording: () => recordingFlag.value,
+        rigMutator: rigAccess.mutator,
+        linkMaintenance: linkAccess.maintenance,
+        deviceOperations: operations ?? DeviceOperationTracker(),
+        connectedDeviceName: () => link.connectedDeviceName,
+      );
+      addTearDown(gate.dispose);
+      final maintenance = gate.maintenance!;
       final service = FirmwareUpdateService(
         prefs: prefs!,
         link: link,
@@ -669,7 +692,7 @@ void main() {
       // Preparation-only tests must still drain the manager's initial adapter
       // query, or its pending UniversalBle queue entry leaks into the next test.
       async.elapse(MockBlePlatform.hwDelay);
-      return (link, service, seen);
+      return (link, service, maintenance, seen);
     }
 
     /// In-scope link teardown, as ble_link_manager_test's.
@@ -681,7 +704,7 @@ void main() {
 
     test('a connect auto-check against a plain-describe device completes', () {
       fakeAsync((async) {
-        final (link, service, seen) = wire(async);
+        final (link, service, _, seen) = wire(async);
         service.catalog = _FixedCatalog([_release('mock-1.0.0')]);
 
         unawaited(link.connectToDevice(deviceId));
@@ -700,7 +723,7 @@ void main() {
 
     test('a noted flash tag publishes a verified event on the next check', () {
       fakeAsync((async) {
-        final (link, service, seen) = wire(async);
+        final (link, service, _, seen) = wire(async);
         service.catalog = _FixedCatalog([_release('mock-1.0.0')]);
 
         unawaited(link.connectToDevice(deviceId));
@@ -729,7 +752,7 @@ void main() {
 
     test('a flash the device does not confirm leaves the check differing', () {
       fakeAsync((async) {
-        final (link, service, seen) = wire(async);
+        final (link, service, _, seen) = wire(async);
         service.catalog = _FixedCatalog([_release('v9.9.9')]);
 
         unawaited(link.connectToDevice(deviceId));
@@ -758,7 +781,7 @@ void main() {
 
     test('a noted flash verifies only against the flashed device', () {
       fakeAsync((async) {
-        final (link, service, seen) = wire(async);
+        final (link, service, _, seen) = wire(async);
         service.catalog = _FixedCatalog([_release('mock-1.0.0')]);
 
         unawaited(link.connectToDevice(deviceId));
@@ -785,7 +808,7 @@ void main() {
 
     test('a failed re-check erases the previous result', () {
       fakeAsync((async) {
-        final (link, service, seen) = wire(async);
+        final (link, service, _, seen) = wire(async);
         service.catalog = _FixedCatalog([_release('mock-1.0.0')]);
 
         unawaited(link.connectToDevice(deviceId));
@@ -816,7 +839,7 @@ void main() {
 
     test('a demo connection is explicitly unsupported, never checking', () {
       fakeAsync((async) {
-        final (link, service, _) = wire(async);
+        final (link, service, _, _) = wire(async);
 
         unawaited(link.connectToDemoDevice());
         async.elapse(const Duration(seconds: 4));
@@ -838,14 +861,16 @@ void main() {
       'a catalog download failure enters FlashFailed and clears the hold',
       () {
         fakeAsync((async) {
-          final (_, service, _) = wire(
+          final (_, service, maintenance, _) = wire(
             async,
             catalog: _FixedCatalog([
               _release('v1.0.0'),
             ], download: (_) => throw StateError('download failed')),
           );
 
-          unawaited(service.flashRelease(_release('v1.0.0')));
+          unawaited(
+            service.flashRelease(_release('v1.0.0'), maintenance: maintenance),
+          );
           async.flushMicrotasks();
 
           expectFlashFailed(service, 'download failed');
@@ -856,13 +881,14 @@ void main() {
     test('a local picker failure enters FlashFailed and clears the hold', () {
       fakeAsync((async) {
         var confirmations = 0;
-        final (_, service, _) = wire(
+        final (_, service, maintenance, _) = wire(
           async,
           pickLocalImage: () => throw StateError('picker failed'),
         );
 
         unawaited(
           service.flashLocal(
+            maintenance: maintenance,
             confirm: (_, _) {
               confirmations++;
               return Future.value(true);
@@ -879,7 +905,7 @@ void main() {
     test('a local read failure enters FlashFailed and clears the hold', () {
       fakeAsync((async) {
         var confirmations = 0;
-        final (_, service, _) = wire(
+        final (_, service, maintenance, _) = wire(
           async,
           pickLocalImage: () async => FirmwareImageFile(
             name: 'local.bin',
@@ -889,6 +915,7 @@ void main() {
 
         unawaited(
           service.flashLocal(
+            maintenance: maintenance,
             confirm: (_, _) {
               confirmations++;
               return Future.value(true);
@@ -907,10 +934,11 @@ void main() {
       () {
         fakeAsync((async) {
           var confirmations = 0;
-          final (_, service, _) = wire(async);
+          final (_, service, maintenance, _) = wire(async);
 
           unawaited(
             service.flashLocal(
+              maintenance: maintenance,
               confirm: (_, _) {
                 confirmations++;
                 return Future.value(true);
@@ -931,7 +959,7 @@ void main() {
       () {
         fakeAsync((async) {
           (String, int)? confirmation;
-          final (_, service, _) = wire(
+          final (_, service, maintenance, _) = wire(
             async,
             pickLocalImage: () async => FirmwareImageFile(
               name: 'local.bin',
@@ -941,6 +969,7 @@ void main() {
 
           unawaited(
             service.flashLocal(
+              maintenance: maintenance,
               confirm: (name, byteCount) {
                 confirmation = (name, byteCount);
                 return Future.value(false);
@@ -959,7 +988,7 @@ void main() {
     test('an OTA rejection enters FlashFailed and clears the hold', () {
       fakeAsync((async) {
         final release = _release('mock-1.0.0');
-        final (link, service, _) = wire(
+        final (link, service, maintenance, _) = wire(
           async,
           catalog: _FixedCatalog([
             release,
@@ -969,7 +998,7 @@ void main() {
         async.elapse(const Duration(seconds: 4));
         MockBlePlatform.instance.refuseOtaStart = true;
 
-        unawaited(service.flashRelease(release));
+        unawaited(service.flashRelease(release, maintenance: maintenance));
         async.elapse(const Duration(seconds: 4));
 
         expectFlashFailed(service, 'declined to start');
@@ -980,7 +1009,7 @@ void main() {
     test('a service-only flash succeeds and verifies after reconnect', () {
       fakeAsync((async) {
         final release = _release('mock-1.0.0');
-        final (link, service, seen) = wire(
+        final (link, service, maintenance, seen) = wire(
           async,
           catalog: _FixedCatalog([
             release,
@@ -989,7 +1018,7 @@ void main() {
         unawaited(link.connectToDevice(deviceId));
         async.elapse(const Duration(seconds: 4));
 
-        unawaited(service.flashRelease(release));
+        unawaited(service.flashRelease(release, maintenance: maintenance));
         expect(service.flashInProgress.value, isTrue);
         expect(service.flashState, isA<FlashPreparing>());
         async.elapse(const Duration(seconds: 10));
@@ -1013,19 +1042,24 @@ void main() {
       fakeAsync((async) {
         final download = Completer<Uint8List>();
         final release = _release('v1.0.0');
-        final (_, service, _) = wire(
+        final operations = DeviceOperationTracker();
+        final (_, service, maintenance, _) = wire(
           async,
           catalog: _FixedCatalog([release], download: (_) => download.future),
+          operations: operations,
         );
 
         var firstCompleted = false;
         unawaited(
-          service.flashRelease(release).then((_) => firstCompleted = true),
+          service
+              .flashRelease(release, maintenance: maintenance)
+              .then((_) => firstCompleted = true),
         );
+        expect(operations.busy, isTrue);
         Object? secondError;
         unawaited(
           service
-              .flashRelease(release)
+              .flashRelease(release, maintenance: maintenance)
               .then(
                 (_) {},
                 onError: (Object e) {
@@ -1044,9 +1078,63 @@ void main() {
         async.flushMicrotasks();
 
         expect(firstCompleted, isTrue);
+        expect(operations.busy, isFalse);
         // With no device connected, reaching runOta proves the first operation
         // continued after the second was rejected.
         expectFlashFailed(service, 'OTA requires a ready device');
+      });
+    });
+
+    test('recording refuses a flash before preparation runs', () {
+      fakeAsync((async) {
+        final recording = ValueNotifier<bool>(false);
+        addTearDown(recording.dispose);
+        final operations = DeviceOperationTracker();
+        var downloads = 0;
+        var picks = 0;
+        final release = _release('v1.0.0');
+        final (_, service, maintenance, _) = wire(
+          async,
+          catalog: _FixedCatalog(
+            [release],
+            download: (_) async {
+              downloads++;
+              return Uint8List(1);
+            },
+          ),
+          pickLocalImage: () async {
+            picks++;
+            return null;
+          },
+          recording: recording,
+          operations: operations,
+        );
+
+        recording.value = true;
+        Object? releaseError;
+        Object? localError;
+        unawaited(
+          service
+              .flashRelease(release, maintenance: maintenance)
+              .then((_) {}, onError: (Object e) => releaseError = e),
+        );
+        unawaited(
+          service
+              .flashLocal(
+                maintenance: maintenance,
+                confirm: (_, _) async => true,
+              )
+              .then((_) {}, onError: (Object e) => localError = e),
+        );
+        async.flushMicrotasks();
+
+        expect(releaseError, isA<StateError>());
+        expect(localError, isA<StateError>());
+        expect(downloads, 0);
+        expect(picks, 0);
+        expect(service.flashInProgress.value, isFalse);
+        expect(service.flashState, isA<FlashIdle>());
+        expect(operations.busy, isFalse);
       });
     });
   });

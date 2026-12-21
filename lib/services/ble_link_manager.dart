@@ -242,6 +242,33 @@ bool isWebPickerDismissal(Object e) {
 
 typedef _WebEmbargo = ({DateTime until, bool pickerClears});
 
+/// The read state and its separately held maintenance companion from
+/// [BleLinkManager.create].
+class BleLinkAccess {
+  const new({required this.link, required this.maintenance});
+
+  final BleLinkManager link;
+  final BleLinkMaintenance maintenance;
+}
+
+/// Unguarded operations that interrupt the live feed or device connection.
+/// Kept separate from [BleLinkManager] so callers reach them only through
+/// `DeviceSessionGate`.
+class BleLinkMaintenance {
+  // Private constructors cannot use the lint's `new` shorthand.
+  // ignore: unnecessary_type_name_in_constructor
+  BleLinkMaintenance._(this._link);
+
+  final BleLinkManager _link;
+
+  Future<void> startScan() => _link._startScan();
+
+  Future<bool> setDeviceName(String name) => _link._setDeviceName(name);
+
+  Future<T> runOta<T>(Future<T> Function(OtaClient client) body) =>
+      _link._runOta(body);
+}
+
 /// The BLE link state machine: adapter availability, scanning, connect /
 /// post-connect setup / disconnect, the web reconnect-settle embargo
 /// ([reconnectSettleDelay]), and live RSSI polling.
@@ -250,6 +277,34 @@ typedef _WebEmbargo = ({DateTime until, bool pickerClears});
 /// [_onAdcData]/[onDeviceFlash], and recording observes this notifier (see
 /// [RecordingController]).
 class BleLinkManager extends ChangeNotifier {
+  /// Builds the read model and its separately-held maintenance capability.
+  static BleLinkAccess create({
+    required AppEvents events,
+    required void Function(
+      String deviceId,
+      String deviceName,
+      LinkBackend backend,
+      DeviceFlash flash,
+    )
+    onDeviceFlash,
+    required void Function(Uint8List data) onAdcData,
+    required void Function(int sampleRateHz) onSampleRate,
+    LinkTransport? demo,
+    bool isWeb = kIsWeb,
+    DateTime Function()? now,
+  }) {
+    final link = BleLinkManager._(
+      events: events,
+      onDeviceFlash: onDeviceFlash,
+      onAdcData: onAdcData,
+      onSampleRate: onSampleRate,
+      demo: demo,
+      isWeb: isWeb,
+      now: now,
+    );
+    return BleLinkAccess(link: link, maintenance: BleLinkMaintenance._(link));
+  }
+
   /// universal_ble's disconnect() applies this timeout to its own completer
   /// over the connection-event stream, then drives [_onConnectionChange]
   /// (even in the already-disconnected case).
@@ -411,10 +466,16 @@ class BleLinkManager extends ChangeNotifier {
 
   void Function(Uint8List data) _onAdcData;
 
-  /// A flash document and its originating backend arrived during connect-time
-  /// setup. Runs while the link is still [SettingUp] so
+  /// A flash document, its identity, and its originating backend arrived
+  /// during connect-time setup. Runs while the link is still [SettingUp] so
   /// [RigState.boardCalibration] exists by the first streaming notification.
-  final void Function(LinkBackend backend, DeviceFlash flash) onDeviceFlash;
+  final void Function(
+    String deviceId,
+    String deviceName,
+    LinkBackend backend,
+    DeviceFlash flash,
+  )
+  onDeviceFlash;
 
   void Function(int sampleRateHz) _onSampleRate;
 
@@ -430,19 +491,12 @@ class BleLinkManager extends ChangeNotifier {
   final bool isWeb;
   final DateTime Function() _now;
 
-  /// True while a recording session is active; blocks scans, feed pauses, and
-  /// OTA.
-  final bool Function() _isRecording;
-
   /// Run [body] as an OTA flash session against the live link. A body that
   /// RETURNS had its image accepted — the device reboots into it ~0.5 s later
   /// (see [OtaClient.flash]) — so the link is then closed without a manual-
   /// disconnect timeout notice. A body that THROWS keeps the link (nothing
   /// rebooted): the feed resumes and the error reaches the caller.
-  Future<T> runOta<T>(Future<T> Function(OtaClient client) body) {
-    if (_isRecording()) {
-      throw StateError('Cannot flash firmware while recording');
-    }
+  Future<T> _runOta<T>(Future<T> Function(OtaClient client) body) {
     final link = _link;
     if (link is! Ready) {
       throw StateError('OTA requires a ready device');
@@ -492,9 +546,6 @@ class BleLinkManager extends ChangeNotifier {
       _ => throw StateError('KVS/OTA operation on a torn-down link'),
     };
     if (!active) return body();
-    if (_isRecording()) {
-      throw StateError('Cannot pause ADC feed while recording');
-    }
     await _feedUnsubscribe(transport);
     await Future.pause(_feedPauseSettle);
     try {
@@ -541,12 +592,9 @@ class BleLinkManager extends ChangeNotifier {
 
   /// Input is trimmed; empty (post-trim) CLEARS the name. Returns false when
   /// the device rejects the write, the transport fails, or the link drops.
-  /// Throws on recording, invalid input, or no ready link.
+  /// Throws on invalid input or no ready link.
   @useResult
-  Future<bool> setDeviceName(String name) async {
-    if (_isRecording()) {
-      throw StateError('Cannot rename the device while recording');
-    }
+  Future<bool> _setDeviceName(String name) async {
     final link = _link;
     if (link is! Ready) {
       throw StateError('setDeviceName with no device connected');
@@ -570,7 +618,9 @@ class BleLinkManager extends ChangeNotifier {
     return ok;
   }
 
-  new({
+  // Private constructor needs the type name for the lint's `new` shorthand.
+  // ignore: unnecessary_type_name_in_constructor
+  BleLinkManager._({
     required this._events,
     required this.onDeviceFlash,
     required this._onAdcData,
@@ -578,9 +628,7 @@ class BleLinkManager extends ChangeNotifier {
     this._demo,
     this.isWeb = kIsWeb,
     DateTime Function()? now,
-    bool Function()? isRecording,
-  }) : _now = now ?? DateTime.now,
-       _isRecording = isRecording ?? _neverRecording {
+  }) : _now = now ?? DateTime.now {
     // The package's default queue is `auto` (per-device on Android/Web/Linux,
     // parallel elsewhere). Explicit `perDevice` regardless: a command stuck
     // against a half-torn-down device (common on web when the user rapidly
@@ -668,9 +716,6 @@ class BleLinkManager extends ChangeNotifier {
   }
 
   Future<void> _startScan() async {
-    if (_isRecording()) {
-      throw StateError('Cannot scan for devices while recording');
-    }
     if (_bluetoothState != AvailabilityState.poweredOn) {
       await _requestEnableBluetooth();
       if (_bluetoothState != AvailabilityState.poweredOn) {
@@ -727,13 +772,8 @@ class BleLinkManager extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> toggleScan() async {
-    if (_isScanning) {
-      await _stopScan();
-    } else {
-      await _startScan();
-    }
-  }
+  /// Stop an active scan. Safe in every mode: it never interrupts the link.
+  Future<void> stopScan() => _stopScan();
 
   /// Only fires on Android (API 26+); universal_ble only calls
   /// updateConnectionParameters from its native (pigeon) channel, so web
@@ -957,7 +997,7 @@ class BleLinkManager extends ChangeNotifier {
       // A parse failure is a value (InvalidBoardCalibration), not a link
       // failure.
       final flash = DeviceFlash.fromKvs(snapshot, pgaGains: adcConfig.pgaGains);
-      onDeviceFlash(backend, flash);
+      onDeviceFlash(deviceId, setup.displayName, backend, flash);
 
       setup.phase = BtLinkState.subscribing;
       notifyListeners();
@@ -1144,8 +1184,6 @@ class BleLinkManager extends ChangeNotifier {
   static void _ignoreFeedData(Uint8List data) {}
 
   static void _ignoreSampleRate(int sampleRateHz) {}
-
-  static bool _neverRecording() => false;
 
   /// Invoked by the NEXT generation's `main()` via the hot-restart cleanup
   /// hook (see `hot_restart_cleanup_web.dart`): browser-side BLE notification
