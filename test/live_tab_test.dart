@@ -216,11 +216,7 @@ void main() {
     Future<DataHub> openSheet(WidgetTester tester) async {
       final prefs = await SharedPreferences.getInstance();
       final hub = DataHub();
-      final rig = RigState(
-        connectedDeviceName: () => 'Bench unit',
-        prefs: prefs,
-        events: AppEvents(),
-      );
+      final rig = RigState.create(prefs: prefs, events: AppEvents()).state;
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(

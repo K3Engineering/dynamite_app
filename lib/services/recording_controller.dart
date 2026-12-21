@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'app_events.dart';
 import 'data_hub.dart';
+import 'device_operation_tracker.dart';
 import 'live_session_writer.dart';
 import 'session_store.dart';
 import '../models/device_flash.dart';
@@ -122,6 +123,7 @@ class RecordingController extends ChangeNotifier {
   new({
     required this._dataHub,
     required this._store,
+    required this._deviceOperations,
 
     /// Stream liveness source; a recording whose stream dies is auto-stopped.
     /// Same port shape as [FeedHealthTracker].
@@ -146,6 +148,7 @@ class RecordingController extends ChangeNotifier {
 
   final DataHub _dataHub;
   final SessionStore _store;
+  final DeviceOperationTracker _deviceOperations;
   final Listenable _streamingChanges;
   final bool Function() _streamingNow;
   final Map<String, Object?> Function() _deviceMetadataSnapshot;
@@ -188,7 +191,9 @@ class RecordingController extends ChangeNotifier {
     required DisplayUnit displayUnit,
   }) {
     assert(_streamingNow());
-    if (_lifecycle is! _Idle) return const StartSessionBusy();
+    if (_lifecycle is! _Idle || _deviceOperations.busy) {
+      return const StartSessionBusy();
+    }
     if (_dataHub.taring) return const StartSessionTareInProgress();
     if (deriveFeedHealth(
           streaming: _streamingNow(),

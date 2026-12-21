@@ -15,6 +15,7 @@ import 'package:dynamite_app/models/device_profile.dart';
 import 'package:dynamite_app/services/app_events.dart';
 import 'package:dynamite_app/services/csv_export.dart';
 import 'package:dynamite_app/services/data_hub.dart';
+import 'package:dynamite_app/services/device_operation_tracker.dart';
 import 'package:dynamite_app/services/session_files_io.dart';
 import 'package:dynamite_app/services/recording_controller.dart';
 import 'package:dynamite_app/services/session_metadata.dart';
@@ -64,6 +65,7 @@ void main() {
     final recording = RecordingController(
       dataHub: hub,
       store: store,
+      deviceOperations: DeviceOperationTracker(),
       streamingChanges: streaming,
       streamingNow: () => streaming.value,
       deviceMetadataSnapshot: () =>
@@ -239,6 +241,39 @@ void main() {
     expect(await loadSessionCount(store), 0);
   });
 
+  test('a start while a device operation is in flight is refused', () async {
+    final events = AppEvents();
+    final hub = DataHub();
+    final decoder = AdcPacketDecoder(hub);
+    final streaming = ValueNotifier<bool>(true);
+    final deviceOperations = DeviceOperationTracker();
+    final recording = RecordingController(
+      dataHub: hub,
+      store: store,
+      deviceOperations: deviceOperations,
+      streamingChanges: streaming,
+      streamingNow: () => streaming.value,
+      deviceMetadataSnapshot: () =>
+          toSessionDeviceMetadata(name: null, info: testIdentity),
+      deviceKvsSnapshot: () => null,
+      onSessionBoundary: decoder.resetContinuity,
+      events: events,
+    );
+    addTearDown(recording.dispose);
+    addTearDown(streaming.dispose);
+    hub.notePacketCounter(0);
+
+    final release = Completer<void>();
+    final operation = deviceOperations.run(() => release.future);
+    expect(start(recording), isA<StartSessionBusy>());
+    expect(recording.sessionInProgress, isFalse);
+
+    release.complete();
+    await operation;
+    expect(start(recording), isA<StartSessionOk>());
+    await recording.stopSession();
+  });
+
   test('a start while finalization is in flight is refused', () async {
     final (recording, hub, _) = wire();
 
@@ -376,6 +411,7 @@ void main() {
       final recording = RecordingController(
         dataHub: hub,
         store: store,
+        deviceOperations: DeviceOperationTracker(),
         streamingChanges: streaming,
         streamingNow: () => streaming.value,
         deviceMetadataSnapshot: () =>

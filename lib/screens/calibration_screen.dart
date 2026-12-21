@@ -3,8 +3,9 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../models/board_calibration.dart';
+import '../services/ble_link_manager.dart';
+import '../services/device_session_gate.dart';
 import '../services/export_delivery.dart';
-import '../services/recording_controller.dart';
 import '../services/report_export.dart';
 import '../services/rig_state.dart';
 import '../widgets/calibration_text.dart';
@@ -26,14 +27,14 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // Document and device name both follow the link: the flash doc dies
-    // with the connection (RigState), and the name is read live off it.
-    final (board, deviceName) = context
-        .select<RigState, (BoardCalibration?, String)>(
-          (r) => (r.boardCalibration, r.connectedDeviceName),
-        );
-    final recording = context.select<RecordingController, bool>(
-      (r) => r.sessionInProgress,
+    final board = context.select<RigState, BoardCalibration?>(
+      (r) => r.boardCalibration,
+    );
+    final deviceName = context.select<BleLinkManager, String>(
+      (l) => l.connectedDeviceName,
+    );
+    final recording = context.select<DeviceSessionGate, bool>(
+      (g) => g.recording,
     );
     return Scaffold(
       appBar: AppBar(title: const Text('Board calibration')),
@@ -62,13 +63,11 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
   Future<void> _revertUserCalibration() async {
     if (_reverting) return;
     final rig = context.read<RigState>();
-    if (!rig.hasDeviceDoc ||
-        context.read<RecordingController>().sessionInProgress) {
-      return;
-    }
+    final editor = context.read<DeviceSessionGate>().rigEditor;
+    if (!rig.hasDeviceDoc || editor == null) return;
     setState(() => _reverting = true);
 
-    final ok = await rig.revertUserCalibration();
+    final ok = await editor.revertUserCalibration();
     if (!mounted) return;
     setState(() => _reverting = false);
 

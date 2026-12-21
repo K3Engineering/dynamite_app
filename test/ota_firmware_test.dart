@@ -15,6 +15,8 @@ import 'package:dynamite_app/models/firmware_release.dart';
 import 'package:dynamite_app/services/app_events.dart';
 import 'package:dynamite_app/services/ble_link_manager.dart';
 import 'package:dynamite_app/services/demo_device.dart';
+import 'package:dynamite_app/services/device_operation_tracker.dart';
+import 'package:dynamite_app/services/device_session_gate.dart';
 import 'package:dynamite_app/services/firmware_catalog.dart';
 import 'package:dynamite_app/services/firmware_update_service.dart';
 import 'package:dynamite_app/services/ota_client.dart';
@@ -652,16 +654,23 @@ void main() {
       final seen = <AppEvent>[];
       final sub = events.stream.listen(seen.add);
       addTearDown(() => unawaited(sub.cancel()));
-      final link = BleLinkManager(
+      final linkAccess = BleLinkManager.create(
         events: events,
         demo: DemoDevice(),
-        onDeviceFlash: (_, _) {},
+        onDeviceFlash: (_, _, _, _) {},
         onAdcData: (_) {},
         onSampleRate: (_) {},
+      );
+      final link = linkAccess.link;
+      final maintenance = LinkMaintenance(
+        linkAccess.maintenance,
+        () => false,
+        DeviceOperationTracker(),
       );
       final service = FirmwareUpdateService(
         prefs: prefs!,
         link: link,
+        linkMaintenance: maintenance,
         events: events,
         catalog: catalog ?? _FixedCatalog(const []),
         pickLocalImage: pickLocalImage ?? () async => null,

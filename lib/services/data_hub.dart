@@ -239,7 +239,7 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
   /// Runs from the constructor and on each new device stream, so two
   /// connections never splice into one trace. Does NOT touch
   /// [boardCalibration] (read before the streaming reset; the disconnect side
-  /// is cleared by [StreamResetCoordinator] through [RigState.onLinkDropped]).
+  /// is cleared by [StreamResetCoordinator] through `RigLinkEvents.onLinkDropped`).
   void clear() {
     _paused = false;
     _pendingTare = null;

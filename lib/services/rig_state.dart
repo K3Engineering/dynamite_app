@@ -11,18 +11,82 @@ import '../models/load_cell.dart';
 import 'app_events.dart';
 import 'link_backend.dart';
 
+/// The read state and its separately held mutation and link-event companions
+/// from [RigState.create].
+class RigAccess {
+  const new({
+    required this.state,
+    required this.mutator,
+    required this.linkEvents,
+  });
+
+  final RigState state;
+  final RigMutator mutator;
+  final RigLinkEvents linkEvents;
+}
+
+/// Unguarded rig mutations. Kept separate from [RigState] so widgets receive
+/// reads through Provider and writes only through `DeviceSessionGate`.
+class RigMutator {
+  // Private constructors cannot use the lint's `new` shorthand.
+  // ignore: unnecessary_type_name_in_constructor
+  RigMutator._(this._state);
+
+  final RigState _state;
+
+  void setSlot(int i, LoadCellProfile cell, String deviceName) =>
+      _state._setSlot(i, cell, deviceName);
+
+  void clearSlot(int i) => _state._clearSlot(i);
+
+  void swapSlots(int a, int b) => _state._swapSlots(a, b);
+
+  void revert() => _state._revert();
+
+  Future<bool> saveToDevice() => _state._saveToDevice();
+
+  Future<bool> revertUserCalibration() => _state._revertUserCalibration();
+}
+
+/// Link-driven rig transitions that stay available in every session state.
+class RigLinkEvents {
+  // Private constructors cannot use the lint's `new` shorthand.
+  // ignore: unnecessary_type_name_in_constructor
+  RigLinkEvents._(this._state);
+
+  final RigState _state;
+
+  void onFlashRead(
+    String deviceId,
+    String deviceName,
+    LinkBackend backend,
+    DeviceFlash flash,
+  ) => _state._onFlashRead(deviceId, deviceName, flash, backend);
+
+  void onLinkDropped() => _state._onLinkDropped();
+}
+
 /// Owns the rig: the slot list read from the connected device, unsaved edits,
 /// and the cross-device cell history. Unsaved edits die with a disconnect or
 /// a replaced document; typed-in cell values survive in [history].
 class RigState extends ChangeNotifier {
-  /// [_prefs] is injected so history loads synchronously in the constructor.
-  new({
-    required this._connectedDeviceName,
-    required this._prefs,
-    required this._events,
-    bool Function()? isRecording,
-  }) : _isRecording = isRecording ?? _neverRecording {
+  // Private constructor needs the type name for the lint's `new` shorthand.
+  // ignore: unnecessary_type_name_in_constructor
+  RigState._({required this._prefs, required this._events}) {
     _loadHistory();
+  }
+
+  /// Builds the read model and its separately-held mutation capabilities.
+  static RigAccess create({
+    required SharedPreferences prefs,
+    required AppEvents events,
+  }) {
+    final state = RigState._(prefs: prefs, events: events);
+    return RigAccess(
+      state: state,
+      mutator: RigMutator._(state),
+      linkEvents: RigLinkEvents._(state),
+    );
   }
 
   static const String _keyHistory = 'rig_history';
@@ -30,13 +94,8 @@ class RigState extends ChangeNotifier {
   /// History is a suggestion list, not an archive; least-recently-seen evicted.
   static const int historyCap = 50;
 
-  final String Function() _connectedDeviceName;
   final SharedPreferences _prefs;
   final AppEvents _events;
-
-  /// True while a recording session is active: calibration is frozen at
-  /// session start and saves pause the feed, so mutations are refused.
-  final bool Function() _isRecording;
 
   /// The rig's document state (see [_DocState]).
   _DocState _doc = const _NoDoc();
@@ -75,9 +134,6 @@ class RigState extends ChangeNotifier {
     _LoadedDoc(:final flash) => flash.kvs,
   };
 
-  /// The connected device's display name, live off the link.
-  String get connectedDeviceName => _connectedDeviceName();
-
   List<RigHistoryEntry> get history => List.unmodifiableOf(_history);
 
   // -- Connection events ------------------------------------------------------
@@ -90,7 +146,7 @@ class RigState extends ChangeNotifier {
   /// emitted): keeping them would apply a buffer to a document it was never
   /// diffed against, so a save could write the old document's slots to a
   /// different device.
-  void onFlashRead(
+  void _onFlashRead(
     String deviceId,
     String deviceName,
     DeviceFlash flash,
@@ -125,7 +181,7 @@ class RigState extends ChangeNotifier {
 
   /// The link went away: the flash document and any unsaved edits die with the
   /// connection ([RigEditsDiscarded] is emitted for the latter).
-  void onLinkDropped() {
+  void _onLinkDropped() {
     final doc = _doc;
     if (doc is _NoDoc) return;
     if (doc is _Dirty) _events.emit(const RigEditsDiscarded());
@@ -141,7 +197,6 @@ class RigState extends ChangeNotifier {
   /// superseded document.
   void _edit(RigSlots Function(RigSlots base) edit) {
     final doc = _doc;
-    _assertNotRecording();
     _doc = switch (doc) {
       _NoDoc() => throw StateError('edits require a read flash document'),
       _Clean(:final document, :final flash) => _Dirty(
@@ -153,14 +208,14 @@ class RigState extends ChangeNotifier {
   }
 
   /// Place [cell] into slot [i]; recorded in history immediately.
-  void setSlot(int i, LoadCellProfile cell) {
+  void _setSlot(int i, LoadCellProfile cell, String deviceName) {
     _edit((slots) => slots.withSlot(i, cell));
-    _upsertHistory(cell, connectedDeviceName, DateTime.now());
+    _upsertHistory(cell, deviceName, DateTime.now());
     notifyListeners();
   }
 
-  /// Empty slot [i]; not recorded in history (unlike [setSlot]).
-  void clearSlot(int i) {
+  /// Empty slot [i]; not recorded in history (unlike [RigState._setSlot]).
+  void _clearSlot(int i) {
     _edit((slots) => slots.withSlot(i, null));
     notifyListeners();
   }
@@ -168,17 +223,16 @@ class RigState extends ChangeNotifier {
   /// Swap the contents of slots [a] and [b] (the drag gesture). Insert-style
   /// reorder is not offered: a swap never shifts the list under the user's
   /// finger.
-  void swapSlots(int a, int b) {
+  void _swapSlots(int a, int b) {
     if (a == b) return;
     _edit((slots) => slots.withSwap(a, b));
     notifyListeners();
   }
 
   /// Discard pending edits; the flash state becomes effective again.
-  void revert() {
+  void _revert() {
     final doc = _doc;
     if (doc is! _Dirty) return;
-    _assertNotRecording();
     _doc = _Clean(doc.document);
     notifyListeners();
   }
@@ -186,10 +240,9 @@ class RigState extends ChangeNotifier {
   /// Write the edited slots to the device, then verify with a read-back. False
   /// on failure; pending edits are kept so the user can retry or revert.
   @useResult
-  Future<bool> saveToDevice() async {
+  Future<bool> _saveToDevice() async {
     final doc = _doc;
     if (doc is! _Dirty) return true;
-    _assertNotRecording();
     final edited = doc.slots;
     final KvsSnapshot readBack;
     final RigSlots verified;
@@ -237,9 +290,8 @@ class RigState extends ChangeNotifier {
   /// is a caller bug. The lc* slot keys are disjoint from the board's
   /// cal.*/ch* keys, so pending slot edits stay attached to the new base.
   @useResult
-  Future<bool> revertUserCalibration() async {
+  Future<bool> _revertUserCalibration() async {
     final doc = _doc;
-    _assertNotRecording();
     if (doc is! _LoadedDoc) {
       throw StateError('calibration revert requires a read flash document');
     }
@@ -282,14 +334,6 @@ class RigState extends ChangeNotifier {
       _Dirty(:final slots) => _Dirty(updated, slots),
     };
   }
-
-  void _assertNotRecording() {
-    if (_isRecording()) {
-      throw StateError('Cannot modify rig calibration while recording');
-    }
-  }
-
-  static bool _neverRecording() => false;
 
   // -- History persistence ------------------------------------------------------
 
@@ -368,13 +412,13 @@ class RigState extends ChangeNotifier {
 /// cannot exist: the buffer lives in [_Dirty], next to the document it
 /// seeded from. The state object is replaced (never mutated) on every
 /// transition, so identity comparison pins a state in time (see
-/// [RigState.saveToDevice]).
+/// [RigMutator.saveToDevice]).
 sealed class _DocState {
   const new();
 }
 
 /// No flash document read yet, or it died with the link (see
-/// [RigState.onLinkDropped]).
+/// [RigLinkEvents.onLinkDropped]).
 final class _NoDoc extends _DocState {
   const new();
 }

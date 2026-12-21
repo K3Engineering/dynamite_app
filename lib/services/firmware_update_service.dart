@@ -8,6 +8,7 @@ import '../models/device_info.dart';
 import '../models/firmware_release.dart';
 import 'app_events.dart';
 import 'ble_link_manager.dart';
+import 'device_session_gate.dart';
 import 'firmware_catalog.dart';
 
 /// One release-check result against the connected device.
@@ -157,6 +158,7 @@ class FirmwareUpdateService extends ChangeNotifier {
   new({
     required this._prefs,
     required this._link,
+    required this._linkMaintenance,
     required this._events,
     required this.catalog,
     this.pickLocalImage = pickFirmwareImage,
@@ -169,6 +171,7 @@ class FirmwareUpdateService extends ChangeNotifier {
 
   final SharedPreferences _prefs;
   final BleLinkManager _link;
+  final LinkMaintenance _linkMaintenance;
   final AppEvents _events;
 
   /// Injectable platform preparation; public so tests can supply deterministic
@@ -284,7 +287,7 @@ class FirmwareUpdateService extends ChangeNotifier {
       final deviceId = _link.connectedDeviceId;
       final image = prepared.image;
       _setFlashState(const Flashing(0));
-      await _link.runOta(
+      await _linkMaintenance.runOta(
         (client) => client.flash(
           image: image,
           onProgress: (sent) {

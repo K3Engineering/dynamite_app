@@ -48,6 +48,8 @@ void main() {
   /// time, where a queued command's closure (created in a dead fake zone) never
   /// completes — wedging the queue for every later test.
   group('BleLinkManager', () {
+    late BleLinkMaintenance maintenance;
+
     /// The fixture rig's slot keys with cap replaced — the complete set a
     /// save submits (writeSlots owns every lc key; a partial map would
     /// delete the others).
@@ -69,28 +71,41 @@ void main() {
     /// [BleLinkManager.onAdcData] directly). [onDeviceFlash] defaults to a
     /// no-op; tests that inspect the delivered flash pass their own.
     (BleLinkManager, List<AppEvent>) wire({
-      void Function(LinkBackend backend, DeviceFlash flash)? onDeviceFlash,
+      void Function(
+        String deviceId,
+        String deviceName,
+        LinkBackend backend,
+        DeviceFlash flash,
+      )?
+      onDeviceFlash,
       void Function(Uint8List data)? onAdcData,
       void Function(int sampleRateHz)? onSampleRate,
       bool? isWeb,
       DateTime Function()? now,
-      bool Function()? isRecording,
     }) {
       final events = AppEvents();
       final seen = <AppEvent>[];
       final sub = events.stream.listen(seen.add);
       addTearDown(() => unawaited(sub.cancel()));
-      final link = BleLinkManager(
+      final access = BleLinkManager.create(
         events: events,
         demo: DemoDevice(),
-        onDeviceFlash: onDeviceFlash ?? (_, _) {},
+        onDeviceFlash: onDeviceFlash ?? (_, _, _, _) {},
         onAdcData: onAdcData ?? (_) {},
         onSampleRate: onSampleRate ?? (_) {},
         isWeb: isWeb ?? kIsWeb,
         now: now,
-        isRecording: isRecording,
       );
-      return (link, seen);
+      maintenance = access.maintenance;
+      return (access.link, seen);
+    }
+
+    Future<void> toggleScan(BleLinkManager link) async {
+      if (link.isScanning) {
+        await link.stopScan();
+      } else {
+        await maintenance.startScan();
+      }
     }
 
     /// In-scope link teardown: disconnect (cancelling the mock's timers) and
@@ -395,7 +410,10 @@ void main() {
         expect(link.linkState, BtLinkState.connected);
 
         var bodyCalls = 0;
-        expect(() => link.runOta((_) async => bodyCalls++), throwsStateError);
+        expect(
+          () => maintenance.runOta((_) async => bodyCalls++),
+          throwsStateError,
+        );
         expect(bodyCalls, 0);
         expect(MockBlePlatform.instance.otaControlSubscriptionLog, isEmpty);
 
@@ -438,7 +456,7 @@ void main() {
         final staleBackend = link.backend!;
         final errors = <Object>[];
         unawaited(
-          link
+          maintenance
               .runOta((_) => firstGate.future)
               .then((_) {}, onError: errors.add),
         );
@@ -966,87 +984,21 @@ void main() {
       });
     });
 
-    test('recording refuses scans and feed-pausing operations', () {
-      fakeAsync((async) {
-        var recording = true;
-        final (link, _) = wire(isRecording: () => recording);
-        settleStartup(async);
-
-        final errors = <Object>[];
-        unawaited(link.toggleScan().then<void>((_) {}, onError: errors.add));
-        async.flushMicrotasks();
-        expect(errors.single, isA<StateError>());
-        expect(link.isScanning, isFalse);
-        expect(link.canStartScan, isTrue);
-
-        recording = false;
-        unawaited(link.connectToDevice(deviceId));
-        async.elapse(const Duration(seconds: 4));
-        expect(link.isStreaming, isTrue);
-
-        recording = true;
-        MockBlePlatform.instance.gattOpLog.clear();
-        expect(() => link.runOta((_) async {}), throwsStateError);
-        errors.clear();
-        unawaited(
-          link.setDeviceName('Rig 7').then<void>((_) {}, onError: errors.add),
-        );
-        async.flushMicrotasks();
-        expect(errors.single, isA<StateError>());
-        expect(link.isStreaming, isTrue);
-        expect(MockBlePlatform.instance.gattOpLog, isEmpty);
-        expect(link.canStartScan, isTrue);
-        errors.clear();
-        unawaited(link.toggleScan().then<void>((_) {}, onError: errors.add));
-        async.flushMicrotasks();
-        expect(errors.single, isA<StateError>());
-        expect(link.isStreaming, isTrue);
-        expect(MockBlePlatform.instance.disconnectCalls, isEmpty);
-
-        recording = false;
-        teardownLink(async, link);
-      });
-    });
-
-    test('recording refuses a demo device name write', () {
-      fakeAsync((async) {
-        var recording = false;
-        final (link, _) = wire(isRecording: () => recording);
-        unawaited(link.connectToDemoDevice());
-        async.flushMicrotasks();
-        expect(link.isStreaming, isTrue);
-        recording = true;
-
-        final errors = <Object>[];
-        unawaited(
-          link.setDeviceName('Renamed').then<void>((_) {}, onError: errors.add),
-        );
-        async.flushMicrotasks();
-
-        expect(errors.single, isA<StateError>());
-        expect(link.connectedStoredDeviceName, isNull);
-        expect(link.isStreaming, isTrue);
-
-        recording = false;
-        teardownLink(async, link);
-      });
-    });
-
     test('starting a scan mid-connect does not clear the device list', () {
       fakeAsync((async) {
         final (link, _) = wire();
         // Let the startup availability query resolve (hwDelay 200 ms).
         async.elapse(const Duration(milliseconds: 300));
 
-        unawaited(link.toggleScan());
+        unawaited(toggleScan(link));
         async.elapse(const Duration(seconds: 3));
         expect(link.devices, isNotEmpty);
-        unawaited(link.toggleScan()); // stop scanning
+        unawaited(toggleScan(link)); // stop scanning
         async.elapse(const Duration(milliseconds: 100));
 
         unawaited(link.connectToDevice(deviceId));
         // Mid-transition: _startScan must bail BEFORE clearing the list.
-        unawaited(link.toggleScan());
+        unawaited(toggleScan(link));
         async.elapse(const Duration(milliseconds: 100));
         expect(link.devices, isNotEmpty);
         expect(link.isScanning, isFalse);
@@ -1065,12 +1017,12 @@ void main() {
           if (link.isScanning) observedScanning = true;
         });
 
-        unawaited(link.toggleScan());
+        unawaited(toggleScan(link));
         async.flushMicrotasks();
         expect(observedScanning, isTrue);
         expect(link.isScanning, isTrue);
 
-        unawaited(link.toggleScan());
+        unawaited(toggleScan(link));
         async.flushMicrotasks();
       });
     });
@@ -1084,10 +1036,10 @@ void main() {
           async.elapse(const Duration(milliseconds: 300));
 
           // Discover a device with a first scan, then stop.
-          unawaited(link.toggleScan());
+          unawaited(toggleScan(link));
           async.elapse(const Duration(seconds: 3));
           expect(link.devices, isNotEmpty);
-          unawaited(link.toggleScan());
+          unawaited(toggleScan(link));
           async.elapse(const Duration(milliseconds: 100));
           final discovered = link.devices.map((d) => d.deviceId).toList();
 
@@ -1097,7 +1049,7 @@ void main() {
           MockBlePlatform.instance.failScan = true;
           Object? caught;
           unawaited(
-            link.toggleScan().catchError((Object e) {
+            toggleScan(link).catchError((Object e) {
               caught = e;
             }),
           );
@@ -1116,14 +1068,14 @@ void main() {
         settleStartup(async);
         expect(link.bluetoothState, AvailabilityState.poweredOff);
 
-        unawaited(link.toggleScan());
+        unawaited(toggleScan(link));
         async.elapse(const Duration(seconds: 1));
 
         expect(MockBlePlatform.instance.requestPermissionsCalls, 1);
         expect(link.bluetoothState, AvailabilityState.poweredOn);
         expect(link.isScanning, isTrue);
 
-        unawaited(link.toggleScan()); // stop scanning
+        unawaited(toggleScan(link)); // stop scanning
         async.elapse(const Duration(milliseconds: 100));
       });
     });
@@ -1135,7 +1087,7 @@ void main() {
         final (link, _) = wire();
         settleStartup(async);
 
-        unawaited(link.toggleScan());
+        unawaited(toggleScan(link));
         async.elapse(const Duration(seconds: 1));
 
         expect(MockBlePlatform.instance.requestPermissionsCalls, 1);
@@ -1205,7 +1157,7 @@ void main() {
         mock.seedKvs(kvsFromDoc(''));
         KvsSnapshot? servedSnapshot;
         final (link, seen) = wire(
-          onDeviceFlash: (_, flash) => servedSnapshot = flash.kvs,
+          onDeviceFlash: (_, _, _, flash) => servedSnapshot = flash.kvs,
         );
 
         unawaited(link.connectToDevice(deviceId));
@@ -1230,7 +1182,7 @@ void main() {
         );
         DeviceFlash? delivered;
         final (link, seen) = wire(
-          onDeviceFlash: (_, flash) => delivered = flash,
+          onDeviceFlash: (_, _, _, flash) => delivered = flash,
         );
 
         unawaited(link.connectToDevice(deviceId));
@@ -1331,7 +1283,7 @@ void main() {
               .then((_) {}, onError: (Object e) => writeError = e),
         );
         unawaited(
-          link
+          maintenance
               .setDeviceName('Rig 7')
               .then((_) {}, onError: (Object e) => nameError = e),
         );
@@ -1424,7 +1376,7 @@ void main() {
         final releaseBody = Completer<void>();
         final errors = <Object>[];
         unawaited(
-          link
+          maintenance
               .runOta((_) async {
                 bodyStarted.complete();
                 await releaseBody.future;
@@ -1474,7 +1426,7 @@ void main() {
         final releaseBody = Completer<void>();
         final errors = <Object>[];
         unawaited(
-          link
+          maintenance
               .runOta((_) async {
                 await releaseBody.future;
                 throw StateError('finish paused operation');
@@ -1510,7 +1462,7 @@ void main() {
 
         MockBlePlatform.instance.kvsDropCommands = true;
         bool? saved;
-        unawaited(link.setDeviceName('Rig 7').then((ok) => saved = ok));
+        unawaited(maintenance.setDeviceName('Rig 7').then((ok) => saved = ok));
         async.elapse(const Duration(seconds: 4));
 
         expect(saved, isFalse);
@@ -1531,7 +1483,7 @@ void main() {
         MockBlePlatform.instance.kvsDropCommands = true;
         MockBlePlatform.instance.hangDisconnect = true;
         bool? saved;
-        unawaited(link.setDeviceName('Rig 7').then((ok) => saved = ok));
+        unawaited(maintenance.setDeviceName('Rig 7').then((ok) => saved = ok));
         async.elapse(const Duration(seconds: 4));
 
         expect(saved, isFalse);
@@ -1559,7 +1511,7 @@ void main() {
         Object? error;
         // 600 B: two full 244-byte chunks plus a 112-byte tail.
         unawaited(
-          link
+          maintenance
               .runOta((client) => client.flash(image: Uint8List(600)))
               .then((_) {}, onError: (Object e) => error = e),
         );
@@ -1598,7 +1550,7 @@ void main() {
 
           Object? error;
           unawaited(
-            link
+            maintenance
                 .runOta((client) => client.flash(image: Uint8List(600)))
                 .then((_) {}, onError: (Object e) => error = e),
           );
@@ -1637,7 +1589,7 @@ void main() {
         var succeeded = false;
         Object? error;
         unawaited(
-          link
+          maintenance
               .runOta((client) => client.flash(image: Uint8List(600)))
               .then((_) => succeeded = true, onError: (Object e) => error = e),
         );
@@ -1666,8 +1618,8 @@ void main() {
           unawaited(future.then((_) {}, onError: errors.add));
         }
 
-        track(link.runOta((_) => firstGate.future));
-        track(link.runOta((_) => secondGate.future));
+        track(maintenance.runOta((_) => firstGate.future));
+        track(maintenance.runOta((_) => secondGate.future));
         async.elapse(const Duration(seconds: 1));
         expect(MockBlePlatform.instance.otaControlSubscriptionLog, [
           BleInputProperty.notification,
@@ -1708,12 +1660,12 @@ void main() {
         Object? secondError;
         var secondBodyCalls = 0;
         unawaited(
-          link
+          maintenance
               .runOta((client) => client.flash(image: Uint8List(600)))
               .then((_) {}, onError: (Object e) => firstError = e),
         );
         unawaited(
-          link
+          maintenance
               .runOta((client) {
                 secondBodyCalls++;
                 return client.flash(image: Uint8List(600));
@@ -1756,7 +1708,7 @@ void main() {
         MockBlePlatform.instance.gattOpLog.clear();
         Object? error;
         unawaited(
-          link
+          maintenance
               .runOta((client) => client.flash(image: Uint8List(600)))
               .then((_) {}, onError: (Object e) => error = e),
         );
@@ -1778,7 +1730,9 @@ void main() {
     test('demo device serves the fixture calibration document', () {
       fakeAsync((async) {
         DeviceFlash? served;
-        final (link, seen) = wire(onDeviceFlash: (_, flash) => served = flash);
+        final (link, seen) = wire(
+          onDeviceFlash: (_, _, _, flash) => served = flash,
+        );
         settleStartup(async);
 
         unawaited(link.connectToDemoDevice());
@@ -1898,7 +1852,7 @@ void main() {
         async.elapse(const Duration(seconds: 4));
         expect(link.isStreaming, isTrue);
 
-        unawaited(link.toggleScan());
+        unawaited(toggleScan(link));
         async.elapse(const Duration(milliseconds: 300));
         expect(link.linkState, BtLinkState.connecting);
         expect(link.reconnectPendingFor(deviceId), isFalse);
@@ -1919,7 +1873,9 @@ void main() {
       () {
         fakeAsync((async) {
           var deliveries = 0;
-          final (link, seen) = wire(onDeviceFlash: (_, _) => deliveries++);
+          final (link, seen) = wire(
+            onDeviceFlash: (_, _, _, _) => deliveries++,
+          );
           unawaited(link.connectToDevice(deviceId));
           async.elapse(const Duration(milliseconds: 1500));
           expect(link.linkState, BtLinkState.connected);
@@ -1972,7 +1928,9 @@ void main() {
 
           MockBlePlatform.instance.failFeedUnsubscribe = true;
           bool? saved;
-          unawaited(link.setDeviceName('Rig 7').then((ok) => saved = ok));
+          unawaited(
+            maintenance.setDeviceName('Rig 7').then((ok) => saved = ok),
+          );
           async.elapse(const Duration(seconds: 4));
 
           expect(saved, isFalse);
@@ -2043,7 +2001,7 @@ void main() {
         expect(link.reconnectPendingFor(deviceId), isFalse);
 
         mock.failConnect = false;
-        unawaited(link.toggleScan());
+        unawaited(toggleScan(link));
         async.elapse(const Duration(seconds: 4));
 
         expect(link.isStreaming, isTrue);
@@ -2079,7 +2037,7 @@ void main() {
 
         // Unlike a live-link close, a fresh pick must not clear the cancelled
         // connect's reservation. The picker also starts no native scan session.
-        unawaited(link.toggleScan());
+        unawaited(toggleScan(link));
         async.elapse(const Duration(milliseconds: 300));
         expect(link.reconnectPendingFor(deviceId), isTrue);
         expect(link.linkState, BtLinkState.idle);
@@ -2160,17 +2118,20 @@ void main() {
     const deviceId = '2';
 
     final mock = MockBlePlatform.instance;
+    late BleLinkMaintenance maintenance;
 
     (BleLinkManager, VoidCallback) wire({required FakeAsync async}) {
       UniversalBle.setInstance(MockBlePlatform.instance);
       MockBlePlatform.instance.resetKnobs();
-      final link = BleLinkManager(
+      final access = BleLinkManager.create(
         events: AppEvents(),
         demo: DemoDevice(),
-        onDeviceFlash: (_, _) {},
+        onDeviceFlash: (_, _, _, _) {},
         onAdcData: (_) {},
         onSampleRate: (_) {},
       );
+      maintenance = access.maintenance;
+      final link = access.link;
       return (
         link,
         () {
@@ -2187,7 +2148,7 @@ void main() {
     Object? setName(BleLinkManager link, String name, FakeAsync async) {
       Object? result;
       unawaited(
-        link
+        maintenance
             .setDeviceName(name)
             .then((ok) => result = ok, onError: (Object e) => result = e),
       );
@@ -2306,7 +2267,7 @@ void main() {
         async.elapse(const Duration(milliseconds: 100));
 
         bool? result;
-        unawaited(link.setDeviceName('Stale').then((ok) => result = ok));
+        unawaited(maintenance.setDeviceName('Stale').then((ok) => result = ok));
         unawaited(link.disconnectSelectedDevice());
         async.flushMicrotasks();
 
@@ -2325,7 +2286,7 @@ void main() {
         mock.kvsDropCommands = true;
         Object? result;
         unawaited(
-          link
+          maintenance
               .setDeviceName('Stale')
               .then((ok) => result = ok, onError: (Object e) => result = e),
         );
@@ -2370,25 +2331,15 @@ void main() {
       final events = AppEvents();
       final hub = DataHub();
       final decoder = AdcPacketDecoder(hub);
-      late final BleLinkManager link;
-      final rig = RigState(
-        connectedDeviceName: () => link.connectedDeviceName,
-        prefs: prefs,
+      final rigAccess = RigState.create(prefs: prefs, events: events);
+      final rig = rigAccess.state;
+      final linkAccess = BleLinkManager.create(
         events: events,
-      );
-      link = BleLinkManager(
-        events: events,
-        onDeviceFlash: (backend, flash) {
-          rig.onFlashRead(
-            link.connectedDeviceId,
-            link.connectedDeviceName,
-            flash,
-            backend,
-          );
-        },
+        onDeviceFlash: rigAccess.linkEvents.onFlashRead,
         onAdcData: decoder.onDataPacket,
         onSampleRate: hub.setSampleRate,
       );
+      final link = linkAccess.link;
       void syncRigToHub() {
         hub.updateLoadCells(rig.channelCells);
         hub.updateBoardCalibration(rig.boardCalibration);
@@ -2400,7 +2351,7 @@ void main() {
         linkChanges: link,
         streamingNow: () => link.isStreaming,
         linkUpNow: () => link.isLinkUp,
-        onLinkDropped: rig.onLinkDropped,
+        onLinkDropped: rigAccess.linkEvents.onLinkDropped,
       );
 
       return (

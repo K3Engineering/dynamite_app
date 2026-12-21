@@ -725,12 +725,13 @@ void main() {
       final events = AppEvents();
       final hub = DataHub();
       final decoder = AdcPacketDecoder(hub);
-      final link = BleLinkManager(
+      final link = BleLinkManager.create(
         events: events,
-        onDeviceFlash: (_, flash) => hub.updateBoardCalibration(flash.board),
+        onDeviceFlash: (_, _, _, flash) =>
+            hub.updateBoardCalibration(flash.board),
         onAdcData: decoder.onDataPacket,
         onSampleRate: (_) {},
-      );
+      ).link;
 
       return (
         hub,

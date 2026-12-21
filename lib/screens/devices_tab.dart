@@ -7,8 +7,8 @@ import 'package:universal_ble/universal_ble.dart';
 import '../models/bt_scan.dart';
 import '../services/ble_link_manager.dart';
 import '../services/demo_device.dart';
+import '../services/device_session_gate.dart';
 import '../services/feed_health_tracker.dart';
-import '../services/recording_controller.dart';
 import '../services/rig_state.dart';
 import '../utils/format.dart';
 import '../widgets/bt_icon.dart';
@@ -46,9 +46,8 @@ class _DevicesTabState extends State<DevicesTab> {
   @override
   Widget build(BuildContext context) {
     final bt = context.watch<BleLinkManager>();
-    final recording = context.select<RecordingController, bool>(
-      (r) => r.sessionInProgress,
-    );
+    final gate = context.watch<DeviceSessionGate>();
+    final recording = gate.recording;
     final scheme = Theme.of(context).colorScheme;
 
     // The top indicator reflects adapter/scan state only; link state lives on
@@ -252,7 +251,7 @@ class _DevicesTabState extends State<DevicesTab> {
                 const SizedBox(height: 16),
                 RigSlotsSection(
                   rig: context.read<RigState>(),
-                  recording: recording,
+                  editor: gate.rigEditor,
                 ),
               ],
             ],
@@ -464,7 +463,15 @@ Future<void> _connectWithFeedback(
 /// picker dismissals are already swallowed by the manager.
 Future<void> _scanWithFeedback(BuildContext context, BleLinkManager bt) async {
   try {
-    await bt.toggleScan();
+    if (bt.isScanning) {
+      await bt.stopScan();
+    } else {
+      final maintenance = context.read<DeviceSessionGate>().maintenance;
+      if (maintenance == null) {
+        throw StateError('Scan is unavailable while recording');
+      }
+      await maintenance.startScan();
+    }
   } catch (e) {
     debugPrint('Scan toggle failed: $e');
     if (context.mounted) {

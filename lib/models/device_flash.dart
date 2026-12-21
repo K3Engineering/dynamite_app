@@ -148,7 +148,7 @@ class DeviceFlash {
   final KvsSnapshot kvs;
 
   /// The ADC's GAIN-register readback at read time. Retained so a re-read
-  /// mid-link ([RigState.revertUserCalibration]) re-parses against the same
+  /// mid-link (`RigMutator.revertUserCalibration`) re-parses against the same
   /// gains without reaching back into the link manager.
   final List<double> pgaGains;
 
