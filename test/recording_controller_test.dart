@@ -15,7 +15,6 @@ import 'package:dynamite_app/models/device_profile.dart';
 import 'package:dynamite_app/services/app_events.dart';
 import 'package:dynamite_app/services/csv_export.dart';
 import 'package:dynamite_app/services/data_hub.dart';
-import 'package:dynamite_app/services/data_hub_recording_source.dart';
 import 'package:dynamite_app/services/device_operation_tracker.dart';
 import 'package:dynamite_app/services/session_files_io.dart';
 import 'package:dynamite_app/services/recording_controller.dart';
@@ -46,11 +45,15 @@ void main() {
   );
 
   late Directory tmp;
+  late SessionAccess access;
   late SessionStore store;
+  late SessionRecorder recorder;
 
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('recording_test');
-    store = SessionStore.over(IoSessionFilesBackend('${tmp.path}/sessions'));
+    access = SessionStore.over(IoSessionFilesBackend('${tmp.path}/sessions'));
+    store = access.store;
+    recorder = access.recorder;
   });
   tearDown(() {
     tmp.deleteSync(recursive: true);
@@ -64,8 +67,8 @@ void main() {
     final decoder = AdcPacketDecoder(hub);
     final streaming = ValueNotifier<bool>(true);
     final recording = RecordingController(
-      dataSource: DataHubRecordingSource(hub),
-      store: store,
+      dataSource: hub,
+      store: recorder,
       deviceOperations: DeviceOperationTracker(),
       streamingChanges: streaming,
       streamingNow: () => streaming.value,
@@ -249,8 +252,8 @@ void main() {
     final streaming = ValueNotifier<bool>(true);
     final deviceOperations = DeviceOperationTracker();
     final recording = RecordingController(
-      dataSource: DataHubRecordingSource(hub),
-      store: store,
+      dataSource: hub,
+      store: recorder,
       deviceOperations: deviceOperations,
       streamingChanges: streaming,
       streamingNow: () => streaming.value,
@@ -318,7 +321,9 @@ void main() {
     final held = _HoldCloseBackend(
       IoSessionFilesBackend('${tmp.path}/sessions'),
     );
-    store = SessionStore.over(held);
+    access = SessionStore.over(held);
+    store = access.store;
+    recorder = access.recorder;
     final (recording, hub, _) = wire();
 
     expect(start(recording), isA<StartSessionOk>());
@@ -343,7 +348,9 @@ void main() {
     final held = _HoldCloseBackend(
       IoSessionFilesBackend('${tmp.path}/sessions'),
     );
-    store = SessionStore.over(held);
+    access = SessionStore.over(held);
+    store = access.store;
+    recorder = access.recorder;
     final (recording, hub, _) = wire();
 
     expect(start(recording), isA<StartSessionOk>());
@@ -383,7 +390,9 @@ void main() {
       // unawaited auto-stop paths, so it must never throw itself.
       final blocker = File('${tmp.path}/sessions');
       await blocker.create();
-      store = SessionStore.over(IoSessionFilesBackend(blocker.path));
+      access = SessionStore.over(IoSessionFilesBackend(blocker.path));
+      store = access.store;
+      recorder = access.recorder;
 
       final (recording, hub, _) = wire();
 
@@ -402,16 +411,19 @@ void main() {
       // Real backend, but every post-create append throws: the writer latches
       // the failure, and its error callback must auto-stop the recording
       // without waiting for another batch.
-      store = SessionStore.over(
-        _FailAppendBackend(IoSessionFilesBackend('${tmp.path}/sessions')),
+      final failingBackend = _FailAppendBackend(
+        IoSessionFilesBackend('${tmp.path}/sessions'),
       );
+      access = SessionStore.over(failingBackend);
+      store = access.store;
+      recorder = access.recorder;
       final events = AppEvents();
       final hub = DataHub();
       final decoder = AdcPacketDecoder(hub);
       final streaming = ValueNotifier<bool>(true);
       final recording = RecordingController(
-        dataSource: DataHubRecordingSource(hub),
-        store: store,
+        dataSource: hub,
+        store: recorder,
         deviceOperations: DeviceOperationTracker(),
         streamingChanges: streaming,
         streamingNow: () => streaming.value,

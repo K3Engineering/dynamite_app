@@ -24,7 +24,7 @@ class FeedHealthTracker {
     required bool Function() streamingNow,
   }) {
     _source.addEventListener(_onHubEvent);
-    _source.pauseChanges.addListener(_onPauseEdge);
+    _source.addListener(_onPauseEdge);
     _watcher = EdgeWatcher<bool>(
       sources: [streamingChanges],
       now: streamingNow,
@@ -71,18 +71,17 @@ class FeedHealthTracker {
   /// eager tick would flash "Stream stopped"; the first resumed batch
   /// reclassifies instead (see [_onHubEvent]).
   void _onPauseEdge() {
-    if (_timer != null && _source.snapshot().paused) _tick();
+    if (_timer != null && _source.paused) _tick();
   }
 
   void _tick() {
-    final data = _source.snapshot();
     final next = deriveFeedHealth(
       streaming: true,
-      totalSamples: data.totalSamples,
-      lastDataAt: data.lastDataAt,
-      lastMalformedPacketAt: data.lastMalformedPacketAt,
-      streamStartedAt: data.streamStartedAt,
-      paused: data.paused,
+      totalSamples: _source.totalSamples,
+      lastDataAt: _source.lastDataAt,
+      lastMalformedPacketAt: _source.lastMalformedPacketAt,
+      streamStartedAt: _source.streamStartedAt,
+      paused: _source.paused,
     );
     if (next != health.value) health.value = next;
   }
@@ -95,7 +94,7 @@ class FeedHealthTracker {
     _timer = null;
     _watcher.dispose();
     _source.removeEventListener(_onHubEvent);
-    _source.pauseChanges.removeListener(_onPauseEdge);
+    _source.removeListener(_onPauseEdge);
     health.dispose();
   }
 }

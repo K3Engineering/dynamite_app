@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../utils/edge_watcher.dart';
-import 'app_settings.dart';
 
 /// Keep-awake policy: the screen stays on while a device stream is live and
 /// the user's setting is on. Constructed once in main; listens through the
@@ -13,7 +12,10 @@ import 'app_settings.dart';
 /// concrete type.
 class WakelockPolicy {
   new({
-    required AppSettings settings,
+    /// Notifies when the user's screen-keep-awake setting may have changed;
+    /// polled via [enabledNow] (main wires [AppSettings] in).
+    required Listenable enabledChanges,
+    required bool Function() enabledNow,
 
     /// Notifies when the stream's liveness may have changed; polled via
     /// [streamingNow]. main wires the link manager in.
@@ -27,10 +29,8 @@ class WakelockPolicy {
     bool Function()? holdNow,
   }) {
     _watcher = EdgeWatcher<bool>(
-      sources: [settings, streamingChanges, ?holdChanges],
-      now: () =>
-          (settings.wakelockEnabled && streamingNow()) ||
-          (holdNow?.call() ?? false),
+      sources: [enabledChanges, streamingChanges, ?holdChanges],
+      now: () => (enabledNow() && streamingNow()) || (holdNow?.call() ?? false),
       // Seeded at the platform's boot state (no lock held): otherwise the
       // first check "disables" an already-idle lock, which on web
       // downloads the plugin's no_sleep.js for nothing.

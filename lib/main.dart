@@ -13,14 +13,11 @@ import 'services/adc_packet_decoder.dart';
 import 'services/app_events.dart';
 import 'services/ble_link_manager.dart';
 import 'services/data_hub.dart';
-import 'services/data_hub_feed_health_source.dart';
-import 'services/data_hub_recording_source.dart';
 import 'services/demo_device.dart';
 import 'services/device_operation_tracker.dart';
 import 'services/device_session_gate.dart';
 import 'services/feed_health_tracker.dart';
 import 'services/firmware_catalog.dart';
-import 'services/firmware_link.dart';
 import 'services/firmware_update_service.dart';
 // Debug-only hot-restart hook: web BLE listeners and timers survive a hot
 // restart, so each generation registers a cleanup the next one runs first.
@@ -53,7 +50,8 @@ void main() async {
   // Session storage installs lazily: an interrupted-on-crash recording just
   // lists as such (no recovery pass), and a store that can't open fails loudly
   // at the first op that touches it.
-  final sessionStore = SessionStore(createDefaultSessionFilesBackend());
+  final sessionAccess = SessionStore.create(createDefaultSessionFilesBackend());
+  final sessionStore = sessionAccess.store;
   // Prefs are resolved here and injected into their owners, so their loads
   // are synchronous constructor work and can never race a user edit.
   // Overlapped: on web the package info is an uncacheable version.json
@@ -81,13 +79,13 @@ void main() async {
   );
   final linkManager = linkAccess.link;
   final feedHealth = FeedHealthTracker(
-    source: DataHubFeedHealthSource(dataHub),
+    source: dataHub,
     streamingChanges: linkManager,
     streamingNow: () => linkManager.isStreaming,
   );
   final recording = RecordingController(
-    dataSource: DataHubRecordingSource(dataHub),
-    store: sessionStore,
+    dataSource: dataHub,
+    store: sessionAccess.recorder,
     deviceOperations: deviceOperations,
     streamingChanges: linkManager,
     streamingNow: () => linkManager.isStreaming,
@@ -122,19 +120,15 @@ void main() async {
   // Release checks + once-per-link update banner; holds the flash wake lock.
   final firmwareUpdates = FirmwareUpdateService(
     prefs: prefs,
-    link: FirmwareLink(
-      changes: linkManager,
-      connectedDeviceId: () => linkManager.connectedDeviceId,
-      connectedDeviceInfo: () => linkManager.connectedDeviceInfo,
-      linkIsSimulated: () => linkManager.linkIsSimulated,
-    ),
+    link: linkManager,
     events: appEvents,
     catalog: GithubReleaseCatalog(),
   );
   // Keep the screen awake while streaming (setting-gated) and during an OTA
   // flash. Nothing reads this; construction is the wiring.
   WakelockPolicy(
-    settings: appSettings,
+    enabledChanges: appSettings,
+    enabledNow: () => appSettings.wakelockEnabled,
     streamingChanges: linkManager,
     streamingNow: () => linkManager.isStreaming,
     holdChanges: firmwareUpdates.flashInProgress,

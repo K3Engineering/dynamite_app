@@ -113,7 +113,7 @@ final class _Stopping extends _RecordingLifecycle {
 ///
 /// Dependencies are injected ports: [RecordingDataSource] for the data plane,
 /// [streamingChanges]/[streamingNow] for liveness, metadata and
-/// packet-boundary snapshots, and [SessionStore] for persistence.
+/// packet-boundary snapshots, and [SessionRecorder] for persistence.
 /// Link-transition resets live in `StreamResetCoordinator`.
 ///
 /// Failures are reported by audience: [startSession] returns its outcome for a
@@ -147,7 +147,7 @@ class RecordingController extends ChangeNotifier {
   }
 
   final RecordingDataSource _dataSource;
-  final SessionStore _store;
+  final SessionRecorder _store;
   final DeviceOperationTracker _deviceOperations;
   final Listenable _streamingChanges;
   final bool Function() _streamingNow;
@@ -194,14 +194,13 @@ class RecordingController extends ChangeNotifier {
     if (_lifecycle is! _Idle || _deviceOperations.busy) {
       return const StartSessionBusy();
     }
-    final data = _dataSource.startSnapshot();
-    if (data.taring) return const StartSessionTareInProgress();
+    if (_dataSource.taring) return const StartSessionTareInProgress();
     if (deriveFeedHealth(
           streaming: _streamingNow(),
-          totalSamples: data.totalSamples,
-          lastDataAt: data.lastDataAt,
-          lastMalformedPacketAt: data.lastMalformedPacketAt,
-          streamStartedAt: data.streamStartedAt,
+          totalSamples: _dataSource.totalSamples,
+          lastDataAt: _dataSource.lastDataAt,
+          lastMalformedPacketAt: _dataSource.lastMalformedPacketAt,
+          streamStartedAt: _dataSource.streamStartedAt,
         )?.noDataFlowing ??
         false) {
       return const StartSessionNoData();
@@ -214,11 +213,14 @@ class RecordingController extends ChangeNotifier {
     // The journal header is snapshotted here, at recording start.
     final header = (
       name: sessionName,
-      sampleRate: data.sampleRateHz,
+      sampleRate: _dataSource.sampleRateHz,
       channelCount: kAdcChannelCount,
       channelLabels: List.of(channelLabels),
-      tares: List.of(data.tares),
-      calibration: data.calibration,
+      tares: List.of(_dataSource.tare),
+      calibration: [
+        for (int ch = 0; ch < kAdcChannelCount; ch++)
+          _dataSource.calibrationFor(ch),
+      ],
       visibleChannels: List.of(visibleChannels),
       displayUnit: displayUnit,
       deviceInfo: Map.of(_deviceMetadataSnapshot()),

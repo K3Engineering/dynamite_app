@@ -162,7 +162,7 @@ class FirmwareUpdateService extends ChangeNotifier {
     this.pickLocalImage = pickFirmwareImage,
   }) {
     _channel = FirmwareChannel.fromName(_prefs.getString(_keyChannel));
-    _link.changes.addListener(_maybeAutoCheck);
+    _link.addListener(_maybeAutoCheck);
   }
 
   static const _keyChannel = 'firmware_channel';
@@ -192,7 +192,7 @@ class FirmwareUpdateService extends ChangeNotifier {
   FirmwareChannel get channel => _channel;
 
   /// The demo has neither a real revision nor an OTA service.
-  bool get firmwareUpdateSupported => !_link.linkIsSimulated();
+  bool get firmwareUpdateSupported => !_link.linkIsSimulated;
 
   /// The one piece of mutable check data; every transition is a single
   /// assignment (see [FirmwareCheckState]).
@@ -293,7 +293,7 @@ class FirmwareUpdateService extends ChangeNotifier {
 
         // runOta disconnects before returning, so the pending verdict cannot
         // read the id off the link afterwards.
-        final deviceId = _link.connectedDeviceId();
+        final deviceId = _link.connectedDeviceId;
         final image = prepared.image;
         _setFlashState(const Flashing(0));
         await maintenance.runOta(
@@ -332,16 +332,16 @@ class FirmwareUpdateService extends ChangeNotifier {
   /// check is running or without a link's DIS identity read. A demo link gets
   /// an explicit terminal state rather than a no-op that looks like checking.
   Future<void> checkForUpdates() async {
-    if (_link.linkIsSimulated()) {
+    if (_link.linkIsSimulated) {
       checkState = const CheckUnsupported();
       notifyListeners();
       return;
     }
     if (checkState is CheckRunning) return;
-    final info = _link.connectedDeviceInfo();
+    final info = _link.connectedDeviceInfo;
     if (info == null) return;
     // Snapshot link inputs; the worker must not re-read them after it suspends.
-    await _runCheck(info: info, deviceId: _link.connectedDeviceId());
+    await _runCheck(info: info, deviceId: _link.connectedDeviceId);
   }
 
   Future<void> _runCheck({
@@ -362,7 +362,7 @@ class FirmwareUpdateService extends ChangeNotifier {
     // The link can drop mid-fetch; one DeviceInfo per connection means
     // identity rejects a stale result before it can overwrite the
     // disconnect reset to [CheckNeverRan].
-    if (!identical(_link.connectedDeviceInfo(), info)) return;
+    if (!identical(_link.connectedDeviceInfo, info)) return;
 
     if (candidates != null) {
       final check = FirmwareCheck(
@@ -387,19 +387,19 @@ class FirmwareUpdateService extends ChangeNotifier {
   /// The background check: once per real GATT link, after the DIS identity
   /// read lands. Re-notifies of the same link are skipped.
   void _maybeAutoCheck() {
-    final deviceId = _link.connectedDeviceId();
+    final deviceId = _link.connectedDeviceId;
     if (deviceId.isEmpty) {
       _checkedForDevice = null;
       checkState = const CheckNeverRan();
       notifyListeners();
       return;
     }
-    if (_link.linkIsSimulated()) {
+    if (_link.linkIsSimulated) {
       checkState = const CheckUnsupported();
       notifyListeners();
       return;
     }
-    if (_link.connectedDeviceInfo() == null) return;
+    if (_link.connectedDeviceInfo == null) return;
     if (_checkedForDevice == deviceId) return;
     _checkedForDevice = deviceId;
     unawaited(checkForUpdates());
@@ -408,5 +408,12 @@ class FirmwareUpdateService extends ChangeNotifier {
   void _setFlashState(FirmwareFlashState state) {
     _flashState = state;
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _link.removeListener(_maybeAutoCheck);
+    _flashInProgress.dispose();
+    super.dispose();
   }
 }

@@ -14,23 +14,80 @@ import 'session_journal.dart';
 import 'session_preparation.dart';
 import 'session_store_backend.dart';
 
+/// The catalog read/edit surface and its separately held recording-lifecycle
+/// companion from [SessionStore.create].
+class SessionAccess {
+  const new({required this.store, required this.recorder});
+
+  final SessionStore store;
+  final SessionRecorder recorder;
+}
+
+/// Recording-lifecycle operations on the session store.
+///
+/// Kept separate from [SessionStore] (which is exposed to the widget tree via
+/// Provider) so screens can never open or finalize a recording-directory
+/// directly; only `RecordingController` receives this capability.
+class SessionRecorder {
+  // Private constructor cannot use the lint's `new` shorthand.
+  // ignore: unnecessary_type_name_in_constructor
+  SessionRecorder._(this._store);
+
+  final SessionStore _store;
+
+  LiveSessionWriter startSession(
+    SessionHeader header, {
+    required int sourceRingCapacity,
+    required void Function(Object error) onWriteError,
+  }) => _store._startSession(
+    header,
+    sourceRingCapacity: sourceRingCapacity,
+    onWriteError: onWriteError,
+  );
+
+  Future<void> finalizeSession({required LiveSessionWriter writer}) =>
+      _store._finalizeSession(writer: writer);
+
+  /// Open a new session directory for its first packet.
+  /// Exposed for the store's crash/interrupt tests.
+  @visibleForTesting
+  Future<SessionDataSink> createDataSink({
+    required SessionMeta meta,
+    required Uint8List firstData,
+  }) => _store._createDataSink(meta: meta, firstData: firstData);
+
+  @visibleForTesting
+  Future<void> touchFinal(String id) => _store._touchFinal(id);
+
+  @visibleForTesting
+  Future<void> abortSession(String id) => _store._abortSession(id);
+}
+
 /// The per-session file store: the catalog cache and serialized operation
 /// queue over [SessionFilesBackend] (which owns the file layout and damage
-/// model). Recording-side operations ([startSession], [finalizeSession],
-/// [createDataSink]) are RecordingController's.
+/// model). Recording-side operations are exposed only through
+/// [SessionRecorder].
 class SessionStore {
-  new(Future<SessionFilesBackend> backend) : _backend = backend;
+  // Private constructor cannot use the lint's `new` shorthand.
+  // ignore: unnecessary_type_name_in_constructor
+  SessionStore._(Future<SessionFilesBackend> backend) : _backend = backend;
+
+  /// Builds the store and its separately-held recording capability.
+  static SessionAccess create(Future<SessionFilesBackend> backend) {
+    final store = SessionStore._(backend);
+    return SessionAccess(store: store, recorder: SessionRecorder._(store));
+  }
 
   /// Wrap [backend] (a temp root in tests) instead of the platform default.
   @visibleForTesting
-  factory over(SessionFilesBackend backend) =>
-      SessionStore(Future.value(backend));
+  static SessionAccess over(SessionFilesBackend backend) =>
+      SessionStore.create(Future.value(backend));
 
   /// Wrap a backend future (a rejecting one exercises the construction-failure
   /// path).
   @visibleForTesting
-  factory overFuture(Future<SessionFilesBackend> backend) =>
-      SessionStore(backend);
+  static SessionAccess overFuture(Future<SessionFilesBackend> backend) =>
+      SessionStore.create(backend);
 
   final Future<SessionFilesBackend> _backend;
 
@@ -206,7 +263,7 @@ class SessionStore {
   /// Open a new session directory for its first packet: id, dir, journal, and
   /// first data append in one round trip. Called by the writer at its FIRST
   /// write only; a no-data recording leaves no artifact.
-  Future<SessionDataSink> createDataSink({
+  Future<SessionDataSink> _createDataSink({
     required SessionMeta meta,
     required Uint8List firstData,
   }) => _enqueue((files) async {
@@ -217,7 +274,7 @@ class SessionStore {
       metaBytes,
       firstData,
     );
-    // The store owns the dir until touchFinal/abortSession; while live it is
+    // The store owns the dir until _touchFinal/_abortSession; while live it is
     // invisible to listings, so no catalog load is forced.
     _liveBytes = metaBytes.length + firstData.length;
     _bumpBytes();
@@ -238,8 +295,8 @@ class SessionStore {
 
   /// Write the completion marker (the only write of it anywhere).
   /// finalizeSession calls this after its count check passed; anything else
-  /// gets [abortSession]. Catalog failure cannot veto the marker or cleanup.
-  Future<void> touchFinal(String id) => _enqueue((files) async {
+  /// gets [_abortSession]. Catalog failure cannot veto the marker or cleanup.
+  Future<void> _touchFinal(String id) => _enqueue((files) async {
     try {
       await files.touchFinal(id);
     } finally {
@@ -253,7 +310,7 @@ class SessionStore {
 
   /// The writer latched a failure: [id] gets no marker. Drops ownership even
   /// when the catalog is unavailable, then publishes the interrupted verdict.
-  Future<void> abortSession(String id) => _enqueue((files) async {
+  Future<void> _abortSession(String id) => _enqueue((files) async {
     _liveSessionId = null;
     _liveBytes = 0;
     await _refreshAfterRecording(files, id);
@@ -468,7 +525,7 @@ class SessionStore {
   /// snapshots everything, so this layer never imports the hub. The header's
   /// channel count must match the device's: the writer packs frames that
   /// wide, and the readback decodes with exactly the width in the journal.
-  LiveSessionWriter startSession(
+  LiveSessionWriter _startSession(
     SessionHeader header, {
     required int sourceRingCapacity,
     required void Function(Object error) onWriteError,
@@ -489,7 +546,7 @@ class SessionStore {
       sourceRingCapacity: sourceRingCapacity,
       onWriteError: onWriteError,
       sinkFactory: (meta, firstData) =>
-          createDataSink(meta: meta, firstData: firstData),
+          _createDataSink(meta: meta, firstData: firstData),
     );
   }
 
@@ -499,7 +556,7 @@ class SessionStore {
   /// failure; the caller surfaces it, and a failure leaves no marker (the
   /// session lists as interrupted). If no data ever reached storage, there is
   /// nothing to finalize.
-  Future<void> finalizeSession({required LiveSessionWriter writer}) async {
+  Future<void> _finalizeSession({required LiveSessionWriter writer}) async {
     // TODO(known-issue): dart:io file ops have no timeout — a wedged
     // flush() (an ailing disk) hangs finalize, and stopSession with it,
     // forever. Web is covered by SinkWorkerTransport's per-request timeout.
@@ -522,7 +579,7 @@ class SessionStore {
           );
         }
         if (error == null) {
-          await touchFinal(id);
+          await _touchFinal(id);
         }
       }
     } catch (e) {
@@ -531,7 +588,7 @@ class SessionStore {
     if (error != null) {
       if (run != null) {
         try {
-          await abortSession(run.sink.id);
+          await _abortSession(run.sink.id);
         } catch (_) {
           // Cleanup's catalog error must not replace the recording failure.
         }

@@ -80,11 +80,15 @@ void main() {
   const int channels = kAdcChannelCount;
 
   late Directory tmp;
+  late SessionAccess access;
   late SessionStore store;
+  late SessionRecorder recorder;
 
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('session_store_test');
-    store = SessionStore.over(IoSessionFilesBackend('${tmp.path}/sessions'));
+    access = SessionStore.over(IoSessionFilesBackend('${tmp.path}/sessions'));
+    store = access.store;
+    recorder = access.recorder;
   });
   tearDown(() {
     tmp.deleteSync(recursive: true);
@@ -103,7 +107,7 @@ void main() {
     if (hub.packetAnchor == null) {
       hub.notePacketCounter(0);
     }
-    return store.startSession(
+    return recorder.startSession(
       (
         name: name,
         sampleRate: hub.sampleRateHz,
@@ -371,7 +375,7 @@ void main() {
       expect((await catalog()).sessions, isEmpty);
 
       await writer.appendData(hub.snapshotRange(0, hub.totalSamples));
-      await store.finalizeSession(writer: writer);
+      await recorder.finalizeSession(writer: writer);
 
       final summary = (await catalog()).session(writer.sessionId!)!;
       expect(summary.sampleRate, 1000);
@@ -403,7 +407,7 @@ void main() {
         sourceRingCapacity: DataHub.maxDataSz,
         onWriteError: (_) {},
         sinkFactory: (meta, firstData) async {
-          final real = await store.createDataSink(
+          final real = await recorder.createDataSink(
             meta: meta,
             firstData: firstData,
           );
@@ -415,7 +419,7 @@ void main() {
       await dropping.appendData(hub.snapshotRange(perAppend, perAppend));
 
       await expectLater(
-        () => store.finalizeSession(writer: dropping),
+        () => recorder.finalizeSession(writer: dropping),
         throwsA(
           isA<StateError>().having(
             (e) => e.toString(),
@@ -446,7 +450,7 @@ void main() {
         sourceRingCapacity: DataHub.maxDataSz,
         onWriteError: (_) {},
         sinkFactory: (meta, firstData) async {
-          final real = await store.createDataSink(
+          final real = await recorder.createDataSink(
             meta: meta,
             firstData: firstData,
           );
@@ -462,7 +466,7 @@ void main() {
       await writer.appendData(hub.snapshotRange(0, perAppend));
       await writer.appendData(hub.snapshotRange(perAppend, perAppend));
 
-      await store.finalizeSession(writer: writer);
+      await recorder.finalizeSession(writer: writer);
 
       expect((await catalog()).sessions.single.interrupted, isFalse);
     });
@@ -482,7 +486,7 @@ void main() {
         sourceRingCapacity: DataHub.maxDataSz,
         onWriteError: (_) {},
         sinkFactory: (meta, firstData) async {
-          final real = await store.createDataSink(
+          final real = await recorder.createDataSink(
             meta: meta,
             firstData: firstData,
           );
@@ -504,7 +508,7 @@ void main() {
       // cannot vouch for the session, so it lists as interrupted with its
       // (fully written) bytes loading and exporting like a complete one.
       await expectLater(
-        () => store.finalizeSession(writer: writer),
+        () => recorder.finalizeSession(writer: writer),
         throwsA(same(closeBoom)),
       );
       final listed = await catalog();
@@ -518,7 +522,9 @@ void main() {
       final failing = _FaultBackend(
         IoSessionFilesBackend('${tmp.path}/sessions'),
       );
-      store = SessionStore.over(failing);
+      access = SessionStore.over(failing);
+      store = access.store;
+      recorder = access.recorder;
 
       final hub = DataHub();
       hub.notePacketCounter(0);
@@ -533,7 +539,7 @@ void main() {
 
       // The marker error propagates like every other finalize failure, ...
       await expectLater(
-        () => store.finalizeSession(writer: writer),
+        () => recorder.finalizeSession(writer: writer),
         throwsA(
           isA<StateError>().having(
             (e) => e.toString(),
@@ -560,7 +566,9 @@ void main() {
         final failing = _FaultBackend(
           IoSessionFilesBackend('${tmp.path}/sessions'),
         );
-        store = SessionStore.over(failing);
+        access = SessionStore.over(failing);
+        store = access.store;
+        recorder = access.recorder;
         final hub = DataHub();
         hub.notePacketCounter(0);
         final frame = Int32List(channels);
@@ -572,7 +580,7 @@ void main() {
 
         failing.failNextListings = 1;
         await expectLater(store.refreshCatalog(), throwsStateError);
-        await store.finalizeSession(writer: writer);
+        await recorder.finalizeSession(writer: writer);
 
         final listed = readyCatalog();
         expect(await failing.isFinalized(writer.sessionId!), isTrue);
@@ -585,7 +593,9 @@ void main() {
       final failing = _FaultBackend(
         IoSessionFilesBackend('${tmp.path}/sessions'),
       );
-      store = SessionStore.over(failing);
+      access = SessionStore.over(failing);
+      store = access.store;
+      recorder = access.recorder;
       final hub = DataHub();
       hub.notePacketCounter(0);
       final frame = Int32List(channels);
@@ -602,7 +612,7 @@ void main() {
         ..failListings = true;
 
       await expectLater(
-        () => store.finalizeSession(writer: writer),
+        () => recorder.finalizeSession(writer: writer),
         throwsA(
           isA<StateError>().having(
             (error) => error.message,
@@ -635,7 +645,7 @@ void main() {
       final writer = startFromHub(hub, name: 'ok');
       await writer.appendData(hub.snapshotRange(0, perAppend));
       await writer.appendData(hub.snapshotRange(perAppend, perAppend));
-      await store.finalizeSession(writer: writer);
+      await recorder.finalizeSession(writer: writer);
 
       final loaded = await store.loadSession(writer.sessionId!);
       expect(loaded.sampleCount, total);
@@ -675,7 +685,9 @@ void main() {
       // death would (so teardown can delete the temp root), and a fresh
       // store over the same root knows nothing of the in-flight recorder.
       await writer.closeSink();
-      store = SessionStore.over(IoSessionFilesBackend('${tmp.path}/sessions'));
+      access = SessionStore.over(IoSessionFilesBackend('${tmp.path}/sessions'));
+      store = access.store;
+      recorder = access.recorder;
 
       // No finalize ever ran, so no marker ever got written: the
       // recording lists as interrupted — permanently; nothing promotes it.
@@ -763,7 +775,7 @@ void main() {
 
         final writer = startFromHub(hub, name: 'cal');
         await writer.appendData(hub.snapshotRange(0, hub.totalSamples));
-        await store.finalizeSession(writer: writer);
+        await recorder.finalizeSession(writer: writer);
 
         final loaded = await store.loadSession(writer.sessionId!);
 
@@ -835,7 +847,7 @@ void main() {
       }
       final writer = startFromHub(hub, name: 'meta');
       await writer.appendData(hub.snapshotRange(0, hub.totalSamples));
-      await store.finalizeSession(writer: writer);
+      await recorder.finalizeSession(writer: writer);
 
       final loaded = await store.loadSession(writer.sessionId!);
       // The calibrated snapshot itself round-trips (channels carry the
@@ -852,7 +864,7 @@ void main() {
       // silently corrupt session on disk. This is a programming error at the
       // one call site, so it fails loudly in every build mode.
       expect(
-        () => store.startSession(
+        () => recorder.startSession(
           (
             name: 'bad width',
             sampleRate: 1000,
@@ -951,7 +963,7 @@ void main() {
       await seedSession(id, finalized: false);
       expect(readyCatalog().session(id), isNull);
 
-      await store.touchFinal(id);
+      await recorder.touchFinal(id);
 
       expect(readyCatalog().session(id), isNotNull);
     });
@@ -989,7 +1001,9 @@ void main() {
 
     test('a catalog read failure is terminal', () async {
       final failing = _FaultBackend(backend)..failListings = true;
-      store = SessionStore.over(failing);
+      access = SessionStore.over(failing);
+      store = access.store;
+      recorder = access.recorder;
 
       await expectLater(
         store.ensureCatalogLoaded(),
@@ -999,7 +1013,7 @@ void main() {
 
       failing.failListings = false;
       await expectLater(
-        store.createDataSink(
+        recorder.createDataSink(
           meta: testMeta(),
           firstData: codec.pack(1, (sample, channel) => 1),
         ),
@@ -1010,7 +1024,9 @@ void main() {
 
     test('a backend construction failure fails the catalog loudly', () async {
       final backend = Completer<SessionFilesBackend>();
-      store = store = SessionStore.overFuture(backend.future);
+      access = SessionStore.overFuture(backend.future);
+      store = access.store;
+      recorder = access.recorder;
 
       // The listing surfaces the failure instead of spinning forever —
       // the catalog is Loading until a publish lands, so construction is
@@ -1024,7 +1040,9 @@ void main() {
     test('a classify failure on a delta falls back to a full rescan', () async {
       const id = '2026-08-29T09-00-00-delt';
       final failing = _FaultBackend(backend);
-      store = SessionStore.over(failing);
+      access = SessionStore.over(failing);
+      store = access.store;
+      recorder = access.recorder;
       await seedSession(id, finalized: false);
       await store.ensureCatalogLoaded();
 
@@ -1032,7 +1050,7 @@ void main() {
       // fails once. The full rescan re-derives the same verdict — the
       // op completes and the session lists.
       failing.failNextJournalReads = 1;
-      await store.touchFinal(id);
+      await recorder.touchFinal(id);
 
       expect(store.catalog.value, isA<SessionCatalogReady>());
       expect(readyCatalog().session(id), isNotNull);
@@ -1041,7 +1059,9 @@ void main() {
     test('a delta failure with a failing rescan is terminal', () async {
       const id = '2026-08-29T09-00-00-term';
       final failing = _FaultBackend(backend);
-      store = SessionStore.over(failing);
+      access = SessionStore.over(failing);
+      store = access.store;
+      recorder = access.recorder;
       await seedSession(id, finalized: false);
       await store.ensureCatalogLoaded();
 
@@ -1049,7 +1069,7 @@ void main() {
       // can only fail.
       failing.failNextJournalReads = 1;
       failing.failNextListings = 1;
-      await expectLater(store.touchFinal(id), throwsStateError);
+      await expectLater(recorder.touchFinal(id), throwsStateError);
       expect(store.catalog.value, isA<SessionCatalogFailed>());
     });
 
@@ -1088,7 +1108,7 @@ void main() {
     test('an in-flight session (live id) is invisible until aborted', () async {
       // While the store's own writer owns the dir, a listing must not
       // mistake the unmarked session for an interrupted one.
-      final sink = await store.createDataSink(
+      final sink = await recorder.createDataSink(
         meta: testMeta(),
         firstData: codec.pack(2, (s, ch) => 42),
       );
@@ -1099,7 +1119,7 @@ void main() {
 
       // A failed finalize aborts: the interrupted session splices into
       // the published catalog immediately.
-      await store.abortSession(sink.id);
+      await recorder.abortSession(sink.id);
       final aborted = readyCatalog();
       expect(aborted.sessions.single.id, sink.id);
       expect(aborted.sessions.single.interrupted, isTrue);
@@ -1181,11 +1201,13 @@ void main() {
       'a torn first-packet create lists as damaged at the next scan',
       () async {
         final failing = _FaultBackend(backend)..failCreateAfterJournal = true;
-        store = SessionStore.over(failing);
+        access = SessionStore.over(failing);
+        store = access.store;
+        recorder = access.recorder;
         await store.ensureCatalogLoaded();
 
         await expectLater(
-          store.createDataSink(
+          recorder.createDataSink(
             meta: testMeta(),
             firstData: codec.pack(1, (sample, channel) => 1),
           ),
@@ -1471,7 +1493,7 @@ void main() {
       final appended = codec.pack(3, (s, ch) => 9);
 
       final before = await store.usedBytes();
-      final sink = await store.createDataSink(
+      final sink = await recorder.createDataSink(
         meta: testMeta(),
         firstData: firstData,
       );

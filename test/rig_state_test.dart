@@ -12,7 +12,6 @@ import 'package:dynamite_app/models/load_cell.dart';
 import 'package:dynamite_app/services/app_events.dart';
 import 'package:dynamite_app/services/ble_link_manager.dart';
 import 'package:dynamite_app/services/data_hub.dart';
-import 'package:dynamite_app/services/data_hub_recording_source.dart';
 import 'package:dynamite_app/services/device_operation_tracker.dart';
 import 'package:dynamite_app/services/device_session_gate.dart';
 import 'package:dynamite_app/services/link_backend.dart';
@@ -728,8 +727,9 @@ void main() {
       addTearDown(hub.dispose);
       final deviceOperations = DeviceOperationTracker();
       final recorder = RecordingController(
-        dataSource: DataHubRecordingSource(hub),
-        store: SessionStore.overFuture(Completer<SessionFilesBackend>().future),
+        dataSource: hub,
+        store: SessionStore.overFuture(Completer<SessionFilesBackend>().future)
+            .recorder,
         deviceOperations: deviceOperations,
         streamingChanges: link,
         streamingNow: () => link.isStreaming,

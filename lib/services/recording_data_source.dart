@@ -2,27 +2,29 @@ import '../models/channel_calibration.dart';
 import '../models/hub_event.dart';
 import '../models/sample_slice.dart';
 
-/// The live-stream values frozen into a session when recording starts.
-typedef RecordingDataSnapshot = ({
-  bool taring,
-  int totalSamples,
-  DateTime? lastDataAt,
-  DateTime? lastMalformedPacketAt,
-  DateTime? streamStartedAt,
-  int sampleRateHz,
-  List<double?> tares,
-  List<ChannelCalibration> calibration,
-});
-
 /// The event, snapshot and sample reads used by `RecordingController`.
 abstract interface class RecordingDataSource {
-  void addEventListener(void Function(HubEvent event) listener);
+  bool get taring;
 
-  void removeEventListener(void Function(HubEvent event) listener);
+  int get totalSamples;
 
-  RecordingDataSnapshot startSnapshot();
+  DateTime? get lastDataAt;
+
+  DateTime? get lastMalformedPacketAt;
+
+  DateTime? get streamStartedAt;
+
+  int get sampleRateHz;
+
+  List<double?> get tare;
+
+  ChannelCalibration calibrationFor(int channel);
 
   SampleSlice snapshotRange(int startIdx, int count);
 
   int get sourceRingCapacity;
+
+  void addEventListener(void Function(HubEvent event) listener);
+
+  void removeEventListener(void Function(HubEvent event) listener);
 }
