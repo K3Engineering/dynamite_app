@@ -20,6 +20,7 @@ import '../models/graph_data_source.dart';
 import '../models/sample_slice.dart';
 import 'adc_sink.dart';
 import 'device_clock.dart';
+import 'tare_controller.dart';
 
 /// Storage and derived statistics for the live ADC stream.
 ///
@@ -92,7 +93,8 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
   /// Per-channel tare offset in raw counts; null = no offset. Null is
   /// first-class, not zero counts (the board's physical zero is its dead-short
   /// reading).
-  final List<double?> tare = List<double?>.filled(kAdcChannelCount, null);
+  List<double?> get tare => _tare.offsets;
+  final TareController _tare = TareController(channelCount: kAdcChannelCount);
 
   /// Latest raw value per channel.
   final Int32List _currentRaw = Int32List(kAdcChannelCount);
@@ -145,11 +147,6 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
     growable: false,
   );
 
-  /// The in-progress tare window: how many real samples its average spans and
-  /// which channel (null = all). Nothing accumulates while it fills; completion
-  /// scans the window back out of the ring.
-  _PendingTare? _pendingTare;
-
   @override
   int totalSamples = 0;
 
@@ -167,10 +164,6 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
   /// Bumped whenever the calibration set changes (board data or load-cell
   /// assignments); renderers mix it into their tile-cache keys.
   int _calibrationVersion = 0;
-
-  /// Bumped whenever a tare offset changes (window commit, reset, manual
-  /// set, stream reset). See `GraphDataSource.tareVersion`.
-  int _tareVersion = 0;
 
   /// Time and byte length of the most recent malformed packet the decoder
   /// dropped; reset by [clear].
@@ -242,7 +235,7 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
   /// is cleared by [StreamResetCoordinator] through `RigLinkEvents.onLinkDropped`).
   void clear() {
     _paused = false;
-    _pendingTare = null;
+    _tare.clear();
     totalSamples = 0;
     totalLostSamples = 0;
     _generation++;
@@ -258,13 +251,11 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
     _deviceClock.clear();
     gaps.clear();
     for (int i = 0; i < kAdcChannelCount; ++i) {
-      tare[i] = null;
       _currentRaw[i] = 0;
       _ingest[i].reset();
     }
     _pendingClipMask = 0;
     _statsClipMask = 0;
-    _tareVersion++;
     _emit(const HubCleared());
     _notifyStats();
     notifyListeners();
@@ -331,50 +322,32 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
     notifyListeners();
   }
 
-  bool get taring => _pendingTare != null;
-
-  /// Wall-clock deadline for an in-progress tare, so a silent device can't
-  /// leave the hub "taring" forever. 5x the 1 s window (see [requestTare]);
-  /// checked in [commitBatch].
-  static const Duration _tareTimeout = Duration(seconds: 5);
+  bool get taring => _tare.inProgress;
 
   /// Request a tare (zeros readings using the next second of real samples) for
   /// one [channel] or all. One second at any rate: the downsampler flattens
   /// higher-rate noise to the same floor. A new request replaces an
   /// in-progress one; previous offsets stay in effect while the window fills.
   void requestTare({int? channel}) {
-    _checkChannel(channel);
-    _pendingTare = _PendingTare(
-      _sampleRateHz,
-      channel,
-      DateTime.now().add(_tareTimeout),
+    _tare.request(
+      sampleRateHz: sampleRateHz,
+      channel: channel,
+      requestedAt: DateTime.now(),
     );
     // Notify so [taring] observers flip on the tap, not the next batch.
     notifyListeners();
   }
 
-  /// Abort an in-progress tare without committing.
-  void _cancelPendingTare() => _pendingTare = null;
-
   /// Drop tare offsets (back to gross) for one [channel] or all.
   void resetTare({int? channel}) {
-    _checkChannel(channel);
-    _cancelPendingTare();
-    for (int i = 0; i < kAdcChannelCount; ++i) {
-      if (channel == null || channel == i) tare[i] = null;
-    }
-    _tareVersion++;
+    _tare.reset(channel: channel);
     _notifyStats();
     notifyListeners();
   }
 
   /// Write one channel's tare offset directly, in counts; absolute.
   void setTareOffset(int channel, double rawValue) {
-    _checkChannel(channel);
-    assert(rawValue.isFinite);
-    _cancelPendingTare();
-    tare[channel] = rawValue;
-    _tareVersion++;
+    _tare.setOffset(channel, rawValue);
     _notifyStats();
     notifyListeners();
   }
@@ -385,32 +358,6 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
       channel == null || (channel >= 0 && channel < kAdcChannelCount),
       'channel $channel out of range [0, $kAdcChannelCount)',
     );
-  }
-
-  /// A window's worth of real samples has arrived: their mean becomes the
-  /// offset, scanned back out of the ring and skipping gap (held) samples.
-  void _commitTare(_PendingTare window) {
-    final sums = Float64List(kAdcChannelCount);
-    int found = 0;
-    for (
-      int i = totalSamples - 1;
-      found < window.length; // ends at the request index at the latest
-      i--
-    ) {
-      if (gaps.contains(i)) continue; // held value: not a reading
-      for (int ch = 0; ch < kAdcChannelCount; ++ch) {
-        sums[ch] += rawAt(ch, i);
-      }
-      found++;
-    }
-    for (int ch = 0; ch < kAdcChannelCount; ++ch) {
-      if (window.channel == null || window.channel == ch) {
-        tare[ch] = sums[ch] / window.length;
-      }
-    }
-    _pendingTare = null;
-    _tareVersion++;
-    _statsDirty = true;
   }
 
   /// Append one decoded sample (one value per channel); [totalSamples] always
@@ -440,10 +387,7 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
     totalSamples++;
     if (totalSamples % liveMeanBlockSamples == 0) _completeLiveMeanBlock();
 
-    final pending = _pendingTare;
-    if (pending != null && --pending.remaining == 0) {
-      _commitTare(pending);
-    }
+    if (_tare.addSampleFrame(values)) _statsDirty = true;
   }
 
   void _completeLiveMeanBlock() {
@@ -544,12 +488,7 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
     if (count > 0) {
       _emit(HubBatchAppended(startIdx, count));
     }
-    // Abandon a tare whose window stopped filling; the pre-tare offsets are
-    // still in effect and the user can retry.
-    final pending = _pendingTare;
-    if (pending != null && DateTime.now().isAfter(pending.deadline)) {
-      _pendingTare = null;
-    }
+    _tare.expire(DateTime.now());
     gaps.pruneBefore(totalSamples - maxDataSz); // ring-wrap hygiene
     if (_statsDirty) {
       _statsDirty = false;
@@ -676,7 +615,7 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
   int get calibrationVersion => _calibrationVersion;
 
   @override
-  int get tareVersion => _tareVersion;
+  int get tareVersion => _tare.version;
 
   @override
   Listenable get repaint => this;
@@ -768,16 +707,4 @@ class DataHub extends ChangeNotifier implements GraphDataSource, AdcSink {
     _statsChanges.dispose();
     super.dispose();
   }
-}
-
-/// The in-progress tare window: [remaining] counts real frames down to the
-/// commit; [length] is the window size, captured at request time. [deadline]
-/// abandons the window if it stops filling (see [DataHub.commitBatch]).
-class _PendingTare {
-  new(this.length, this.channel, this.deadline) : remaining = length;
-
-  final int length;
-  final int? channel;
-  final DateTime deadline;
-  int remaining;
 }
