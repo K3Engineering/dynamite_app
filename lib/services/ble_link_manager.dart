@@ -243,6 +243,10 @@ bool isWebPickerDismissal(Object e) {
 
 typedef _WebEmbargo = ({DateTime until, bool pickerClears});
 
+final class _StaleSetup implements Exception {
+  const new();
+}
+
 /// The read state and its separately held maintenance companion from
 /// [BleLinkManager.create].
 class BleLinkAccess {
@@ -964,15 +968,16 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
     _link = setup;
     notifyListeners();
 
+    Future<T> step<T>(Future<T> operation) async {
+      final result = await operation;
+      if (!identical(_link, setup)) throw const _StaleSetup();
+      return result;
+    }
+
     try {
-      setup.mtu = await transport.negotiateMtu();
-      if (!identical(_link, setup)) return;
-
-      await transport.discoverServices();
-      if (!identical(_link, setup)) return;
-
-      final deviceInfo = await transport.readDeviceInfo();
-      if (!identical(_link, setup)) return;
+      setup.mtu = await step(transport.negotiateMtu());
+      await step(transport.discoverServices());
+      final deviceInfo = await step(transport.readDeviceInfo());
       setup.info = deviceInfo;
 
       // The KVS channel comes up BEFORE the ADC feed subscription: firmware
@@ -980,24 +985,20 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
       setup.phase = BtLinkState.readingConstants;
       notifyListeners();
 
-      final AdcConfig adcConfig = await transport.readAdcConfig();
-      if (!identical(_link, setup)) return;
+      final AdcConfig adcConfig = await step(transport.readAdcConfig());
       setup.adcConfig = adcConfig;
 
-      await transport.openBackend();
-      if (!identical(_link, setup)) return;
+      await step(transport.openBackend());
       final backend = transport.backend;
       if (backend == null) {
         throw StateError('KVS channel unavailable on $deviceId');
       }
       // The stored name lands before the flash read: the rig's provenance
       // label is read off the link at doc delivery time.
-      setup.storedName = await backend.readDeviceName();
-      if (!identical(_link, setup)) return;
+      setup.storedName = await step(backend.readDeviceName());
       notifyListeners();
 
-      final snapshot = await backend.readKvsSnapshot();
-      if (!identical(_link, setup)) return;
+      final snapshot = await step(backend.readKvsSnapshot());
       // A parse failure is a value (InvalidBoardCalibration), not a link
       // failure.
       final flash = DeviceFlash.fromKvs(snapshot, pgaGains: adcConfig.pgaGains);
@@ -1006,8 +1007,7 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
       setup.phase = BtLinkState.subscribing;
       notifyListeners();
 
-      await transport.subscribeToAdcFeed();
-      if (!identical(_link, setup)) return;
+      await step(transport.subscribeToAdcFeed());
 
       _onSampleRate(adcConfig.sampleRateHz);
       _link = Ready(
@@ -1023,6 +1023,8 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
       _stampAlive(deviceId);
       notifyListeners();
       _startRssiPolling(transport);
+    } on _StaleSetup {
+      return;
     } catch (e) {
       if (!identical(_link, setup)) {
         debugPrint('Ignoring stale post-connect failure for $deviceId: $e');
