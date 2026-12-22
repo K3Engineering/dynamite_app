@@ -132,13 +132,11 @@ class BleDirectoryView {
     required this.bluetoothState,
     required this.isScanning,
     required this.devices,
-    required this.records,
   });
 
   final AvailabilityState bluetoothState;
   final bool isScanning;
   final List<DiscoveredDevice> devices;
-  final Map<String, DeviceRecord> records;
 }
 
 /// Lifecycle phase of the single managed link slot. Every active attempt is
@@ -386,7 +384,6 @@ class BleState {
     bluetoothState: bluetoothState,
     isScanning: isScanning,
     devices: discoveredDevices,
-    records: Map.unmodifiable(devices),
   );
 
   BleState _copyWith({
@@ -544,11 +541,11 @@ final class PlatformConnectionChanged extends BleEvent {
   final String? error;
 }
 
-final class CloseSettled extends BleEvent {
-  const new(this.attemptId, {required this.settled});
+/// The best-effort close returned without a platform disconnect event.
+final class CloseFinishedUnconfirmed extends BleEvent {
+  const new(this.attemptId);
 
   final int attemptId;
-  final bool settled;
 }
 
 final class EmbargoExpired extends BleEvent {
@@ -559,7 +556,9 @@ final class LocalResetRequested extends BleEvent {
   const new();
 }
 
-/// Side effects requested by [reduceBleState] and executed by `BleLinkManager`.
+/// Side effects that are not implied by a state transition. Routine attempt
+/// cleanup, RSSI polling, platform close, and embargo scheduling are derived
+/// by `BleLinkManager` from the previous and next states.
 @immutable
 sealed class BleEffect {
   const new();
@@ -571,36 +570,10 @@ final class EmitAppEvent extends BleEffect {
   final AppEvent event;
 }
 
-final class AbortAttemptLocally extends BleEffect {
-  const new(this.attemptId);
-
-  final int attemptId;
-}
-
-final class ClosePlatformAttempt extends BleEffect {
-  const new(this.attemptId);
-
-  final int attemptId;
-}
-
 final class ReleaseOrphanGatt extends BleEffect {
   const new(this.deviceId);
 
   final String deviceId;
-}
-
-final class ScheduleEmbargoPoke extends BleEffect {
-  const new();
-}
-
-final class StartRssiPolling extends BleEffect {
-  const new(this.attemptId);
-
-  final int attemptId;
-}
-
-final class StopRssiPolling extends BleEffect {
-  const new();
 }
 
 typedef BleTransition = ({BleState state, List<BleEffect> effects});
@@ -810,7 +783,7 @@ BleTransition reduceBleState(
           ),
           devices: nextDevices,
         ),
-        effects: [StartRssiPolling(link.attemptId)],
+        effects: const [],
       );
 
     case SetupFailedEvent(:final attemptId, :final detail):
@@ -986,29 +959,22 @@ BleTransition reduceBleState(
           // entering ClosingPhase.
           return (
             state: state._copyWith(link: const IdleLink()),
-            effects: [
-              AbortAttemptLocally(link.attemptId),
-              const StopRssiPolling(),
-            ],
+            effects: const [],
           );
       }
 
-    case CloseSettled(:final attemptId, :final settled):
+    case CloseFinishedUnconfirmed(:final attemptId):
       final link = state.link;
       if (link is! ClosingPhase || link.attemptId != attemptId) {
         return (state: state, effects: const []);
       }
       final timeoutNotice =
-          !settled && link.kind == CloseKind.userDisconnect && !link.isSimulated
+          link.kind == CloseKind.userDisconnect && !link.isSimulated
           ? BleDisconnectTimeout(link.displayName)
           : null;
       return (
         state: state._copyWith(link: const IdleLink()),
-        effects: [
-          AbortAttemptLocally(link.attemptId),
-          const StopRssiPolling(),
-          if (timeoutNotice != null) EmitAppEvent(timeoutNotice),
-        ],
+        effects: [if (timeoutNotice != null) EmitAppEvent(timeoutNotice)],
       );
 
     case EmbargoExpired():
@@ -1038,7 +1004,7 @@ BleTransition reduceBleState(
       if (link is! BoundPhase) return (state: state, effects: const []);
       return (
         state: state._copyWith(link: const IdleLink()),
-        effects: [AbortAttemptLocally(link.attemptId), const StopRssiPolling()],
+        effects: const [],
       );
   }
 }
@@ -1090,13 +1056,7 @@ BleTransition _exitLink(
 
   return (
     state: state._copyWith(link: nextLink, devices: nextDevices),
-    effects: [
-      AbortAttemptLocally(link.attemptId),
-      const StopRssiPolling(),
-      if (shouldStampEmbargo) const ScheduleEmbargoPoke(),
-      if (appEvent != null) EmitAppEvent(appEvent),
-      if (closeKind != null) ClosePlatformAttempt(link.attemptId),
-    ],
+    effects: [if (appEvent != null) EmitAppEvent(appEvent)],
   );
 }
 

@@ -119,7 +119,6 @@ void main() {
       );
       expect(cancel.state.devices['dev1']?.embargo?.pickerClears, isFalse);
       expect(cancel.state.devices['dev1']?.lastAliveMs, isNull);
-      expect(cancel.effects, contains(isA<ScheduleEmbargoPoke>()));
 
       // Drop while Streaming -> pickerClears: true + lastAliveMs + BleConnectionLost.
       var live = const BleState();
@@ -204,8 +203,8 @@ void main() {
       expect(failed.state.linkBusy, isTrue);
       expect(failed.state.canStartScan, isFalse);
 
-      // CloseSettled on releasing does not emit BleDisconnectTimeout.
-      final done = step(failed.state, CloseSettled(id, settled: false));
+      // An unconfirmed release does not emit BleDisconnectTimeout.
+      final done = step(failed.state, CloseFinishedUnconfirmed(id));
       expect(done.state.link, isA<IdleLink>());
       expect(done.effects.whereType<EmitAppEvent>(), isEmpty);
     });

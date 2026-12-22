@@ -285,18 +285,21 @@ class BleLinkManager implements FirmwareLink {
   void _dispatch(BleEvent event) {
     if (_disposed) return;
     final prev = _state;
+    final dispatchNowMs = nowMs;
     final (:state, :effects) = reduceBleState(
       prev,
       event,
-      nowMs: nowMs,
+      nowMs: dispatchNowMs,
       isWeb: isWeb,
       reconnectSettleDelay: reconnectSettleDelay,
     );
     if (identical(state, prev) && effects.isEmpty) return;
     _state = state;
+    final prevLink = prev.link;
+    final nextLink = state.link;
 
-    final prevUp = prev.link is ActiveLinkPhase;
-    final nextUp = state.link is ActiveLinkPhase;
+    final prevUp = prevLink is ActiveLinkPhase;
+    final nextUp = nextLink is ActiveLinkPhase;
     if (prevUp && !nextUp) {
       _telemetry.value = null;
     } else if (!prevUp && nextUp) {
@@ -305,31 +308,32 @@ class BleLinkManager implements FirmwareLink {
 
     // Synchronous local cleanup runs before notifying listeners so timers and
     // protocol handlers are already silenced when observers react.
-    for (final effect in effects) {
-      switch (effect) {
-        case AbortAttemptLocally(:final attemptId):
-          _abortAttemptLocally(attemptId);
-        case StopRssiPolling():
-          _stopRssiPolling();
-        case ScheduleEmbargoPoke():
-          _scheduleEmbargoPoke();
-        case EmitAppEvent() ||
-            ClosePlatformAttempt() ||
-            ReleaseOrphanGatt() ||
-            StartRssiPolling():
-          break;
-      }
+    if (prevLink case final BoundPhase bound
+        when (bound is ConnectingPhase || bound is ActiveLinkPhase) &&
+            nextLink is! ConnectingPhase &&
+            nextLink is! ActiveLinkPhase) {
+      _abortAttemptLocally(bound.attemptId);
+    }
+    if (prevLink is StreamingPhase && nextLink is! StreamingPhase) {
+      _stopRssiPolling();
+    }
+    // Re-schedule only when the earliest deadline changed. Scan adverts also
+    // replace the device map and must not keep postponing the same deadline.
+    if (!identical(prev.devices, state.devices) &&
+        prev.nextEmbargoExpiryMs(nowMs: dispatchNowMs) !=
+            state.nextEmbargoExpiryMs(nowMs: dispatchNowMs)) {
+      _scheduleEmbargoPoke();
     }
 
     // Drop the attempt handle once the link returns to IdleLink without an
     // active close waiter (e.g. a remote disconnect).
-    if (prev.link case final BoundPhase oldBound
-        when state.link is IdleLink &&
+    if (prevLink case final BoundPhase oldBound
+        when nextLink is IdleLink &&
             !_closeWaiters.containsKey(oldBound.attemptId)) {
       _attempts.remove(oldBound.attemptId);
     }
 
-    final linkChanged = !identical(prev.link, state.link);
+    final linkChanged = !identical(prevLink, nextLink);
     final dirChanged =
         prev.bluetoothState != state.bluetoothState ||
         prev.isScanning != state.isScanning ||
@@ -339,25 +343,23 @@ class BleLinkManager implements FirmwareLink {
       _directory.value = state.toDirectoryView();
     }
     if (linkChanged) {
-      _linkPhase.value = state.link;
+      _linkPhase.value = nextLink;
     }
 
     for (final effect in effects) {
       switch (effect) {
         case EmitAppEvent(:final event):
           _events.emit(event);
-        case ClosePlatformAttempt(:final attemptId):
-          _startPlatformClose(attemptId);
         case ReleaseOrphanGatt(:final deviceId):
           debugPrint('Releasing unexpected GATT link for $deviceId');
           unawaited(releaseOrphanGatt(_radio, deviceId, disconnectTimeout));
-        case StartRssiPolling(:final attemptId):
-          _startRssiPolling(attemptId);
-        case AbortAttemptLocally() ||
-            StopRssiPolling() ||
-            ScheduleEmbargoPoke():
-          break;
       }
+    }
+    if (prevLink is! StreamingPhase && nextLink is StreamingPhase) {
+      _startRssiPolling(nextLink.attemptId);
+    }
+    if (prevLink is! ClosingPhase && nextLink is ClosingPhase) {
+      _startPlatformClose(nextLink.attemptId);
     }
   }
 
@@ -372,7 +374,7 @@ class BleLinkManager implements FirmwareLink {
   void _startPlatformClose(int attemptId) {
     final attempt = _attempts[attemptId];
     if (attempt == null) {
-      _dispatch(CloseSettled(attemptId, settled: false));
+      _dispatch(CloseFinishedUnconfirmed(attemptId));
       return;
     }
     final done = Completer<void>();
@@ -396,7 +398,7 @@ class BleLinkManager implements FirmwareLink {
             'Disconnect did not settle for ${attempt.deviceId}; forcing idle',
           );
         }
-        _dispatch(CloseSettled(attemptId, settled: false));
+        _dispatch(CloseFinishedUnconfirmed(attemptId));
       }
     } finally {
       _attempts.remove(attemptId);
