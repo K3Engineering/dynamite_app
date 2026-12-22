@@ -780,26 +780,33 @@ class _UnitChip extends StatelessWidget {
               borderRadius: BorderRadius.circular(6),
               side: BorderSide(color: colors.outlineVariant),
             ),
-            label: FittedBox(
-              fit: .scaleDown, // fallback for wider font metrics
-              child: Row(
-                mainAxisSize: .min,
-                children: [
-                  Text(
-                    label,
-                    style: Theme.of(context).textTheme.labelMedium
-                        ?.copyWith(color: colors.onSurface, fontWeight: .w600),
-                  ),
-                  // Trim the glyph's transparent side-bearings.
-                  Align(
-                    widthFactor: 0.6,
-                    child: Icon(
-                      Icons.arrow_drop_down,
-                      size: 16,
-                      color: colors.onSurfaceVariant,
+            // RawChip's internal Center loosens the outer width constraint.
+            // Fill its label slot so the visible chip keeps the outer width.
+            label: SizedBox(
+              width: double.infinity,
+              child: FittedBox(
+                fit: .scaleDown, // fallback for wider font metrics
+                child: Row(
+                  mainAxisSize: .min,
+                  children: [
+                    Text(
+                      label,
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: colors.onSurface,
+                        fontWeight: .w600,
+                      ),
                     ),
-                  ),
-                ],
+                    // Trim the glyph's transparent side-bearings.
+                    Align(
+                      widthFactor: 0.6,
+                      child: Icon(
+                        Icons.arrow_drop_down,
+                        size: 16,
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
