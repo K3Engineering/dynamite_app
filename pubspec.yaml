@@ -102,8 +102,8 @@ flutter:
   # critical path. Bundling joins it to FontManifest.json so it can be
   # preloaded alongside MaterialIcons in web/index.html. Text fonts are NOT
   # tree-shaken at build time (only icon fonts are), so this is Google Fonts'
-  # basic-Latin woff2 plus Δ (U+0394, for offset-axis units). Regenerate with
-  # tool/update_roboto.py: the pinned TTF is subsetted locally, and the
+  # basic-Latin woff2 plus Δ (offset-axis units) and ← → (tare icon). Regenerate
+  # with tool/update_roboto.py: the pinned TTF is subsetted locally, and the
   # generator fails if Dart string literals use a glyph outside the subset.
   # Non-latin user text (session/cell names) renders via platform fallback.
   fonts:

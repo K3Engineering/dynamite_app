@@ -802,38 +802,51 @@ class ActionButtons extends StatelessWidget {
               ),
             ],
           ),
-          Row(
+          Column(
             mainAxisSize: .min,
             children: [
-              Tooltip(
-                message: 'Tare all channels',
-                excludeFromSemantics: true,
-                child: OutlinedButton(
-                  onPressed: isRecording || isPaused ? null : onTare,
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    shape: _splitLeft,
+              Row(
+                mainAxisSize: .min,
+                children: [
+                  Tooltip(
+                    message: 'Tare all channels',
+                    excludeFromSemantics: true,
+                    child: OutlinedButton(
+                      onPressed: isRecording || isPaused ? null : onTare,
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        shape: _splitLeft,
+                      ),
+                      child: const Text(
+                        '→T←',
+                        semanticsLabel: 'Tare all channels',
+                        style: TextStyle(fontSize: 20),
+                      ),
+                    ),
                   ),
-                  // Sized to 'TARING' in all states so the split button never
-                  // shifts while a tare window fills.
-                  child: _FixedWidthText(
-                    sizingTexts: const ['TARE', 'TARING'],
-                    child: Text(taring ? 'TARING' : 'TARE'),
+                  const SizedBox(width: 4),
+                  // The tooltip carries the name for sighted users; the icon has
+                  // to carry it too, or assistive tech reaches an unnamed button
+                  // (tooltip semantics land on a node above it, with no tap).
+                  Tooltip(
+                    message: 'Tare options',
+                    excludeFromSemantics: true,
+                    child: OutlinedButton(
+                      onPressed: isRecording || isPaused
+                          ? null
+                          : onTareSettings,
+                      style: OutlinedButton.styleFrom(shape: _splitRight),
+                      child: const Icon(
+                        Icons.tune,
+                        semanticLabel: 'Tare options',
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
-              const SizedBox(width: 4),
-              // The tooltip carries the name for sighted users; the icon has
-              // to carry it too, or assistive tech reaches an unnamed button
-              // (tooltip semantics land on a node above it, with no tap).
-              Tooltip(
-                message: 'Tare options',
-                excludeFromSemantics: true,
-                child: OutlinedButton(
-                  onPressed: isRecording || isPaused ? null : onTareSettings,
-                  style: OutlinedButton.styleFrom(shape: _splitRight),
-                  child: const Icon(Icons.tune, semanticLabel: 'Tare options'),
-                ),
+              _ControlCaption(
+                sizingTexts: const ['TARE', 'TARING'],
+                child: Text(taring ? 'TARING' : 'TARE'),
               ),
             ],
           ),
@@ -844,8 +857,8 @@ class ActionButtons extends StatelessWidget {
 }
 
 /// One toggle-style mode control of the action row: the icon grants the
-/// action, the caption names the current state. Mode controls (record,
-/// monitor pause) use this; momentary actions (TARE) stay plain buttons.
+/// action, the caption names the current state. The momentary, split tare
+/// control uses [_ControlCaption] directly.
 /// Loud states (recording in flight, monitoring paused) paint filled with
 /// [backgroundColor]; the mutual exclusion guarantees a loud control is
 /// never the disabled one, so styled buttons need no disabled tokens.
@@ -881,10 +894,6 @@ class _ModeControl extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final captionStyle = Theme.of(context).textTheme.labelSmall?.copyWith(
-      color: Theme.of(context).colorScheme.onSurfaceVariant,
-      fontFeatures: const [FontFeature.tabularFigures()],
-    );
     final button = outlined
         ? IconButton.outlined(
             onPressed: onPressed,
@@ -906,11 +915,28 @@ class _ModeControl extends StatelessWidget {
       mainAxisSize: .min,
       children: [
         button,
-        DefaultTextStyle(
-          style: captionStyle ?? const TextStyle(),
-          child: _FixedWidthText(sizingTexts: sizingCaptions, child: caption),
-        ),
+        _ControlCaption(sizingTexts: sizingCaptions, child: caption),
       ],
+    );
+  }
+}
+
+/// An action-row label whose width stays fixed while its text changes state.
+class _ControlCaption extends StatelessWidget {
+  const new({required this.sizingTexts, required this.child});
+
+  final List<String> sizingTexts;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.labelSmall?.copyWith(
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    return DefaultTextStyle(
+      style: style ?? const TextStyle(),
+      child: _FixedWidthText(sizingTexts: sizingTexts, child: child),
     );
   }
 }
