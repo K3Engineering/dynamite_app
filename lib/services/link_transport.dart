@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math' show min;
 
 import 'package:flutter/foundation.dart';
 import 'package:universal_ble/universal_ble.dart';
