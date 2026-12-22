@@ -118,15 +118,23 @@ sealed class ConfiguredLink extends BoundLink {
   String get displayName => info.storedName ?? super.displayName;
 }
 
+enum SetupPhase {
+  connected(BtLinkState.connected),
+  readingConstants(BtLinkState.readingConstants),
+  subscribing(BtLinkState.subscribing);
+
+  new(this.state);
+
+  final BtLinkState state;
+}
+
 final class SettingUp extends ConfiguredLink {
   new(super.info, this.phase);
 
-  /// One of [BtLinkState.connected], [BtLinkState.readingConstants],
-  /// [BtLinkState.subscribing].
-  BtLinkState phase;
+  SetupPhase phase;
 
   @override
-  BtLinkState get state => phase;
+  BtLinkState get state => phase.state;
 }
 
 final class Ready extends ConfiguredLink {
@@ -891,7 +899,7 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
   Future<void> _runPostConnectSetup(LinkTransport transport) async {
     final String deviceId = transport.deviceId;
     final info = LinkInfo(transport);
-    final setup = SettingUp(info, BtLinkState.connected);
+    final setup = SettingUp(info, SetupPhase.connected);
     _link = setup;
     notifyListeners();
 
@@ -908,7 +916,7 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
 
       // The KVS channel comes up BEFORE the ADC feed subscription: firmware
       // locks the KVS while the feed holds the device lock.
-      setup.phase = BtLinkState.readingConstants;
+      setup.phase = SetupPhase.readingConstants;
       notifyListeners();
 
       final AdcConfig adcConfig = await step(transport.readAdcConfig());
@@ -929,7 +937,7 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
       final flash = DeviceFlash.fromKvs(snapshot, pgaGains: adcConfig.pgaGains);
       onDeviceFlash(deviceId, setup.displayName, backend, flash);
 
-      setup.phase = BtLinkState.subscribing;
+      setup.phase = SetupPhase.subscribing;
       notifyListeners();
 
       await step(transport.subscribeToAdcFeed());
