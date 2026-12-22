@@ -172,6 +172,7 @@ void main() async {
         ChangeNotifierProvider.value(value: gate),
         ChangeNotifierProvider.value(value: dataHub),
         ChangeNotifierProvider.value(value: linkManager),
+        ChangeNotifierProvider.value(value: linkManager.freshness),
         ChangeNotifierProvider.value(value: rigState),
         ChangeNotifierProvider.value(value: recording),
         ChangeNotifierProvider.value(value: firmwareUpdates),

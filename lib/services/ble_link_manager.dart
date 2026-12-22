@@ -9,13 +9,13 @@ import 'adc_protocol.dart';
 import 'bt_device_config.dart';
 import '../models/bt_scan.dart';
 import 'ota_client.dart';
+import 'device_freshness_ticker.dart';
 import 'link_backend.dart';
 import 'link_transport.dart';
 import '../models/device_flash.dart';
 import '../models/device_info.dart';
 import '../models/device_name.dart';
 import 'firmware_link.dart';
-import '../utils/edge_watcher.dart';
 import '../utils/future_chain.dart';
 import '../utils/log.dart';
 
@@ -65,63 +65,20 @@ class LinkTelemetry {
 }
 
 class LinkInfo {
-  new({
-    required this.transport,
-    required this.storedName,
-    required this.info,
-    required this.mtu,
-    required this.adcConfig,
-    required this.telemetry,
-  });
+  new(this.transport);
 
   final LinkTransport transport;
+  final LinkTelemetry telemetry = LinkTelemetry();
+
   String? storedName;
-  final DeviceInfo info;
-  final int? mtu;
-  final AdcConfig adcConfig;
-  final LinkTelemetry telemetry;
+  DeviceInfo? deviceInfo;
+  int? mtu;
 }
 
 sealed class Link {
   const new();
 
-  /// Platform handle owned by this phase, including while closing or releasing.
-  /// Unlike [activeDeviceId], this remains non-empty during background cleanup.
-  @nonVirtual
-  String get platformDeviceId => transport?.deviceId ?? '';
-
-  LinkTransport? get transport => null;
-  LinkTelemetry? get telemetry => null;
-  String? get storedName => null;
-  DeviceInfo? get deviceInfo => null;
-  int? get mtu => null;
-  AdcConfig? get adcConfig => null;
-
-  /// Device shown as active in the UI; empty for [NoLink] and [Releasing].
-  String get activeDeviceId => platformDeviceId;
-
-  /// Null until the backend is brought up.
-  @nonVirtual
-  LinkBackend? get backend => transport?.backend;
-
-  /// True during post-connect setup and while streaming.
-  @nonVirtual
-  bool get isLinkUp => switch (state) {
-    .connected || .readingConstants || .subscribing || .streaming => true,
-    .idle || .connecting || .disconnecting => false,
-  };
-
-  /// Feed subscribed. Not proof of data flow — see deriveFeedHealth.
-  @nonVirtual
-  bool get isStreaming => state == BtLinkState.streaming;
-
   BtLinkState get state;
-
-  String get displayName {
-    final t = transport;
-    if (t == null) return '';
-    return storedName ?? (t.displayName.isEmpty ? t.deviceId : t.displayName);
-  }
 }
 
 final class NoLink extends Link {
@@ -131,76 +88,64 @@ final class NoLink extends Link {
   BtLinkState get state => BtLinkState.idle;
 }
 
-final class Connecting extends Link {
-  new(this.transport);
+/// A phase that owns a platform handle, including while closing or releasing.
+sealed class BoundLink extends Link {
+  const new(this.transport);
 
-  @override
   final LinkTransport transport;
+
+  String get platformDeviceId => transport.deviceId;
+
+  String get displayName => transport.displayName.isEmpty
+      ? transport.deviceId
+      : transport.displayName;
+}
+
+final class Connecting extends BoundLink {
+  new(super.transport);
 
   @override
   BtLinkState get state => BtLinkState.connecting;
 }
 
-final class SettingUp extends Link {
-  new(this.transport, this.phase);
-
-  @override
-  final LinkTransport transport;
-
-  @override
-  final LinkTelemetry telemetry = LinkTelemetry();
-
-  /// One of [BtLinkState.connected], [BtLinkState.readingConstants],
-  /// [BtLinkState.subscribing].
-  BtLinkState phase;
-
-  DeviceInfo? info;
-  @override
-  int? mtu;
-  @override
-  AdcConfig? adcConfig;
-  @override
-  String? storedName;
-
-  @override
-  DeviceInfo? get deviceInfo => info;
-
-  @override
-  BtLinkState get state => phase;
-}
-
-final class Ready extends Link {
-  new(this.info);
+/// A link with the metadata collected after connecting.
+sealed class ConfiguredLink extends BoundLink {
+  new(this.info) : super(info.transport);
 
   final LinkInfo info;
 
   @override
-  LinkTransport get transport => info.transport;
+  String get displayName => info.storedName ?? super.displayName;
+}
+
+enum SetupPhase {
+  connected(BtLinkState.connected),
+  readingConstants(BtLinkState.readingConstants),
+  subscribing(BtLinkState.subscribing);
+
+  new(this.state);
+
+  final BtLinkState state;
+}
+
+final class SettingUp extends ConfiguredLink {
+  new(super.info, this.phase);
+
+  SetupPhase phase;
 
   @override
-  LinkTelemetry get telemetry => info.telemetry;
+  BtLinkState get state => phase.state;
+}
 
-  @override
-  String? get storedName => info.storedName;
-
-  @override
-  DeviceInfo get deviceInfo => info.info;
-
-  @override
-  int? get mtu => info.mtu;
-
-  @override
-  AdcConfig get adcConfig => info.adcConfig;
+final class Ready extends ConfiguredLink {
+  new(super.info);
 
   @override
   BtLinkState get state => BtLinkState.streaming;
 }
 
-final class Closing extends Link {
-  new(this.transport);
-
-  @override
-  final LinkTransport transport;
+final class Closing extends BoundLink {
+  new(super.transport);
 
   @override
   BtLinkState get state => BtLinkState.disconnecting;
@@ -210,20 +155,11 @@ final class Closing extends Link {
 /// already known and no user-initiated disconnect is in flight, so screens see
 /// the idle state while [linkBusy], [canConnectTo], and [canStartScan] still
 /// wait for the platform close to settle before admitting a replacement link.
-final class Releasing extends Link {
-  new(this.transport);
+final class Releasing extends BoundLink {
+  new(super.transport);
 
   @override
-  final LinkTransport transport;
-
-  @override
-  String get activeDeviceId => '';
-
-  @override
-  String get displayName => '';
-
-  @override
-  BtLinkState get state => BtLinkState.idle;
+  BtLinkState get state => BtLinkState.releasing;
 }
 
 /// Chrome signals picker dismissal with UserCancelledDialogError /
@@ -242,6 +178,10 @@ bool isWebPickerDismissal(Object e) {
 }
 
 typedef _WebEmbargo = ({DateTime until, bool pickerClears});
+
+final class _StaleSetup implements Exception {
+  const new();
+}
 
 /// The read state and its separately held maintenance companion from
 /// [BleLinkManager.create].
@@ -344,7 +284,7 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
   /// stamped, so the demo device is never embargoed. Both the Devices tab's
   /// Connect buttons and [_beginConnect] gate on this.
   bool canConnectTo(String deviceId) =>
-      _link is NoLink && !reconnectPendingFor(deviceId);
+      !linkBusy && !reconnectPendingFor(deviceId);
 
   Timer? _reconnectPoke;
 
@@ -387,51 +327,71 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
 
   void _stampAlive(String deviceId) {
     if (deviceId.isEmpty) return;
-    if (_link.transport?.isSimulated ?? false) return;
+    final transport = switch (_link) {
+      final BoundLink link => link.transport,
+      _ => null,
+    };
+    if (transport?.isSimulated ?? false) return;
     _lastAliveMs[deviceId] = nowMs;
   }
 
   /// Presentation timestamp from the same clock used for device freshness.
   int get nowMs => _now().millisecondsSinceEpoch;
 
-  bool get isStreaming => _link.isStreaming;
+  /// Feed subscribed. Not proof of data flow — see deriveFeedHealth.
+  bool get isStreaming => _link is Ready;
 
-  bool get isLinkUp => _link.isLinkUp;
+  /// True during post-connect setup and while streaming.
+  bool get isLinkUp => _link is ConfiguredLink;
 
-  BtLinkState get linkState => _link.state;
+  /// Screen-facing lifecycle. [Releasing] still owns a platform handle and
+  /// keeps [linkBusy] true, but has no active device for screens to display.
+  BtLinkState get linkState =>
+      _link.state == BtLinkState.releasing ? BtLinkState.idle : _link.state;
 
   /// A link transition is in flight. The per-device reconnect embargo is NOT
   /// folded in — callers deciding whether a given device can be connected
   /// must use [canConnectTo].
-  bool get linkBusy => _link is! NoLink;
+  bool get linkBusy => _link.state != BtLinkState.idle;
 
   @override
-  String get connectedDeviceId => _link.isLinkUp ? _link.activeDeviceId : '';
+  String get connectedDeviceId => switch (_link) {
+    final ConfiguredLink link => link.platformDeviceId,
+    _ => '',
+  };
 
-  String get activeDeviceId => _link.activeDeviceId;
+  String get activeDeviceId => switch (_link) {
+    NoLink() || Releasing() => '',
+    final BoundLink link => link.platformDeviceId,
+  };
 
-  bool get canStartScan => _link is NoLink || _link.isStreaming;
+  bool get canStartScan => !linkBusy || isStreaming;
 
-  String get connectedDeviceName => _link.displayName;
+  String get connectedDeviceName => switch (_link) {
+    NoLink() || Releasing() => '',
+    final BoundLink link => link.displayName,
+  };
 
-  String? get connectedStoredDeviceName =>
-      _link.isLinkUp ? _link.storedName : null;
+  LinkInfo? get _activeInfo => switch (_link) {
+    final ConfiguredLink link => link.info,
+    _ => null,
+  };
+
+  String? get connectedStoredDeviceName => _activeInfo?.storedName;
 
   @override
-  DeviceInfo? get connectedDeviceInfo =>
-      _link.isLinkUp ? _link.deviceInfo : null;
+  DeviceInfo? get connectedDeviceInfo => _activeInfo?.deviceInfo;
 
-  int? get negotiatedMtu => _link.isLinkUp ? _link.mtu : null;
+  int? get negotiatedMtu => _activeInfo?.mtu;
 
-  int? get minAdcPacketBytes =>
-      _link.isLinkUp ? _link.telemetry?.minAdcPacketBytes : null;
+  int? get minAdcPacketBytes => _activeInfo?.telemetry.minAdcPacketBytes;
 
-  int? get maxAdcPacketBytes =>
-      _link.isLinkUp ? _link.telemetry?.maxAdcPacketBytes : null;
+  int? get maxAdcPacketBytes => _activeInfo?.telemetry.maxAdcPacketBytes;
 
-  int? get connectedRssi => _link.isStreaming ? _link.telemetry?.rssi : null;
-
-  LinkBackend? get _backend => _link.backend;
+  int? get connectedRssi => switch (_link) {
+    final Ready link => link.info.telemetry.rssi,
+    _ => null,
+  };
 
   /// Web throws notImplemented for UniversalBle.readRssi.
   bool get _supportsRssi => !isWeb;
@@ -443,29 +403,8 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
 
   Timer? _rssiPollTimer;
 
-  bool _devicesTabVisible = false;
-
-  void setDevicesTabVisible(bool visible) {
-    if (_devicesTabVisible == visible) return;
-    _devicesTabVisible = visible;
-    // No notifyListeners here (view-only flag); poll the watcher directly.
-    _freshnessWatcher.check();
-  }
-
-  Timer? _freshnessPoke;
-  late final EdgeWatcher<bool> _freshnessWatcher;
-
-  void _onFreshnessEdge(bool running) {
-    if (running) {
-      _freshnessPoke = Timer.periodic(
-        const Duration(seconds: 1),
-        (_) => notifyListeners(),
-      );
-    } else {
-      _freshnessPoke?.cancel();
-      _freshnessPoke = null;
-    }
-  }
+  /// Rebuilds relative device ages without notifying link-state listeners.
+  late final DeviceFreshnessTicker freshness;
 
   void Function(Uint8List data) _onAdcData;
 
@@ -483,8 +422,10 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
   void Function(int sampleRateHz) _onSampleRate;
 
   @override
-  bool get linkIsSimulated =>
-      (_link.transport?.isSimulated ?? false) && isLinkUp;
+  bool get linkIsSimulated => switch (_link) {
+    final ConfiguredLink link => link.transport.isSimulated,
+    _ => false,
+  };
 
   final AppEvents _events;
 
@@ -648,14 +589,9 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
     UniversalBle.onConnectionParametersChange = _onConnectionParametersChange;
     UniversalBle.onValueChange = _onValueChange;
 
-    // Poll on every notify (the manager notifies for many reasons): the
-    // watcher starts the poke when the tab needs per-second freshness and
-    // stops it otherwise.
-    _freshnessWatcher = EdgeWatcher<bool>(
-      sources: [this],
-      now: () => _devicesTabVisible && _devices.isNotEmpty,
-      seed: false,
-      effect: _onFreshnessEdge,
+    freshness = DeviceFreshnessTicker(
+      source: this,
+      hasDevices: () => _devices.isNotEmpty,
     );
 
     // Assigning onAvailabilityChange above also initiates the initial query.
@@ -783,10 +719,8 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
   /// updateConnectionParameters from its native (pigeon) channel, so web
   /// never emits these.
   void _onConnectionParametersChange(BleConnectionParametersChange update) {
-    if (_link.platformDeviceId.isNotEmpty &&
-        _link.platformDeviceId != update.deviceId) {
-      return;
-    }
+    final link = _link;
+    if (link is BoundLink && link.platformDeviceId != update.deviceId) return;
     debugPrint(
       'connParams ${update.deviceId}: '
       'interval=${update.intervalMs}ms, '
@@ -803,12 +737,17 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
       return;
     }
 
+    bool isCurrent() {
+      final link = _link;
+      return link is Ready && identical(link.transport, transport);
+    }
+
     Future<void> poll() async {
-      if (!identical(_link.transport, transport) || !_link.isStreaming) return;
+      if (!isCurrent()) return;
       try {
         final int rssi = await transport.readRssi();
-        if (identical(_link.transport, transport) && _link.isStreaming) {
-          _link.telemetry?.rssi = rssi;
+        if (isCurrent()) {
+          _activeInfo?.telemetry.rssi = rssi;
           notifyListeners();
         }
       } catch (_) {
@@ -817,7 +756,7 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
       // Schedule only after the read settles so slow reads cannot overlap.
       // Only start/teardown cancel the shared timer: this read may be stale
       // and settle after its replacement has installed a new timer.
-      if (identical(_link.transport, transport) && _link.isStreaming) {
+      if (isCurrent()) {
         _rssiPollTimer = Timer(rssiPollInterval, poll);
       }
     }
@@ -860,9 +799,9 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
   /// replacement connection would use, so going idle early would make that
   /// late event look like an unexpected drop of the newer link.
   /// Returns whether the platform settled.
-  Future<bool> _closePlatformLink(Link closing) async {
-    final transport = closing.transport!;
-    if (_link.isLinkUp) {
+  Future<bool> _closePlatformLink(BoundLink closing) async {
+    final transport = closing.transport;
+    if (_link is ConfiguredLink) {
       _stampWebEmbargo(transport, pickerClears: true);
     }
     _link = closing;
@@ -896,10 +835,10 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
     // reconnect-settle window — or closing). A platform-level connect can
     // complete AFTER we gave up on it (connect timeout, user cancel); release
     // such links so they can't leak.
-    final bool isActiveDevice =
-        _link.platformDeviceId.isNotEmpty && _link.platformDeviceId == deviceId;
-    if (!isActiveDevice ||
-        (isConnected && _link is! Connecting && !_link.isLinkUp)) {
+    final link = _link;
+    if (link is! BoundLink ||
+        link.platformDeviceId != deviceId ||
+        (isConnected && link is! Connecting && link is! ConfiguredLink)) {
       if (isConnected) {
         debugPrint('Releasing unexpected GATT link for $deviceId');
         unawaited(
@@ -918,10 +857,10 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
       return;
     }
 
-    _acceptDisconnect(_link, err);
+    _acceptDisconnect(link, err);
   }
 
-  void _acceptDisconnect(Link link, String? err) {
+  void _acceptDisconnect(BoundLink link, String? err) {
     final deviceId = link.platformDeviceId;
     // A disconnect while Connecting is how native stacks report a refused
     // connect: universal_ble also errors the connect() future from that event.
@@ -937,14 +876,13 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
     final name = link.displayName;
     // User-requested disconnects arrive Closing (wasActive false); setup
     // failures already emitted BleConnectionFailed.
-    final wasActive = link.isLinkUp;
+    final wasActive = link is ConfiguredLink;
     // During OTA the update UI owns the failure copy, and an accepted image's
     // reboot is success. A generic lost-link snackbar/outcome would race both.
-    final reportConnectionLost =
-        wasActive && !(link.transport?.isOtaActive ?? false);
+    final reportConnectionLost = wasActive && !link.transport.isOtaActive;
     if (wasActive) {
       _stampAlive(deviceId);
-      _stampWebEmbargo(link.transport!, pickerClears: true);
+      _stampWebEmbargo(link.transport, pickerClears: true);
       if (reportConnectionLost) {
         if (err != null && err.isNotEmpty) {
           _outcomes[deviceId] = Disconnected(err);
@@ -953,76 +891,64 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
         }
       }
     }
-    _teardownLink(link.transport!);
+    _teardownLink(link.transport);
     if (reportConnectionLost) _events.emit(BleConnectionLost(name));
     notifyListeners();
   }
 
   Future<void> _runPostConnectSetup(LinkTransport transport) async {
     final String deviceId = transport.deviceId;
-    final setup = SettingUp(transport, BtLinkState.connected);
+    final info = LinkInfo(transport);
+    final setup = SettingUp(info, SetupPhase.connected);
     _link = setup;
     notifyListeners();
 
+    Future<T> step<T>(Future<T> operation) async {
+      final result = await operation;
+      if (!identical(_link, setup)) throw const _StaleSetup();
+      return result;
+    }
+
     try {
-      setup.mtu = await transport.negotiateMtu();
-      if (!identical(_link, setup)) return;
-
-      await transport.discoverServices();
-      if (!identical(_link, setup)) return;
-
-      final deviceInfo = await transport.readDeviceInfo();
-      if (!identical(_link, setup)) return;
-      setup.info = deviceInfo;
+      info.mtu = await step(transport.negotiateMtu());
+      await step(transport.discoverServices());
+      info.deviceInfo = await step(transport.readDeviceInfo());
 
       // The KVS channel comes up BEFORE the ADC feed subscription: firmware
       // locks the KVS while the feed holds the device lock.
-      setup.phase = BtLinkState.readingConstants;
+      setup.phase = SetupPhase.readingConstants;
       notifyListeners();
 
-      final AdcConfig adcConfig = await transport.readAdcConfig();
-      if (!identical(_link, setup)) return;
-      setup.adcConfig = adcConfig;
+      final AdcConfig adcConfig = await step(transport.readAdcConfig());
 
-      await transport.openBackend();
-      if (!identical(_link, setup)) return;
+      await step(transport.openBackend());
       final backend = transport.backend;
       if (backend == null) {
         throw StateError('KVS channel unavailable on $deviceId');
       }
       // The stored name lands before the flash read: the rig's provenance
       // label is read off the link at doc delivery time.
-      setup.storedName = await backend.readDeviceName();
-      if (!identical(_link, setup)) return;
+      info.storedName = await step(backend.readDeviceName());
       notifyListeners();
 
-      final snapshot = await backend.readKvsSnapshot();
-      if (!identical(_link, setup)) return;
+      final snapshot = await step(backend.readKvsSnapshot());
       // A parse failure is a value (InvalidBoardCalibration), not a link
       // failure.
       final flash = DeviceFlash.fromKvs(snapshot, pgaGains: adcConfig.pgaGains);
       onDeviceFlash(deviceId, setup.displayName, backend, flash);
 
-      setup.phase = BtLinkState.subscribing;
+      setup.phase = SetupPhase.subscribing;
       notifyListeners();
 
-      await transport.subscribeToAdcFeed();
-      if (!identical(_link, setup)) return;
+      await step(transport.subscribeToAdcFeed());
 
       _onSampleRate(adcConfig.sampleRateHz);
-      _link = Ready(
-        LinkInfo(
-          transport: transport,
-          storedName: setup.storedName,
-          info: deviceInfo,
-          mtu: setup.mtu,
-          adcConfig: adcConfig,
-          telemetry: setup.telemetry,
-        ),
-      );
+      _link = Ready(info);
       _stampAlive(deviceId);
       notifyListeners();
       _startRssiPolling(transport);
+    } on _StaleSetup {
+      return;
     } catch (e) {
       if (!identical(_link, setup)) {
         debugPrint('Ignoring stale post-connect failure for $deviceId: $e');
@@ -1123,24 +1049,27 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
   }
 
   Future<void> disconnectSelectedDevice() async {
-    final Link link = _link;
-    if (link is! Connecting && !link.isLinkUp) return;
+    final link = _link;
+    if (link is! BoundLink || link is Closing || link is Releasing) return;
 
     // Stamped here, not in the callback: by the time it runs the state is
     // already `disconnecting`, so its `wasActive` check is false.
-    if (link.isLinkUp) _stampAlive(link.platformDeviceId);
+    if (link is ConfiguredLink) _stampAlive(link.platformDeviceId);
     if (link is Connecting) {
       _stampWebEmbargo(link.transport, pickerClears: false);
     }
-    final settled = await _closePlatformLink(Closing(link.transport!));
-    if (!settled && !(link.transport?.isSimulated ?? true)) {
+    final settled = await _closePlatformLink(Closing(link.transport));
+    if (!settled && !link.transport.isSimulated) {
       _events.emit(BleDisconnectTimeout(link.displayName));
       notifyListeners();
     }
   }
 
   void _deliverAdcData(Uint8List data) {
-    final telemetry = _link.telemetry;
+    final telemetry = switch (_link) {
+      final ConfiguredLink link => link.info.telemetry,
+      _ => null,
+    };
     if (telemetry == null) return;
     final n = data.length;
     final prevMin = telemetry.minAdcPacketBytes;
@@ -1157,13 +1086,14 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
   void _onValueChange(BleCharacteristicValue update) {
     final BleCharacteristicValue(:deviceId, :characteristicId, value: data) =
         update;
-    if (!_link.isLinkUp) return;
-    if (deviceId != _link.platformDeviceId) {
+    final link = _link;
+    if (link is! ConfiguredLink) return;
+    if (deviceId != link.platformDeviceId) {
       logTrace(
         () =>
             'Dropping notification outside an active link: $deviceId, '
             'characteristic $characteristicId (${data.length} B); '
-            'platform link is ${_link.platformDeviceId.isEmpty ? '(none)' : _link.platformDeviceId}',
+            'platform link is ${link.platformDeviceId}',
       );
       return;
     }
@@ -1173,9 +1103,9 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
     if (characteristicId == btChrAdcFeedId) {
       _deliverAdcData(data);
     } else if (characteristicId == btChrKvs) {
-      _backend?.handleKvsFrame(data);
+      link.transport.backend?.handleKvsFrame(data);
     } else if (characteristicId == btChrOtaControl) {
-      _link.transport?.handleOtaFrame(data);
+      link.transport.handleOtaFrame(data);
     } else {
       logTrace(
         () =>
@@ -1183,6 +1113,30 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
             '$characteristicId (${data.length} B)',
       );
     }
+  }
+
+  /// Synchronous teardown shared by disposal and hot restart. Returns the old
+  /// phase so the caller can decide whether its platform connection was live.
+  Link _silenceAndReleaseLocally() {
+    _onAdcData = _ignoreFeedData;
+    _onSampleRate = _ignoreSampleRate;
+    final link = _link;
+    if (link is BoundLink) link.transport.dispose();
+    // Invalidate an in-flight setup before hot restart's first await: its
+    // continuations use object identity, and teardown callbacks may never arrive.
+    _link = const NoLink();
+    _stopRssiPolling();
+    freshness.stop();
+    _reconnectPoke?.cancel();
+    _reconnectPoke = null;
+    return link;
+  }
+
+  @override
+  void dispose() {
+    _silenceAndReleaseLocally();
+    freshness.dispose();
+    super.dispose();
   }
 
   static void _ignoreFeedData(Uint8List data) {}
@@ -1200,20 +1154,8 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
   /// immediately; the async platform teardown then releases the browser-level
   /// connection so the new generation can reconnect the device.
   Future<void> shutdownForHotRestart() async {
-    _onAdcData = _ignoreFeedData;
-    _onSampleRate = _ignoreSampleRate;
-    final link = _link;
-    final transport = link.transport;
-    transport?.dispose();
-    // Invalidate an in-flight setup before the first await: its continuations
-    // use object identity, and teardown callbacks may never arrive.
-    _link = const NoLink();
-    _stopRssiPolling();
-    _freshnessWatcher.dispose();
-    _freshnessPoke?.cancel();
-    _freshnessPoke = null;
-    _reconnectPoke?.cancel();
-    _reconnectPoke = null;
+    final link = _silenceAndReleaseLocally();
+    final transport = link is BoundLink ? link.transport : null;
 
     try {
       if (_isScanning) {
@@ -1221,7 +1163,7 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
       }
       if (transport != null &&
           !transport.isSimulated &&
-          (link is Connecting || link.isLinkUp)) {
+          (link is Connecting || link is ConfiguredLink)) {
         await transport.disconnect();
       }
     } catch (_) {

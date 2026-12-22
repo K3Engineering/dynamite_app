@@ -6,8 +6,7 @@ import 'package:meta/meta.dart';
 /// Lifecycle of a single device's BLE link. Per-device by design, though today
 /// only one link is tracked at a time (see [BleLinkManager]).
 enum BtLinkState {
-  /// No user-visible connection. Background GATT cleanup may still block a
-  /// replacement while [BleLinkManager.linkBusy] remains true.
+  /// No connection or platform handle exists.
   idle,
 
   /// A `connect()` call is outstanding; not yet usable.
@@ -34,6 +33,11 @@ enum BtLinkState {
   /// Connect stays blocked in this state so one can never be issued against a
   /// half-torn-down link.
   disconnecting,
+
+  /// Background platform release after a failed or broken link. Unlike
+  /// [disconnecting], no user-requested disconnect is in flight. The manager
+  /// presents this as [idle] while keeping the single link slot occupied.
+  releasing,
 }
 
 /// A scanned device: identity, name, and the freshest advert's RSSI and time.

@@ -181,6 +181,37 @@ void main() {
       });
     });
 
+    test('setup metadata survives the transition to streaming', () {
+      fakeAsync((async) {
+        final mock = MockBlePlatform.instance;
+        mock.kvsStore[kvsFolderSettings]![kvsKeyDeviceName] = 'Rack 4';
+        final subscribeGate = Completer<void>();
+        mock.feedSubscribeGate = subscribeGate;
+        final (link, _) = wire();
+
+        unawaited(link.connectToDevice(deviceId));
+        async.elapse(const Duration(seconds: 4));
+        expect(link.linkState, BtLinkState.subscribing);
+        final pendingInfo = link.connectedDeviceInfo;
+        expect(pendingInfo, isNotNull);
+        expect(link.connectedStoredDeviceName, 'Rack 4');
+        expect(link.negotiatedMtu, 517);
+
+        subscribeGate.complete();
+        async.flushMicrotasks();
+
+        expect(link.isStreaming, isTrue);
+        expect(
+          link.connectedDeviceInfo?.manufacturer,
+          pendingInfo?.manufacturer,
+        );
+        expect(link.connectedStoredDeviceName, 'Rack 4');
+        expect(link.negotiatedMtu, 517);
+
+        teardownLink(async, link);
+      });
+    });
+
     test('firmware without Software Revision still connects', () {
       fakeAsync((async) {
         MockBlePlatform.instance.includeSoftwareRevision = false;
@@ -761,6 +792,21 @@ void main() {
         final callsAtTeardown = MockBlePlatform.instance.readRssiCalls;
         async.elapse(BleLinkManager.rssiPollInterval * 3);
         expect(MockBlePlatform.instance.readRssiCalls, callsAtTeardown);
+      });
+    });
+
+    test('dispose cancels RSSI polling', () {
+      fakeAsync((async) {
+        final (link, _) = wire();
+        unawaited(link.connectToDevice(deviceId));
+        async.elapse(const Duration(seconds: 4));
+        expect(link.isStreaming, isTrue);
+
+        link.dispose();
+        final callsAtDisposal = MockBlePlatform.instance.readRssiCalls;
+        async.elapse(BleLinkManager.rssiPollInterval * 3);
+
+        expect(MockBlePlatform.instance.readRssiCalls, callsAtDisposal);
       });
     });
 
