@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -16,6 +17,7 @@ import 'package:dynamite_app/services/app_events.dart';
 import 'package:dynamite_app/services/ble_link_manager.dart';
 import 'package:dynamite_app/services/data_hub.dart';
 import 'package:dynamite_app/services/demo_device.dart';
+import 'package:dynamite_app/services/device_freshness_ticker.dart';
 import 'package:dynamite_app/services/device_operation_tracker.dart';
 import 'package:dynamite_app/services/device_session_gate.dart';
 import 'package:dynamite_app/services/feed_health_tracker.dart';
@@ -38,6 +40,46 @@ void main() {
     UniversalBle.setInstance(MockBlePlatform.instance);
     MockBlePlatform.instance.resetKnobs();
   });
+
+  test(
+    'freshness ticks only while the Devices tab is visible and has devices',
+    () {
+      fakeAsync((async) {
+        final deviceCount = ValueNotifier(0);
+        final ticker = DeviceFreshnessTicker(
+          source: deviceCount,
+          hasDevices: () => deviceCount.value > 0,
+        );
+        var ticks = 0;
+        ticker.addListener(() => ticks++);
+
+        ticker.setVisible(true);
+        async.elapse(const Duration(seconds: 2));
+        expect(ticks, 0);
+
+        deviceCount.value = 1;
+        async.elapse(const Duration(seconds: 3));
+        expect(ticks, 3);
+
+        deviceCount.value = 0;
+        async.elapse(const Duration(seconds: 2));
+        expect(ticks, 3);
+
+        deviceCount.value = 1;
+        async.elapse(const Duration(seconds: 1));
+        expect(ticks, 4);
+
+        ticker.setVisible(false);
+        async.elapse(const Duration(seconds: 2));
+        expect(ticks, 4);
+
+        ticker.stop();
+        ticker.stop();
+        ticker.dispose();
+        deviceCount.dispose();
+      });
+    },
+  );
 
   testWidgets('DevicesTab opens LoadCellWiringScreen without a linked device', (
     tester,
@@ -102,6 +144,7 @@ void main() {
         providers: [
           ChangeNotifierProvider.value(value: gate),
           ChangeNotifierProvider.value(value: link),
+          ChangeNotifierProvider.value(value: link.freshness),
           ChangeNotifierProvider.value(value: recording),
         ],
         child: MaterialApp(
@@ -428,6 +471,7 @@ class _DevicesFixture {
       ChangeNotifierProvider.value(value: hub),
       ChangeNotifierProvider.value(value: gate),
       ChangeNotifierProvider.value(value: link),
+      ChangeNotifierProvider.value(value: link.freshness),
       ChangeNotifierProvider.value(value: rig),
       ChangeNotifierProvider.value(value: recording),
       ChangeNotifierProvider.value(value: firmware),

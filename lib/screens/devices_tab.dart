@@ -7,6 +7,7 @@ import 'package:universal_ble/universal_ble.dart';
 import '../models/bt_scan.dart';
 import '../services/ble_link_manager.dart';
 import '../services/demo_device.dart';
+import '../services/device_freshness_ticker.dart';
 import '../services/device_session_gate.dart';
 import '../services/feed_health_tracker.dart';
 import '../services/rig_state.dart';
@@ -46,6 +47,7 @@ class _DevicesTabState extends State<DevicesTab> {
   @override
   Widget build(BuildContext context) {
     final bt = context.watch<BleLinkManager>();
+    context.watch<DeviceFreshnessTicker>();
     final gate = context.watch<DeviceSessionGate>();
     final maintenance = gate.maintenance;
     final scheme = Theme.of(context).colorScheme;

@@ -9,13 +9,13 @@ import 'adc_protocol.dart';
 import 'bt_device_config.dart';
 import '../models/bt_scan.dart';
 import 'ota_client.dart';
+import 'device_freshness_ticker.dart';
 import 'link_backend.dart';
 import 'link_transport.dart';
 import '../models/device_flash.dart';
 import '../models/device_info.dart';
 import '../models/device_name.dart';
 import 'firmware_link.dart';
-import '../utils/edge_watcher.dart';
 import '../utils/future_chain.dart';
 import '../utils/log.dart';
 
@@ -447,29 +447,8 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
 
   Timer? _rssiPollTimer;
 
-  bool _devicesTabVisible = false;
-
-  void setDevicesTabVisible(bool visible) {
-    if (_devicesTabVisible == visible) return;
-    _devicesTabVisible = visible;
-    // No notifyListeners here (view-only flag); poll the watcher directly.
-    _freshnessWatcher.check();
-  }
-
-  Timer? _freshnessPoke;
-  late final EdgeWatcher<bool> _freshnessWatcher;
-
-  void _onFreshnessEdge(bool running) {
-    if (running) {
-      _freshnessPoke = Timer.periodic(
-        const Duration(seconds: 1),
-        (_) => notifyListeners(),
-      );
-    } else {
-      _freshnessPoke?.cancel();
-      _freshnessPoke = null;
-    }
-  }
+  /// Rebuilds relative device ages without notifying link-state listeners.
+  late final DeviceFreshnessTicker freshness;
 
   void Function(Uint8List data) _onAdcData;
 
@@ -652,14 +631,9 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
     UniversalBle.onConnectionParametersChange = _onConnectionParametersChange;
     UniversalBle.onValueChange = _onValueChange;
 
-    // Poll on every notify (the manager notifies for many reasons): the
-    // watcher starts the poke when the tab needs per-second freshness and
-    // stops it otherwise.
-    _freshnessWatcher = EdgeWatcher<bool>(
-      sources: [this],
-      now: () => _devicesTabVisible && _devices.isNotEmpty,
-      seed: false,
-      effect: _onFreshnessEdge,
+    freshness = DeviceFreshnessTicker(
+      source: this,
+      hasDevices: () => _devices.isNotEmpty,
     );
 
     // Assigning onAvailabilityChange above also initiates the initial query.
@@ -1187,6 +1161,12 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
     }
   }
 
+  @override
+  void dispose() {
+    freshness.dispose();
+    super.dispose();
+  }
+
   static void _ignoreFeedData(Uint8List data) {}
 
   static void _ignoreSampleRate(int sampleRateHz) {}
@@ -1211,9 +1191,7 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
     // use object identity, and teardown callbacks may never arrive.
     _link = const NoLink();
     _stopRssiPolling();
-    _freshnessWatcher.dispose();
-    _freshnessPoke?.cancel();
-    _freshnessPoke = null;
+    freshness.stop();
     _reconnectPoke?.cancel();
     _reconnectPoke = null;
 

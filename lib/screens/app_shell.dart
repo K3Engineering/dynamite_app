@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../services/app_events.dart';
-import '../services/ble_link_manager.dart';
+import '../services/device_freshness_ticker.dart';
 import '../widgets/snackbars.dart';
 import '../widgets/wide_layout.dart';
 import 'live_tab.dart';
@@ -30,9 +30,9 @@ class AppShellState extends State<AppShell> {
   int _currentIndex = 0;
   StreamSubscription<AppEvent>? _eventsSub;
 
-  /// App-lifetime link manager for the tab-visibility poke; captured in
-  /// [initState].
-  late final BleLinkManager _link = context.read<BleLinkManager>();
+  /// App-lifetime ticker for the tab-visibility poke; captured in [initState].
+  late final DeviceFreshnessTicker _freshness = context
+      .read<DeviceFreshnessTicker>();
 
   static const _tabs = [
     _TabDef(icon: Icons.show_chart, label: 'Live'),
@@ -97,11 +97,11 @@ class AppShellState extends State<AppShell> {
   /// Tab-activation side effects, driven from here (the owner of the tab
   /// index) so the tabs themselves stay stateless:
   ///  * Devices tab visible: start the on-screen-only device-row freshness
-  ///    poke (see [BleLinkManager.setDevicesTabVisible]). RSSI polling is NOT
+  ///    poke (see [DeviceFreshnessTicker.setVisible]). RSSI polling is NOT
   ///    started here — it runs for the link's whole streaming lifetime
   ///    regardless of which tab is visible.
   void _onTabActivated(int index) {
-    _link.setDevicesTabVisible(index == 2);
+    _freshness.setVisible(index == 2);
   }
 
   @override
