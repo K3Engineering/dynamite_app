@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/display_unit.dart';
 import '../models/load_cell.dart';
+import '../models/stats_table_options.dart';
 import 'channel_palette.dart';
 
 @immutable
@@ -13,7 +14,7 @@ class ChannelStatsRow {
     this.stale = false,
   });
 
-  /// Row label shown in the leading column.
+  /// Row label shown in the leading column (or heading in the row layout).
   final String label;
 
   /// One value per channel, in [ChannelStatsTable.unit] units; null means the
@@ -28,7 +29,8 @@ class ChannelStatsRow {
 }
 
 /// Per-channel header and stats. Tapping any channel cell toggles its owner-
-/// defined visibility; an unassigned channel has no separate action.
+/// defined visibility. [clipped] is live-only raw ADC status: the first stat
+/// row receives the warning in [ClipIndicatorStyle.liveCell] mode.
 class ChannelStatsTable extends StatelessWidget {
   new({
     super.key,
@@ -38,6 +40,9 @@ class ChannelStatsTable extends StatelessWidget {
     required this.onToggleChannel,
     required this.unit,
     required this.rows,
+    required this.layout,
+    required this.channelHeaderStyle,
+    required this.clipIndicatorStyle,
     this.clipped,
   }) : assert(
          _oneValuePerChannel(
@@ -75,20 +80,485 @@ class ChannelStatsTable extends StatelessWidget {
   /// Called with the channel index when any of its cells is tapped.
   final ValueChanged<int> onToggleChannel;
 
-  /// Unit the row [ChannelStatsRow.values] are expressed in.
   final DisplayUnit unit;
-
-  /// Stat rows below the channel header.
   final List<ChannelStatsRow> rows;
 
-  /// Per-channel ADC-rail flag; null = no status display.
+  /// Per-channel ADC-rail flag; null = no live status (recorded sessions).
   final List<bool>? clipped;
 
-  // The icon/text row is 16, followed by 4 padding, a 3-high bar and 8 padding.
-  // The label gutter reserves this height so its first stat aligns with Live.
-  static const double _channelHeaderHeight = 31;
+  final StatsTableLayout layout;
+  final ChannelHeaderStyle channelHeaderStyle;
+  final ClipIndicatorStyle clipIndicatorStyle;
 
-  /// Height of a value plus [_TableCellValue]'s 1-pixel vertical padding.
+  double get _columnHeaderHeight =>
+      layout == StatsTableLayout.twoDeckHeader ? 45 : 31;
+
+  bool _isClipped(int channel) => clipped?[channel] ?? false;
+
+  bool _showHeaderClip(int channel) =>
+      clipIndicatorStyle == ClipIndicatorStyle.headerIcon &&
+      activeChannels[channel] &&
+      _isClipped(channel);
+
+  bool _highlightLiveCell(int channel) =>
+      clipIndicatorStyle == ClipIndicatorStyle.liveCell && _isClipped(channel);
+
+  Color _channelBarColor(BuildContext context, int channel) =>
+      activeChannels[channel]
+      ? getChannelColor(channel)
+      : Theme.of(context).colorScheme.outline.withValues(alpha: 0.3);
+
+  TextStyle _channelLabelStyle(BuildContext context, int channel) {
+    final scheme = Theme.of(context).colorScheme;
+    final color = channelHeaderStyle == ChannelHeaderStyle.pills
+        ? (activeChannels[channel]
+              ? scheme.onSurface
+              : scheme.outline.withValues(alpha: 0.7))
+        : (activeChannels[channel]
+              ? getChannelColor(channel)
+              : scheme.outline.withValues(alpha: 0.5));
+    return Theme.of(context).textTheme.labelSmall!.copyWith(color: color);
+  }
+
+  Widget _plainChannelLabel(BuildContext context, int channel) => Text(
+    labels[channel],
+    textAlign: .right,
+    style: _channelLabelStyle(context, channel),
+    maxLines: 1,
+    overflow: .ellipsis,
+  );
+
+  Widget _pillChannelLabel(BuildContext context, int channel) {
+    final scheme = Theme.of(context).colorScheme;
+    final active = activeChannels[channel];
+    final channelColor = getChannelColor(channel);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: active ? channelColor.withValues(alpha: 0.08) : scheme.surface,
+          border: Border.all(
+            color: active
+                ? channelColor.withValues(alpha: 0.55)
+                : scheme.outlineVariant,
+          ),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Column(
+            children: [
+              Expanded(
+                child: Align(
+                  alignment: .centerRight,
+                  child: _plainChannelLabel(context, channel),
+                ),
+              ),
+              _ChannelBar(
+                color: _channelBarColor(context, channel),
+                dashed: active && unassignedChannels[channel],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _eyeIcon(BuildContext context, int channel) => SizedBox(
+    width: 20,
+    height: 16,
+    child: Icon(
+      activeChannels[channel]
+          ? Icons.visibility_outlined
+          : Icons.visibility_off_outlined,
+      size: 14,
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    ),
+  );
+
+  Widget _headerClipIcon(BuildContext context, int channel) => Tooltip(
+    key: ValueKey('channel-header-clip-$channel'),
+    message:
+        '${rigSlotTitle(channel)} is at the ADC rail. The reading is clipping.',
+    child: Icon(
+      Icons.warning_rounded,
+      size: 14,
+      color: Theme.of(context).colorScheme.error,
+    ),
+  );
+
+  Widget _twoDeckUtilityStatus(BuildContext context, int channel) {
+    final scheme = Theme.of(context).colorScheme;
+    final showClip = _showHeaderClip(channel);
+    return Stack(
+      children: [
+        Text(
+          rigSlotTitle(channel),
+          style: TextStyle(
+            fontSize: 9.5,
+            color: showClip ? Colors.transparent : scheme.outline,
+          ),
+        ),
+        if (activeChannels[channel])
+          IgnorePointer(
+            ignoring: !showClip,
+            child: AnimatedOpacity(
+              opacity: showClip ? 1 : 0,
+              duration: showClip
+                  ? Duration.zero
+                  : const Duration(milliseconds: 800),
+              child: Row(
+                mainAxisSize: .min,
+                children: [
+                  _headerClipIcon(context, channel),
+                  const SizedBox(width: 2),
+                  Text(
+                    'CLIP',
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: .bold,
+                      color: scheme.error,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _columnHeaderContents(BuildContext context, int channel) {
+    if (layout == StatsTableLayout.twoDeckHeader) {
+      return Column(
+        children: [
+          SizedBox(
+            height: 15,
+            child: FittedBox(
+              fit: .scaleDown,
+              alignment: .centerLeft,
+              child: Row(
+                mainAxisSize: .min,
+                children: [
+                  _twoDeckUtilityStatus(context, channel),
+                  if (channelHeaderStyle == ChannelHeaderStyle.eyeIcons) ...[
+                    const SizedBox(width: 4),
+                    _eyeIcon(context, channel),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          if (channelHeaderStyle == ChannelHeaderStyle.pills)
+            SizedBox(height: 22, child: _pillChannelLabel(context, channel))
+          else ...[
+            Padding(
+              padding: const EdgeInsets.only(left: 2, right: 2, bottom: 4),
+              child: SizedBox(
+                height: 15,
+                child: _plainChannelLabel(context, channel),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: _ChannelBar(
+                color: _channelBarColor(context, channel),
+                dashed: activeChannels[channel] && unassignedChannels[channel],
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
+        ],
+      );
+    }
+
+    if (channelHeaderStyle == ChannelHeaderStyle.pills) {
+      return Column(
+        children: [
+          SizedBox(height: 23, child: _pillChannelLabel(context, channel)),
+          const SizedBox(height: 8),
+        ],
+      );
+    }
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 4, left: 4, right: 4),
+          child: SizedBox(
+            height: 16,
+            child: Row(
+              mainAxisAlignment: .end,
+              children: [
+                Flexible(child: _eyeIcon(context, channel)),
+                if (clipIndicatorStyle == ClipIndicatorStyle.headerIcon)
+                  Flexible(
+                    child: SizedBox(
+                      width: 20,
+                      height: 16,
+                      child: activeChannels[channel]
+                          ? _ClipStatusIcon(
+                              clipped: _isClipped(channel),
+                              channel: channel,
+                            )
+                          : null,
+                    ),
+                  ),
+                Flexible(child: _plainChannelLabel(context, channel)),
+              ],
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8, left: 2, right: 2),
+          child: _ChannelBar(
+            color: _channelBarColor(context, channel),
+            dashed: activeChannels[channel] && unassignedChannels[channel],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _columnHeader(BuildContext context, int channel) => Tooltip(
+    message:
+        '${activeChannels[channel] ? 'Hide' : 'Show'} ${rigSlotTitle(channel)}',
+    child: _TappableChannelCell(
+      key: ValueKey('channel-stats-header-$channel'),
+      channel: channel,
+      active: activeChannels[channel],
+      onTap: () => onToggleChannel(channel),
+      child: SizedBox(
+        height: _columnHeaderHeight,
+        child: _columnHeaderContents(context, channel),
+      ),
+    ),
+  );
+
+  Widget _tableCell(
+    int channel,
+    int rowIndex,
+    TextStyle? textStyle, {
+    bool transposed = false,
+  }) {
+    final row = rows[rowIndex];
+    final unassigned = activeChannels[channel] && unassignedChannels[channel];
+    return _TableCellValue(
+      key: rowIndex == 0 ? ValueKey('channel-live-value-$channel') : null,
+      channel: channel,
+      value: transposed && unassigned ? null : row.values[channel],
+      unit: unit,
+      isActive: activeChannels[channel],
+      isStale: row.stale || (transposed && unassigned),
+      textStyle: textStyle,
+      railIndicator:
+          rowIndex == 0 &&
+          clipped != null &&
+          clipIndicatorStyle == ClipIndicatorStyle.liveCell,
+      clipped: rowIndex == 0 && _highlightLiveCell(channel),
+      tappable: !transposed,
+      onTap: () => onToggleChannel(channel),
+    );
+  }
+
+  Widget _channelsAsColumns(
+    BuildContext context,
+    TextStyle? headerStyle,
+    TextStyle? normalStyle,
+    TextStyle? emphasizedStyle,
+    double normalRowHeight,
+    double emphasizedRowHeight,
+  ) {
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: .stretch,
+        children: [
+          Column(
+            mainAxisSize: .min,
+            crossAxisAlignment: .start,
+            children: [
+              SizedBox(
+                height: _columnHeaderHeight,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 13),
+                  child: Text(
+                    'In ${unit.symbol}',
+                    key: const ValueKey('channel-stats-unit'),
+                    style: headerStyle,
+                  ),
+                ),
+              ),
+              for (final row in rows)
+                SizedBox(
+                  height: row.emphasized
+                      ? emphasizedRowHeight
+                      : normalRowHeight,
+                  child: Align(
+                    alignment: .centerLeft,
+                    child: Text(row.label, style: headerStyle),
+                  ),
+                ),
+            ],
+          ),
+          for (int i = 0; i < labels.length; i++)
+            Expanded(
+              child: Column(
+                mainAxisSize: .min,
+                crossAxisAlignment: .stretch,
+                children: [
+                  _columnHeader(context, i),
+                  if (activeChannels[i] && unassignedChannels[i])
+                    Expanded(
+                      child: _TappableChannelCell(
+                        channel: i,
+                        active: true,
+                        onTap: () => onToggleChannel(i),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 2),
+                          child: _UnassignedChannelPanel(
+                            railIndicator:
+                                clipped != null &&
+                                clipIndicatorStyle ==
+                                    ClipIndicatorStyle.liveCell,
+                            clipped: _highlightLiveCell(i),
+                            channel: i,
+                            clipHeight: emphasizedRowHeight,
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    for (final (index, row) in rows.indexed)
+                      _tableCell(
+                        i,
+                        index,
+                        row.emphasized ? emphasizedStyle : normalStyle,
+                      ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _transposedChannelHeader(BuildContext context, int channel) {
+    if (channelHeaderStyle == ChannelHeaderStyle.pills) {
+      return Padding(
+        padding: const EdgeInsets.only(right: 4),
+        child: _pillChannelLabel(context, channel),
+      );
+    }
+    return Row(
+      children: [
+        SizedBox(width: 14, child: _eyeIcon(context, channel)),
+        const SizedBox(width: 4),
+        Container(
+          width: 3,
+          height: 14,
+          color: _channelBarColor(context, channel),
+        ),
+        const SizedBox(width: 4),
+        Expanded(
+          child: Text(
+            activeChannels[channel] && unassignedChannels[channel]
+                ? '${labels[channel]} · No cell specs'
+                : labels[channel],
+            style: _channelLabelStyle(context, channel),
+            maxLines: 1,
+            overflow: .ellipsis,
+          ),
+        ),
+        if (_showHeaderClip(channel)) _headerClipIcon(context, channel),
+      ],
+    );
+  }
+
+  Widget _channelsAsRows(
+    BuildContext context,
+    TextStyle? headerStyle,
+    TextStyle? normalStyle,
+    TextStyle? emphasizedStyle,
+    double normalRowHeight,
+    double emphasizedRowHeight,
+  ) {
+    final rowHeight = normalRowHeight > emphasizedRowHeight
+        ? normalRowHeight
+        : emphasizedRowHeight;
+    return Column(
+      children: [
+        SizedBox(
+          height: 20,
+          child: Row(
+            children: [
+              Expanded(
+                flex: 2,
+                child: Text('Channel (${unit.symbol})', style: headerStyle),
+              ),
+              for (final row in rows)
+                Expanded(
+                  child: Text(
+                    row.label,
+                    textAlign: .right,
+                    style: headerStyle,
+                    maxLines: 1,
+                    overflow: .ellipsis,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        for (int i = 0; i < labels.length; i++)
+          Tooltip(
+            message:
+                '${activeChannels[i] ? 'Hide' : 'Show'} ${rigSlotTitle(i)}',
+            child: _TappableChannelCell(
+              key: ValueKey('channel-stats-header-$i'),
+              channel: i,
+              active: activeChannels[i],
+              onTap: () => onToggleChannel(i),
+              child: Container(
+                height: rowHeight + 4,
+                decoration: BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(
+                      color: Theme.of(context).colorScheme.outlineVariant
+                          .withValues(alpha: 0.45),
+                    ),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      flex: 2,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: _transposedChannelHeader(context, i),
+                      ),
+                    ),
+                    for (final (index, row) in rows.indexed)
+                      Expanded(
+                        child: FittedBox(
+                          fit: .scaleDown,
+                          alignment: .centerRight,
+                          child: _tableCell(
+                            i,
+                            index,
+                            row.emphasized ? emphasizedStyle : normalStyle,
+                            transposed: true,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
   static double _valueRowHeight(BuildContext context, TextStyle? style) {
     final painter = TextPainter(
       text: TextSpan(text: '0', style: style),
@@ -100,93 +570,8 @@ class ChannelStatsTable extends StatelessWidget {
     return height;
   }
 
-  static Widget? _statusIcon({
-    required bool clipped,
-    required bool active,
-    required int channel,
-  }) {
-    if (!active) return null;
-    return _ClipStatusIcon(clipped: clipped, channel: channel);
-  }
-
-  Widget _channelHeader(BuildContext context, int i) {
-    final staleColor = Theme.of(context).colorScheme.outline;
-    final active = activeChannels[i];
-    final unassigned = active && unassignedChannels[i];
-    final color = active
-        ? getChannelColor(i)
-        : staleColor.withValues(alpha: 0.3);
-    return Tooltip(
-      message: '${active ? 'Hide' : 'Show'} ${rigSlotTitle(i)}',
-      child: _TappableChannelCell(
-        key: ValueKey('channel-stats-header-$i'),
-        channel: i,
-        active: active,
-        onTap: () => onToggleChannel(i),
-        child: SizedBox(
-          height: _channelHeaderHeight,
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4, left: 4, right: 4),
-                child: SizedBox(
-                  height: 16,
-                  child: Row(
-                    mainAxisAlignment: .end,
-                    children: [
-                      SizedBox(
-                        width: 20,
-                        height: 16,
-                        child: Icon(
-                          active
-                              ? Icons.visibility_outlined
-                              : Icons.visibility_off_outlined,
-                          size: 14,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                      // Fixed-width slot so the label never reflows.
-                      SizedBox(
-                        width: 20,
-                        height: 16,
-                        child: _statusIcon(
-                          clipped: clipped?[i] ?? false,
-                          active: active,
-                          channel: i,
-                        ),
-                      ),
-                      Flexible(
-                        child: Text(
-                          labels[i],
-                          textAlign: .right,
-                          style: Theme.of(context).textTheme.labelSmall
-                              ?.copyWith(
-                                color: active
-                                    ? getChannelColor(i)
-                                    : staleColor.withValues(alpha: 0.5),
-                              ),
-                          maxLines: 1,
-                          overflow: .ellipsis,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8, left: 2, right: 2),
-                child: _ChannelBar(color: color, dashed: unassigned),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    final channelCount = labels.length;
     final headerStyle = Theme.of(context).textTheme.labelSmall
         ?.copyWith(fontWeight: FontWeight.bold);
     const tabularFigures = [FontFeature.tabularFigures()];
@@ -199,74 +584,25 @@ class ChannelStatsTable extends StatelessWidget {
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: Stack(
-        children: [
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: .stretch,
-              children: [
-                Column(
-                  mainAxisSize: .min,
-                  crossAxisAlignment: .start,
-                  children: [
-                    const SizedBox(height: _channelHeaderHeight),
-                    for (final row in rows)
-                      SizedBox(
-                        height: row.emphasized
-                            ? emphasizedRowHeight
-                            : normalRowHeight,
-                        child: Align(
-                          alignment: .centerLeft,
-                          child: Text(row.label, style: headerStyle),
-                        ),
-                      ),
-                  ],
-                ),
-                for (int i = 0; i < channelCount; i++)
-                  Expanded(
-                    child: Column(
-                      mainAxisSize: .min,
-                      crossAxisAlignment: .stretch,
-                      children: [
-                        _channelHeader(context, i),
-                        if (activeChannels[i] && unassignedChannels[i])
-                          Expanded(
-                            child: _TappableChannelCell(
-                              channel: i,
-                              active: true,
-                              onTap: () => onToggleChannel(i),
-                              child: const Padding(
-                                padding: EdgeInsets.symmetric(horizontal: 2),
-                                child: _UnassignedChannelPanel(),
-                              ),
-                            ),
-                          )
-                        else
-                          for (final row in rows)
-                            _TableCellValue(
-                              channel: i,
-                              value: row.values[i],
-                              unit: unit,
-                              isActive: activeChannels[i],
-                              isStale: row.stale,
-                              textStyle: row.emphasized
-                                  ? emphasizedStyle
-                                  : monoStyle,
-                              onTap: () => onToggleChannel(i),
-                            ),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          Positioned(
-            top: 13,
-            left: 0,
-            child: Text('In ${unit.symbol}', style: headerStyle),
-          ),
-        ],
-      ),
+      child: switch (layout) {
+        StatsTableLayout.channelsAsRows => _channelsAsRows(
+          context,
+          headerStyle,
+          monoStyle,
+          emphasizedStyle,
+          normalRowHeight,
+          emphasizedRowHeight,
+        ),
+        StatsTableLayout.channelsAsColumns ||
+        StatsTableLayout.twoDeckHeader => _channelsAsColumns(
+          context,
+          headerStyle,
+          monoStyle,
+          emphasizedStyle,
+          normalRowHeight,
+          emphasizedRowHeight,
+        ),
+      },
     );
   }
 }
@@ -320,28 +656,48 @@ class _DashedBarPainter extends CustomPainter {
       oldDelegate.color != color;
 }
 
-/// The stats substitute for an active channel with no load cell. Bare text on
-/// the scaffold background: a 1-cell rig in force units leaves three columns
-/// in this state permanently, so any fill/border here reads louder than the
-/// live numbers beside it. "No cell specs" names the missing configuration
-/// (capacity / sensitivity) rather than claiming nothing is wired in — the
-/// device cannot detect whether a cell is plugged in.
+/// The rail layer over an unassigned channel. Only its Live-height header
+/// turns red: the rest keeps naming the missing conversion configuration.
 class _UnassignedChannelPanel extends StatelessWidget {
-  const new();
+  const new({
+    required this.railIndicator,
+    required this.clipped,
+    required this.channel,
+    required this.clipHeight,
+  });
+
+  final bool railIndicator;
+  final bool clipped;
+  final int channel;
+  final double clipHeight;
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Text(
-        // Two lines: the longest word fits a narrow phone column, and the
-        // extra height fits inside even a two-row session stats table.
-        'No cell\nspecs',
-        textAlign: .center,
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-          height: 1.2,
-          color: Theme.of(context).colorScheme.outline,
+    return Column(
+      children: [
+        if (railIndicator)
+          _ClipHighlight(
+            key: clipped ? ValueKey('channel-live-clip-$channel') : null,
+            channel: channel,
+            clipped: clipped,
+            height: clipHeight,
+            child: const SizedBox.expand(),
+          )
+        else
+          SizedBox(height: clipHeight),
+        Expanded(
+          child: Center(
+            child: Text(
+              'No cell\nspecs',
+              textAlign: .center,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                height: 1.2,
+                color: Theme.of(context).colorScheme.outline,
+              ),
+            ),
+          ),
         ),
-      ),
+      ],
     );
   }
 }
@@ -352,7 +708,6 @@ class _UnassignedChannelPanel extends StatelessWidget {
 class _ClipStatusIcon extends StatefulWidget {
   const new({required this.clipped, required this.channel});
 
-  /// Instantaneous rail flag.
   final bool clipped;
   final int channel;
 
@@ -363,9 +718,6 @@ class _ClipStatusIcon extends StatefulWidget {
 }
 
 class _ClipStatusIconState extends State<_ClipStatusIcon> {
-  /// Whether the icon is fully faded and unmounted. A never-clipped channel
-  /// mounts nothing, and the initial zero-opacity build never animates, so
-  /// [AnimatedOpacity.onEnd] alone can't be relied on.
   bool _gone = true;
 
   @override
@@ -377,8 +729,6 @@ class _ClipStatusIconState extends State<_ClipStatusIcon> {
   @override
   void didUpdateWidget(_ClipStatusIcon oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // The zero-duration fade-in makes the reappearance instant in this
-    // build; no setState needed since a build follows didUpdateWidget.
     if (widget.clipped) _gone = false;
   }
 
@@ -394,6 +744,7 @@ class _ClipStatusIconState extends State<_ClipStatusIcon> {
       duration: widget.clipped ? Duration.zero : _ClipStatusIcon._fadeOut,
       onEnd: _onFadeEnd,
       child: Tooltip(
+        key: ValueKey('channel-header-clip-${widget.channel}'),
         message:
             '${rigSlotTitle(widget.channel)} is at the ADC rail. The reading is clipping.',
         child: Icon(
@@ -402,6 +753,43 @@ class _ClipStatusIconState extends State<_ClipStatusIcon> {
           color: Theme.of(context).colorScheme.error,
         ),
       ),
+    );
+  }
+}
+
+/// Fixed geometry around a Live cell; only its background animates, so a
+/// railing channel never changes the table's width or the value's position.
+class _ClipHighlight extends StatelessWidget {
+  const new({
+    super.key,
+    required this.channel,
+    required this.clipped,
+    required this.child,
+    this.height,
+  });
+
+  final int channel;
+  final bool clipped;
+  final Widget child;
+  final double? height;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return AnimatedContainer(
+      height: height,
+      duration: clipped ? Duration.zero : const Duration(milliseconds: 800),
+      decoration: BoxDecoration(
+        color: clipped ? scheme.error : scheme.error.withValues(alpha: 0),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: clipped
+          ? Tooltip(
+              message:
+                  '${rigSlotTitle(channel)} is at the ADC rail. The raw input is clipping.',
+              child: child,
+            )
+          : child,
     );
   }
 }
@@ -438,12 +826,16 @@ class _TappableChannelCell extends StatelessWidget {
 
 class _TableCellValue extends StatelessWidget {
   const new({
+    super.key,
     required this.channel,
     required this.value,
     required this.unit,
     required this.isActive,
     required this.isStale,
     required this.textStyle,
+    required this.railIndicator,
+    required this.clipped,
+    required this.tappable,
     required this.onTap,
   });
 
@@ -455,34 +847,51 @@ class _TableCellValue extends StatelessWidget {
   final bool isActive;
   final bool isStale;
   final TextStyle? textStyle;
+  final bool railIndicator;
+  final bool clipped;
+  final bool tappable;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final staleColor = Theme.of(context).colorScheme.outline;
+    final scheme = Theme.of(context).colorScheme;
+    final staleColor = scheme.outline;
     final value = this.value;
 
     final String displayText = !isActive
         ? '--'
         : (value == null ? '—' : unit.formatValueOnly(value));
-    final color = !isActive
+    final color = clipped
+        ? scheme.onError
+        : !isActive
         ? staleColor.withValues(alpha: 0.4)
         : ((isStale || value == null) ? staleColor : null);
 
+    final text = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 1, horizontal: 1),
+      child: Text(
+        displayText,
+        textAlign: .right,
+        style: textStyle?.copyWith(color: color),
+        maxLines: 1,
+        overflow: .visible,
+      ),
+    );
+
+    final cell = railIndicator
+        ? _ClipHighlight(
+            key: clipped ? ValueKey('channel-live-clip-$channel') : null,
+            channel: channel,
+            clipped: clipped,
+            child: text,
+          )
+        : text;
+    if (!tappable) return cell;
     return _TappableChannelCell(
       channel: channel,
       active: isActive,
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 1, horizontal: 1),
-        child: Text(
-          displayText,
-          textAlign: .right,
-          style: textStyle?.copyWith(color: color),
-          maxLines: 1,
-          overflow: .visible,
-        ),
-      ),
+      child: cell,
     );
   }
 }

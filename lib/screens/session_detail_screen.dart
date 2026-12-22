@@ -183,6 +183,9 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
                   .catchError(_showActionError),
             ),
             unit: unit,
+            layout: settings.statsTableLayout,
+            channelHeaderStyle: settings.channelHeaderStyle,
+            clipIndicatorStyle: settings.clipIndicatorStyle,
             rows: [
               ChannelStatsRow(
                 label: 'Peak',
