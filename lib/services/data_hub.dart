@@ -12,6 +12,9 @@ import '../models/board_calibration.dart';
 import '../models/channel_calibration.dart';
 import '../models/channel_converter.dart';
 import '../models/channel_limits.dart';
+import '../models/derived_channel.dart';
+import '../models/derived_dispatch.dart';
+import '../models/derived_series.dart';
 import '../models/hub_event.dart';
 import '../models/load_cell.dart';
 import '../models/display_unit.dart';
@@ -30,9 +33,11 @@ import 'tare_controller.dart';
 /// the previous sample's value across a gap, so every stored value is a real
 /// ADC reading and downstream consumers need no magic-value checks.
 ///
-/// Channel count is [kAdcChannelCount]; channel index == storage index ==
-/// display index.
+/// Hardware channel count is [kAdcChannelCount]; channel index == storage
+/// index == display index. Derived channels (ids >= kAdcChannelCount, see
+/// `derived_channel.dart`) ride along via [DerivedDispatch].
 class DataHub extends ChangeNotifier
+    with DerivedDispatch
     implements
         GraphDataSource,
         AdcSink,
@@ -158,6 +163,73 @@ class DataHub extends ChangeNotifier
     growable: false,
   );
 
+  /// The rig's math-channel profile; [MathProfile.specs] is the
+  /// derived-channel set, in id order (id = kAdcChannelCount + index); see
+  /// `derived_channel.dart`.
+  MathProfile _mathProfile = MathProfile.none();
+
+  /// The derived-channel set the runtimes are built over
+  /// ([_mathProfile]'s specs).
+  @override
+  List<DerivedChannelSpec> get derivedSpecs => _mathProfile.specs;
+
+  /// Per-spec ingest runtimes (see [DerivedChannelRuntime]); null slots
+  /// can't bind on the current calibration set (a member without a board
+  /// map or load cell). Rebuilt whole (never incrementally patched) when
+  /// the calibration set or the config changes; NORMALIZED channels also
+  /// rebuild on tare edges (their ratio bakes the member tares; blends
+  /// store tare-free values and only rebind their display map).
+  List<DerivedChannelRuntime?> _derived = const [];
+
+  /// Replace the math-channel profile (config edge); rebuilds all runtimes.
+  void updateMathProfile(MathProfile profile) {
+    _mathProfile = profile;
+    _rebuildDerived();
+    notifyListeners();
+  }
+
+  /// Rebuild the derived runtimes from the current calibration set and the
+  /// retained window (maps/weights/tares both change the series — there is
+  /// no delta to patch). [ratiosOnly] skips blends: their series is
+  /// tare-free, so tare edges don't touch them.
+  void _rebuildDerived({bool ratiosOnly = false}) {
+    final calibrations = [
+      for (int c = 0; c < kAdcChannelCount; c++) calibrationFor(c),
+    ];
+    final next = <DerivedChannelRuntime?>[];
+    final scratch = Int32List(kAdcChannelCount);
+    for (int i = 0; i < derivedSpecs.length; i++) {
+      if (ratiosOnly && !derivedSpecs[i].normalize) {
+        next.add(i < _derived.length ? _derived[i] : null);
+        continue;
+      }
+      final rt = DerivedChannelRuntime.tryBuild(
+        derivedSpecs[i],
+        calibrations,
+        tare,
+        bucketSize: bucketSize,
+        numBuckets: numBuckets,
+        ringSize: maxDataSz,
+        gaps: gaps,
+      );
+      if (rt != null) {
+        rt.resetAt(oldestSample);
+        for (int j = oldestSample; j < totalSamples; j++) {
+          for (int c = 0; c < kAdcChannelCount; c++) {
+            scratch[c] = rawAt(c, j);
+          }
+          if (gaps.contains(j)) {
+            rt.addHeld(j);
+          } else {
+            rt.addFrame(j, scratch);
+          }
+        }
+      }
+      next.add(rt);
+    }
+    _derived = next;
+  }
+
   @override
   int totalSamples = 0;
 
@@ -270,6 +342,11 @@ class DataHub extends ChangeNotifier
     }
     _pendingClipMask = 0;
     _statsClipMask = 0;
+    for (final rt in _derived) {
+      rt?.reset();
+    }
+    // Tares were just dropped; the ratios bake them.
+    _rebuildDerived(ratiosOnly: true);
     _emit(const HubCleared());
     _notifyStats();
     notifyListeners();
@@ -358,6 +435,7 @@ class DataHub extends ChangeNotifier
   void resetTare({int? channel}) {
     _tare.reset(channel: channel);
     _notifyStats();
+    _rebuildDerived(ratiosOnly: true);
     notifyListeners();
   }
 
@@ -365,6 +443,7 @@ class DataHub extends ChangeNotifier
   void setTareOffset(int channel, double rawValue) {
     _tare.setOffset(channel, rawValue);
     _notifyStats();
+    _rebuildDerived(ratiosOnly: true);
     notifyListeners();
   }
 
@@ -374,6 +453,11 @@ class DataHub extends ChangeNotifier
       channel == null || (channel >= 0 && channel < kAdcChannelCount),
       'channel $channel out of range [0, $kAdcChannelCount)',
     );
+  }
+
+  /// Range check for entry points that also accept derived ids.
+  void _checkId(int id) {
+    assert(id >= 0 && id < channelCount, 'channel $id out of range');
   }
 
   /// Append one decoded sample (one value per channel); [totalSamples] always
@@ -399,6 +483,9 @@ class DataHub extends ChangeNotifier
           _blockSum[i] += val;
         }
       }
+    }
+    for (final rt in _derived) {
+      rt?.addFrame(totalSamples, values);
     }
     totalSamples++;
     if (totalSamples % liveMeanBlockSamples == 0) _completeLiveMeanBlock();
@@ -446,6 +533,9 @@ class DataHub extends ChangeNotifier
         data.fillRange(0, toInject - firstCount, value);
       }
       _ingest[ch].addRepeatedGap(start, toInject, value);
+    }
+    for (final rt in _derived) {
+      rt?.addHeldRange(start, toInject);
     }
     totalSamples = end;
     if (end ~/ liveMeanBlockSamples != start ~/ liveMeanBlockSamples) {
@@ -536,6 +626,7 @@ class DataHub extends ChangeNotifier
     }
     _calibrationVersion++;
     _notifyStats();
+    _rebuildDerived();
     notifyListeners();
   }
 
@@ -589,6 +680,7 @@ class DataHub extends ChangeNotifier
     _loadCells = List.of(cells);
     _calibrationVersion++;
     _notifyStats();
+    _rebuildDerived();
     notifyListeners();
   }
 
@@ -605,8 +697,9 @@ class DataHub extends ChangeNotifier
   int get sampleRate => sampleRateHz;
 
   @override
-  int rawAt(int channelIndex, int index) =>
-      _rawData[channelIndex][index % maxDataSz];
+  int rawAt(int channelIndex, int index) => channelIndex < kAdcChannelCount
+      ? _rawData[channelIndex][index % maxDataSz]
+      : (derivedAt(derivedIndexOf(channelIndex))?.ring[index % maxDataSz] ?? 0);
 
   @override
   ChannelConverter converterFor(int channelIndex) =>
@@ -641,16 +734,22 @@ class DataHub extends ChangeNotifier
   @override
   int get dataGeneration => _generation;
 
+  // -- DerivedDispatch hooks (hardware halves; the derived id dispatch lives
+  // in the mixin) -----------------------------------------------------------
+
   @override
-  BucketSeries valueBucketsFor(int channelIndex) =>
+  List<DerivedChannelRuntime?> get derivedRuntimes => _derived;
+
+  @override
+  BucketSeries hardwareValueBuckets(int channelIndex) =>
       _valueBuckets[channelIndex].series;
 
   @override
-  BucketSeries diffBucketsFor(int channelIndex) =>
+  BucketSeries hardwareDiffBuckets(int channelIndex) =>
       _diffBuckets[channelIndex].series;
 
   @override
-  (double, double)? channelExtremes(int channelIndex) {
+  (double, double)? hardwareExtremes(int channelIndex) {
     final ext = _ingest[channelIndex].extremes;
     return ext == null ? null : (ext.$1.toDouble(), ext.$2.toDouble());
   }
@@ -662,37 +761,65 @@ class DataHub extends ChangeNotifier
     return (_statsClipMask & (1 << adcChannel)) != 0;
   }
 
-  /// The tare amount being zeroed out, in [unit]. Null when unavailable.
-  double? tareOffset(int adcChannel, DisplayUnit unit) {
+  @override
+  double? hardwareTare(int channelIndex) => tare[channelIndex];
+
+  @override
+  MathProfile get mathProfile => _mathProfile;
+
+  /// Whether the newest sample is a held (dropped) value.
+  bool get liveEdgeIsGap => gaps.contains(totalSamples - 1);
+
+  /// Latest raw value (ADC counts) of a channel, for limit levels.
+  int currentRawFor(int adcChannel) {
     _checkChannel(adcChannel);
-    return converterFor(adcChannel).tareOffset(unit);
+    return _currentRaw[adcChannel];
   }
 
-  /// Peak of [adcChannel] in [unit] over [start, end), clamped to retention and
-  /// bucket-accelerated. Null when the unit is unavailable or the window holds
-  /// no sample.
+  /// Current value of channel [id] in [unit]; a held value during a gap
+  /// (see [liveEdgeIsGap]). Null when the unit is unavailable. [id] spans
+  /// the widened channel space (see `derived_channel.dart`).
+  double? currentValue(int id, DisplayUnit unit) {
+    _checkId(id);
+    if (totalSamples == 0) return null;
+    return seriesConverterFor(id)
+        .netMap(unit)
+        ?.call(rawAt(id, totalSamples - 1).toDouble());
+  }
+
+  /// The tare amount being zeroed out, in [unit]; a hardware-channel
+  /// concept, null for derived channels (and when unavailable).
+  double? tareOffset(int id, DisplayUnit unit) {
+    _checkId(id);
+    if (isDerivedChannelId(id)) return null;
+    return converterFor(id).tareOffset(unit);
+  }
+
+  /// Peak of channel [id] in [unit] over [start, end), clamped to retention
+  /// and bucket-accelerated. Null when the unit is unavailable or the
+  /// window holds no sample.
   double? peakValue(
-    int adcChannel,
+    int id,
     DisplayUnit unit, {
     required int start,
     required int end,
   }) {
-    _checkChannel(adcChannel);
+    _checkId(id);
     // Resolve availability first: the LiveStats row asks for units the
     // channel can't convert (a force unit with no cell), and a window fold
     // per such channel per packet is pure waste.
-    final conv = converterFor(adcChannel).netMap(unit);
+    final conv = seriesConverterFor(id).netMap(unit);
     if (conv == null) return null;
-    final ext = windowedRawExtremes(adcChannel, start, end);
+    final ext = windowedRawExtremes(id, start, end);
     return ext == null ? null : conv(ext.$2);
   }
 
-  /// Instantaneous derivative (first difference) of [adcChannel] in unit/s;
+  /// Instantaneous derivative (first difference) of channel [id] in unit/s;
   /// null when the unit is unavailable. A trailing gap holds the difference
   /// immediately before it, so the pause marker does not replace it with zero.
-  double? currentDerivative(int adcChannel, DisplayUnit unit) {
-    _checkChannel(adcChannel);
-    final conv = converterFor(adcChannel).netMap(unit);
+  double? currentDerivative(int id, DisplayUnit unit) {
+    _checkId(id);
+    final conv = seriesConverterFor(id).netMap(unit);
     if (conv == null) return null;
     if (totalSamples < 2) return 0;
 
@@ -706,8 +833,7 @@ class DataHub extends ChangeNotifier
 
     // Difference the converter output (not the raw diff): exact under the
     // piecewise map, and tare cancels. Scaled to units/second.
-    return (conv(rawAt(adcChannel, j).toDouble()) -
-            conv(rawAt(adcChannel, j - 1).toDouble())) *
+    return (conv(rawAt(id, j).toDouble()) - conv(rawAt(id, j - 1).toDouble())) *
         sampleRateHz;
   }
 

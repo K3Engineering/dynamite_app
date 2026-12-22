@@ -32,6 +32,7 @@ void main() {
       settings: AppSettings(prefs: prefs),
       rig: RigState.create(prefs: prefs, events: AppEvents()).state,
       hub: hub,
+      channelIds: [for (int i = 0; i < kAdcChannelCount; i++) i],
       ctrl: ctrl,
       unit: DisplayUnit.raw,
       showDerivative: showDerivative,
