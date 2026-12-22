@@ -31,33 +31,37 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
     final board = context.select<RigState, BoardCalibration?>(
       (r) => r.boardCalibration,
     );
-    final deviceName = context.select<BleLinkManager, String>(
-      (l) => l.connectedDeviceName,
-    );
     final editor = context.select<DeviceSessionGate, RigEditor?>(
       (g) => g.rigEditor,
     );
-    return Scaffold(
-      appBar: AppBar(title: const Text('Board calibration')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          // The report needs the chain and (nominal or measured) maps —
-          // an unprovisioned unit has nothing to report.
-          if (board is ProvisionedBoardCalibration) ...[
-            _exportButtons(context, board, deviceName),
-            const SizedBox(height: 16),
-          ],
-          CalibrationView(board: board),
-          if (board is ProvisionedBoardCalibration &&
-              board.calGroup?.namespace == CalNamespace.user) ...[
-            const SizedBox(height: 16),
-            _revertCard(context, editor: editor),
-          ],
-          // TODO: surface both calibrations side by side (Factory vs User)
-          // and/or their per-point delta, instead of only the effective one.
-        ],
-      ),
+    final link = context.read<BleLinkManager>();
+    return ValueListenableBuilder<LinkPhase>(
+      valueListenable: link.linkPhase,
+      builder: (context, _, _) {
+        final deviceName = link.connectedDeviceName;
+        return Scaffold(
+          appBar: AppBar(title: const Text('Board calibration')),
+          body: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              // The report needs the chain and (nominal or measured) maps —
+              // an unprovisioned unit has nothing to report.
+              if (board is ProvisionedBoardCalibration) ...[
+                _exportButtons(context, board, deviceName),
+                const SizedBox(height: 16),
+              ],
+              CalibrationView(board: board),
+              if (board is ProvisionedBoardCalibration &&
+                  board.calGroup?.namespace == CalNamespace.user) ...[
+                const SizedBox(height: 16),
+                _revertCard(context, editor: editor),
+              ],
+              // TODO: surface both calibrations side by side (Factory vs User)
+              // and/or their per-point delta, instead of only the effective one.
+            ],
+          ),
+        );
+      },
     );
   }
 

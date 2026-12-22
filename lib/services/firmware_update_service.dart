@@ -162,7 +162,7 @@ class FirmwareUpdateService extends ChangeNotifier {
     this.pickLocalImage = pickFirmwareImage,
   }) {
     _channel = FirmwareChannel.fromName(_prefs.getString(_keyChannel));
-    _link.addListener(_maybeAutoCheck);
+    _link.linkPhase.addListener(_maybeAutoCheck);
   }
 
   static const _keyChannel = 'firmware_channel';
@@ -412,7 +412,7 @@ class FirmwareUpdateService extends ChangeNotifier {
 
   @override
   void dispose() {
-    _link.removeListener(_maybeAutoCheck);
+    _link.linkPhase.removeListener(_maybeAutoCheck);
     _flashInProgress.dispose();
     super.dispose();
   }

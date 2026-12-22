@@ -59,51 +59,58 @@ class _DeviceNameEditorDialogState extends State<_DeviceNameEditorDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final link = context.watch<BleLinkManager>();
     final maintenance = context.select<DeviceSessionGate, LinkMaintenance?>(
       (g) => g.maintenance,
     );
-    final trimmed = _controller.text.trim();
-    final dirty = trimmed != (widget.storedName ?? '');
-    final invalid = trimmed.isNotEmpty && !isValidDeviceName(trimmed);
-    final enabled = link.isStreaming && maintenance != null && !_saving;
-    final saveMaintenance = enabled && dirty && !invalid ? maintenance : null;
+    return ValueListenableBuilder<LinkPhase>(
+      valueListenable: context.read<BleLinkManager>().linkPhase,
+      builder: (context, phase, _) {
+        final streaming = phase is StreamingPhase;
+        final trimmed = _controller.text.trim();
+        final dirty = trimmed != (widget.storedName ?? '');
+        final invalid = trimmed.isNotEmpty && !isValidDeviceName(trimmed);
+        final enabled = streaming && maintenance != null && !_saving;
+        final saveMaintenance = enabled && dirty && !invalid
+            ? maintenance
+            : null;
 
-    return AlertDialog(
-      title: const Text('Device name'),
-      content: TextField(
-        controller: _controller,
-        autofocus: true,
-        maxLength: deviceNameMaxLength,
-        enabled: enabled,
-        onChanged: (_) => setState(() {}),
-        decoration: InputDecoration(
-          border: const OutlineInputBorder(),
-          counterText: '',
-          helperText: maintenance == null
-              ? 'Stop the active recording to rename the device.'
-              : link.isStreaming
-              ? 'Empty reverts to the factory name.'
-              : 'Reconnect to the device to rename it.',
-          errorText: invalid
-              ? 'Up to $deviceNameMaxLength characters: start with a '
-                    "letter or digit, then letters, digits, spaces or . _ ( ) - '"
-              : null,
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          key: const Key('device_name_save'),
-          onPressed: saveMaintenance != null
-              ? () => _save(saveMaintenance)
-              : null,
-          child: Text(_saving ? 'Saving…' : 'Save to device'),
-        ),
-      ],
+        return AlertDialog(
+          title: const Text('Device name'),
+          content: TextField(
+            controller: _controller,
+            autofocus: true,
+            maxLength: deviceNameMaxLength,
+            enabled: enabled,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              border: const OutlineInputBorder(),
+              counterText: '',
+              helperText: maintenance == null
+                  ? 'Stop the active recording to rename the device.'
+                  : streaming
+                  ? 'Empty reverts to the factory name.'
+                  : 'Reconnect to the device to rename it.',
+              errorText: invalid
+                  ? 'Up to $deviceNameMaxLength characters: start with a '
+                        "letter or digit, then letters, digits, spaces or . _ ( ) - '"
+                  : null,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: _saving ? null : () => Navigator.of(context).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: const Key('device_name_save'),
+              onPressed: saveMaintenance != null
+                  ? () => _save(saveMaintenance)
+                  : null,
+              child: Text(_saving ? 'Saving…' : 'Save to device'),
+            ),
+          ],
+        );
+      },
     );
   }
 }

@@ -80,14 +80,14 @@ void main() async {
   final linkManager = linkAccess.link;
   final feedHealth = FeedHealthTracker(
     source: dataHub,
-    streamingChanges: linkManager,
+    streamingChanges: linkManager.linkPhase,
     streamingNow: () => linkManager.isStreaming,
   );
   final recording = RecordingController(
     dataSource: dataHub,
     store: sessionAccess.recorder,
     deviceOperations: deviceOperations,
-    streamingChanges: linkManager,
+    streamingChanges: linkManager.linkPhase,
     streamingNow: () => linkManager.isStreaming,
     deviceMetadataSnapshot: () => toSessionDeviceMetadata(
       name: linkManager.connectedDeviceName,
@@ -111,7 +111,7 @@ void main() async {
   // surfaces a dirty discard.
   StreamResetCoordinator(
     clearHub: dataHub.clear,
-    linkChanges: linkManager,
+    linkChanges: linkManager.linkPhase,
     streamingNow: () => linkManager.isStreaming,
     linkUpNow: () => linkManager.isLinkUp,
     onLinkDropped: rigAccess.linkEvents.onLinkDropped,
@@ -129,7 +129,7 @@ void main() async {
   WakelockPolicy(
     enabledChanges: appSettings,
     enabledNow: () => appSettings.wakelockEnabled,
-    streamingChanges: linkManager,
+    streamingChanges: linkManager.linkPhase,
     streamingNow: () => linkManager.isStreaming,
     holdChanges: firmwareUpdates.flashInProgress,
     holdNow: () => firmwareUpdates.flashInProgress.value,
@@ -171,8 +171,7 @@ void main() async {
         Provider.value(value: feedHealth),
         ChangeNotifierProvider.value(value: gate),
         ChangeNotifierProvider.value(value: dataHub),
-        ChangeNotifierProvider.value(value: linkManager),
-        ChangeNotifierProvider.value(value: linkManager.freshness),
+        Provider.value(value: linkManager),
         ChangeNotifierProvider.value(value: rigState),
         ChangeNotifierProvider.value(value: recording),
         ChangeNotifierProvider.value(value: firmwareUpdates),

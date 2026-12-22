@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../services/app_events.dart';
-import '../services/device_freshness_ticker.dart';
 import '../widgets/snackbars.dart';
 import '../widgets/wide_layout.dart';
 import 'live_tab.dart';
@@ -16,9 +15,8 @@ import 'settings_tab.dart';
 /// screens, a side `NavigationRail` at [kWideLayoutWidth] and above.
 ///
 /// The single consumer of [AppEvents]: one-shot service notices surface here as
-/// SnackBars, independent of which tab is mounted. The Devices-tab visibility
-/// poke lives here because the IndexedStack keeps every tab mounted, so a tab's
-/// own initState/dispose never sees visibility changes.
+/// SnackBars, independent of which tab is mounted. Passes [DevicesTab.isVisible]
+/// because the IndexedStack keeps every tab mounted.
 class AppShell extends StatefulWidget {
   const new({super.key});
 
@@ -29,10 +27,6 @@ class AppShell extends StatefulWidget {
 class AppShellState extends State<AppShell> {
   int _currentIndex = 0;
   StreamSubscription<AppEvent>? _eventsSub;
-
-  /// App-lifetime ticker for the tab-visibility poke; captured in [initState].
-  late final DeviceFreshnessTicker _freshness = context
-      .read<DeviceFreshnessTicker>();
 
   static const _tabs = [
     _TabDef(icon: Icons.show_chart, label: 'Live'),
@@ -45,7 +39,6 @@ class AppShellState extends State<AppShell> {
   void initState() {
     super.initState();
     _eventsSub = context.read<AppEvents>().stream.listen(_onAppEvent);
-    _onTabActivated(_currentIndex);
   }
 
   @override
@@ -88,21 +81,10 @@ class AppShellState extends State<AppShell> {
   void switchToTab(int index) {
     if (index < 0 || index >= _tabs.length || index == _currentIndex) return;
     setState(() => _currentIndex = index);
-    _onTabActivated(index);
   }
 
   /// Jump to the Devices tab.
   void goToDevices() => switchToTab(2);
-
-  /// Tab-activation side effects, driven from here (the owner of the tab
-  /// index) so the tabs themselves stay stateless:
-  ///  * Devices tab visible: start the on-screen-only device-row freshness
-  ///    poke (see [DeviceFreshnessTicker.setVisible]). RSSI polling is NOT
-  ///    started here — it runs for the link's whole streaming lifetime
-  ///    regardless of which tab is visible.
-  void _onTabActivated(int index) {
-    _freshness.setVisible(index == 2);
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -129,7 +111,7 @@ class AppShellState extends State<AppShell> {
               children: [
                 LiveTab(onGoToDevices: goToDevices),
                 const SessionsTab(),
-                const DevicesTab(),
+                DevicesTab(isVisible: _currentIndex == 2),
                 const SettingsTab(),
               ],
             ),

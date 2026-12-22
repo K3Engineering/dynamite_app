@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:universal_ble/universal_ble.dart';
@@ -7,10 +8,10 @@ import 'package:universal_ble/universal_ble.dart';
 import '../models/bt_scan.dart';
 import '../services/ble_link_manager.dart';
 import '../services/demo_device.dart';
-import '../services/device_freshness_ticker.dart';
 import '../services/device_session_gate.dart';
 import '../services/feed_health_tracker.dart';
 import '../services/rig_state.dart';
+import '../utils/edge_watcher.dart';
 import '../utils/format.dart';
 import '../widgets/bt_icon.dart';
 import '../widgets/device_name_dialog.dart';
@@ -29,7 +30,11 @@ import 'firmware_update_screen.dart';
 import 'load_cell_wiring_screen.dart';
 
 class DevicesTab extends StatefulWidget {
-  const new({super.key});
+  const new({super.key, this.isVisible = true});
+
+  /// Whether this tab is currently shown in [AppShell]'s IndexedStack. Drives
+  /// the 1 s relative-age refresh timer for discovered device rows.
+  final bool isVisible;
 
   @override
   State<DevicesTab> createState() => _DevicesTabState();
@@ -37,231 +42,285 @@ class DevicesTab extends StatefulWidget {
 
 class _DevicesTabState extends State<DevicesTab> {
   final _scrollController = ScrollController();
+  late final BleLinkManager _bt = context.read<BleLinkManager>();
+  late final Listenable _linkAndDirectory = Listenable.merge([
+    _bt.directory,
+    _bt.linkPhase,
+  ]);
+  late final EdgeWatcher<bool> _freshnessWatcher;
+  Timer? _freshnessTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _freshnessWatcher = EdgeWatcher<bool>(
+      sources: [_bt.directory],
+      now: () => widget.isVisible && _bt.directory.value.devices.isNotEmpty,
+      seed: false,
+      effect: _setFreshnessRunning,
+    );
+    _freshnessWatcher.check();
+  }
+
+  @override
+  void didUpdateWidget(DevicesTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isVisible != widget.isVisible) {
+      _freshnessWatcher.check();
+    }
+  }
+
+  void _setFreshnessRunning(bool running) {
+    if (running) {
+      _freshnessTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted) setState(() {});
+      });
+    } else {
+      _freshnessTimer?.cancel();
+      _freshnessTimer = null;
+    }
+  }
 
   @override
   void dispose() {
+    _freshnessWatcher.dispose();
+    _freshnessTimer?.cancel();
+    _freshnessTimer = null;
     _scrollController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final bt = context.watch<BleLinkManager>();
-    context.watch<DeviceFreshnessTicker>();
     final gate = context.watch<DeviceSessionGate>();
     final maintenance = gate.maintenance;
     final scheme = Theme.of(context).colorScheme;
-
-    // The top indicator reflects adapter/scan state only; link state lives on
-    // the rows.
     final status = Theme.of(context).extension<StatusColors>()!;
-    // Pull the list once: [BleLinkManager.devices] builds an unmodifiable copy
-    // per call.
-    final devices = bt.devices;
-    final activeId = bt.activeDeviceId;
-    final nowMs = bt.nowMs;
-    final visual = btAdapterScanVisual(
-      availability: bt.bluetoothState,
-      isScanning: bt.isScanning,
-      hasConnectableDevices: devices.isNotEmpty && !bt.linkBusy,
-      isWeb: bt.isWeb,
-      status: status,
-      colors: scheme,
-    );
 
-    final isEmpty = devices.isEmpty;
-    final showEmptyBlock = isEmpty && !bt.isScanning;
+    return ListenableBuilder(
+      listenable: _linkAndDirectory,
+      builder: (context, _) {
+        final bt = _bt;
+        final directory = bt.directory.value;
+        final devices = directory.devices;
+        final activeId = bt.activeDeviceId;
+        final nowMs = bt.nowMs;
+        // The top indicator reflects adapter/scan state only; link state lives
+        // on the rows.
+        final visual = btAdapterScanVisual(
+          availability: directory.bluetoothState,
+          isScanning: directory.isScanning,
+          hasConnectableDevices: devices.isNotEmpty && !bt.linkBusy,
+          isWeb: bt.isWeb,
+          status: status,
+          colors: scheme,
+        );
 
-    final indicatorMode = topIndicatorMode(
-      availability: bt.bluetoothState,
-      isScanning: bt.isScanning,
-      emptyBlockVisible: showEmptyBlock,
-    );
+        final isEmpty = devices.isEmpty;
+        final showEmptyBlock = isEmpty && !directory.isScanning;
 
-    // Rows are resolved once, as device+visual pairs: the stale/fresh split
-    // and the row widgets read the same visual instead of a keyed lookup.
-    final rows = [
-      for (final d in devices)
-        (
-          device: d,
-          visual: inactiveRowVisual(
-            scanRssi: d.rssi,
-            scanTs: d.timestamp,
-            lastAliveMs: bt.lastAliveMs(d.deviceId),
-            nowMs: nowMs,
-            supportsScanRssi: bt.supportsScanRssi,
-            // Transient beats history: the reconnect embargo outranks the last
-            // outcome.
-            reconnectHint: bt.reconnectPendingFor(d.deviceId)
-                ? 'Waiting after disconnect…'
-                : null,
-            failureHint: switch (bt.outcomeFor(d.deviceId)) {
-              ConnectRefused(:final kind) => connectFailureHint(
-                kind,
-                isWeb: bt.isWeb,
+        final indicatorMode = topIndicatorMode(
+          availability: directory.bluetoothState,
+          isScanning: directory.isScanning,
+          emptyBlockVisible: showEmptyBlock,
+        );
+
+        // Rows are resolved once, as device+visual pairs: the stale/fresh
+        // split and the row widgets read the same visual instead of a keyed
+        // lookup.
+        final rows = [
+          for (final d in devices)
+            (
+              device: d,
+              visual: inactiveRowVisual(
+                scanRssi: d.rssi,
+                scanTs: d.timestamp,
+                lastAliveMs: bt.lastAliveMs(d.deviceId),
+                nowMs: nowMs,
+                supportsScanRssi: bt.supportsScanRssi,
+                // Transient beats history: the reconnect embargo outranks the
+                // last outcome.
+                reconnectHint: bt.reconnectPendingFor(d.deviceId)
+                    ? 'Waiting after disconnect…'
+                    : null,
+                failureHint: switch (bt.outcomeFor(d.deviceId)) {
+                  ConnectRefused(:final kind) => connectFailureHint(
+                    kind,
+                    isWeb: bt.isWeb,
+                  ),
+                  SetupFailed(:final detail) => 'Setup failed: $detail',
+                  Disconnected(:final error) => 'Disconnected: $error',
+                  null => null,
+                },
+                status: status,
+                colors: scheme,
               ),
-              SetupFailed(:final detail) => 'Setup failed: $detail',
-              Disconnected(:final error) => 'Disconnected: $error',
-              null => null,
-            },
-            status: status,
-            colors: scheme,
-          ),
-        ),
-    ];
-    // Fresh keep scan order, stale sink and sort by recency; the active row is
-    // never stale.
-    final freshRows = <_DeviceRow>[];
-    final staleRows = <_DeviceRow>[];
-    for (final row in rows) {
-      final stale =
-          row.device.deviceId != activeId &&
-          row.visual.mood == InactiveRowMood.stale;
-      (stale ? staleRows : freshRows).add(row);
-    }
-    staleRows.sort(
-      (a, b) => compareStaleRowsByRecency(
-        bt.lastAliveMs(a.device.deviceId),
-        bt.lastAliveMs(b.device.deviceId),
-      ),
-    );
-
-    return SafeArea(
-      child: LayoutBuilder(
-        builder: (context, constraints) => MiddleClickAutoscroll(
-          controller: _scrollController,
-          child: ListView(
-            controller: _scrollController,
-            padding: EdgeInsets.symmetric(
-              horizontal: contentSideInset(constraints.maxWidth),
-              vertical: 16,
             ),
-            children: [
-              Text('Devices', style: Theme.of(context).textTheme.headlineSmall),
-              const SizedBox(height: 16),
+        ];
+        // Fresh keep scan order, stale sink and sort by recency; the active row
+        // is never stale.
+        final freshRows = <_DeviceRow>[];
+        final staleRows = <_DeviceRow>[];
+        for (final row in rows) {
+          final stale =
+              row.device.deviceId != activeId &&
+              row.visual.mood == InactiveRowMood.stale;
+          (stale ? staleRows : freshRows).add(row);
+        }
+        staleRows.sort(
+          (a, b) => compareStaleRowsByRecency(
+            bt.lastAliveMs(a.device.deviceId),
+            bt.lastAliveMs(b.device.deviceId),
+          ),
+        );
 
-              const SectionHeader('BLE devices'),
-              const SizedBox(height: 8),
-
-              Padding(
-                padding: const EdgeInsets.only(left: 4, right: 28),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: BluetoothIndicator(
-                        visual: visual,
-                        mode: indicatorMode,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    SizedBox(
-                      width: deviceActionButtonWidth,
-                      child: FilledButton(
-                        onPressed: bt.isScanning
-                            ? () => _runScanAction(context, bt.stopScan)
-                            : maintenance != null && bt.canStartScan
-                            ? () =>
-                                  _runScanAction(context, maintenance.startScan)
-                            : null,
-                        child: Text(bt.isScanning ? 'Stop' : 'Scan'),
-                      ),
-                    ),
-                  ],
+        return SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) => MiddleClickAutoscroll(
+              controller: _scrollController,
+              child: ListView(
+                controller: _scrollController,
+                padding: EdgeInsets.symmetric(
+                  horizontal: contentSideInset(constraints.maxWidth),
+                  vertical: 16,
                 ),
-              ),
-              const SizedBox(height: 8),
+                children: [
+                  Text(
+                    'Devices',
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                  const SizedBox(height: 16),
 
-              if (showEmptyBlock)
-                _buildEmptyBlock(visual, bt.bluetoothState, bt.isWeb),
+                  const SectionHeader('BLE devices'),
+                  const SizedBox(height: 8),
 
-              // The active row is found in the scan list, which no path clears
-              // while a link is up.
-              for (final row in [...freshRows, ...staleRows])
-                row.device.deviceId == activeId
-                    ? _ActiveDeviceRow(
-                        name: bt.connectedDeviceName,
-                        model: bt.connectedDeviceInfo?.model,
-                        linkState: bt.linkState,
-                        connectedRssi: bt.connectedRssi,
-                        onDisconnect: bt.disconnectSelectedDevice,
-                        // Already on Devices, the tab a completed flash lands
-                        // on, so "Done" has nowhere to jump.
-                        onReviewUpdate: () =>
-                            openFirmwareUpdate(context, onDone: () {}),
-                      )
-                    : _InactiveDeviceRow(
-                        name: row.device.name ?? 'Unknown device',
-                        visual: row.visual,
-                        canConnect: bt.canConnectTo(row.device.deviceId),
-                        onConnect: () => _connectWithFeedback(
-                          () => bt.connectToDevice(row.device.deviceId),
-                          row.device.name ?? 'device',
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4, right: 28),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: BluetoothIndicator(
+                            visual: visual,
+                            mode: indicatorMode,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        SizedBox(
+                          width: deviceActionButtonWidth,
+                          child: FilledButton(
+                            onPressed: directory.isScanning
+                                ? () => _runScanAction(context, bt.stopScan)
+                                : maintenance != null && bt.canStartScan
+                                ? () => _runScanAction(
+                                    context,
+                                    maintenance.startScan,
+                                  )
+                                : null,
+                            child: Text(directory.isScanning ? 'Stop' : 'Scan'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+
+                  if (showEmptyBlock)
+                    _buildEmptyBlock(
+                      visual,
+                      directory.bluetoothState,
+                      bt.isWeb,
+                    ),
+
+                  // The active row is found in the scan list, which no path
+                  // clears while a link is up.
+                  for (final row in [...freshRows, ...staleRows])
+                    row.device.deviceId == activeId
+                        ? _ActiveDeviceRow(
+                            name: bt.connectedDeviceName,
+                            model: bt.connectedDeviceInfo?.model,
+                            linkState: bt.linkState,
+                            telemetry: bt.telemetry,
+                            onDisconnect: bt.disconnectSelectedDevice,
+                            // Already on Devices, the tab a completed flash
+                            // lands on, so "Done" has nowhere to jump.
+                            onReviewUpdate: () =>
+                                openFirmwareUpdate(context, onDone: () {}),
+                          )
+                        : _InactiveDeviceRow(
+                            name: row.device.name ?? 'Unknown device',
+                            visual: row.visual,
+                            canConnect: bt.canConnectTo(row.device.deviceId),
+                            onConnect: () => _connectWithFeedback(
+                              () => bt.connectToDevice(row.device.deviceId),
+                              row.device.name ?? 'device',
+                            ),
+                          ),
+                  const SizedBox(height: 16),
+
+                  // Demo devices section.
+                  const SectionHeader('Demo devices'),
+                  const SizedBox(height: 8),
+                  if (activeId == demoDeviceId)
+                    _ActiveDeviceRow(
+                      name: bt.connectedDeviceName,
+                      icon: Icons.science,
+                      model: bt.connectedDeviceInfo?.model,
+                      linkState: bt.linkState,
+                      telemetry: null,
+                      onDisconnect: bt.disconnectSelectedDevice,
+                      onReviewUpdate: () =>
+                          openFirmwareUpdate(context, onDone: () {}),
+                    )
+                  else
+                    _InactiveDeviceRow(
+                      name: 'Demo Device',
+                      visual: (
+                        mood: .normal,
+                        icon: Icons.science,
+                        iconColor: Colors.teal,
+                        subtitle: 'Simulated data — no hardware',
+                        subtitleColor: null,
+                        cardColor: null,
+                        titleColor: null,
+                      ),
+                      canConnect: bt.canConnectTo(demoDeviceId),
+                      onConnect: () => _connectWithFeedback(
+                        bt.connectToDemoDevice,
+                        'Demo Device',
+                      ),
+                    ),
+                  const SizedBox(height: 16),
+
+                  const SectionHeader('Load cells'),
+                  const SizedBox(height: 8),
+                  Card(
+                    child: ListTile(
+                      leading: Icon(Icons.cable, color: scheme.outline),
+                      title: const Text('Load cell wiring'),
+                      subtitle: const Text(
+                        'Terminal block pinout and connector guide',
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.of(context).push<void>(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const LoadCellWiringScreen(),
                         ),
                       ),
-              const SizedBox(height: 16),
-
-              // Demo devices section.
-              const SectionHeader('Demo devices'),
-              const SizedBox(height: 8),
-              if (activeId == demoDeviceId)
-                _ActiveDeviceRow(
-                  name: bt.connectedDeviceName,
-                  icon: Icons.science,
-                  model: bt.connectedDeviceInfo?.model,
-                  linkState: bt.linkState,
-                  connectedRssi: null,
-                  onDisconnect: bt.disconnectSelectedDevice,
-                  onReviewUpdate: () =>
-                      openFirmwareUpdate(context, onDone: () {}),
-                )
-              else
-                _InactiveDeviceRow(
-                  name: 'Demo Device',
-                  visual: (
-                    mood: .normal,
-                    icon: Icons.science,
-                    iconColor: Colors.teal,
-                    subtitle: 'Simulated data — no hardware',
-                    subtitleColor: null,
-                    cardColor: null,
-                    titleColor: null,
-                  ),
-                  canConnect: bt.canConnectTo(demoDeviceId),
-                  onConnect: () => _connectWithFeedback(
-                    bt.connectToDemoDevice,
-                    'Demo Device',
-                  ),
-                ),
-              const SizedBox(height: 16),
-
-              const SectionHeader('Load cells'),
-              const SizedBox(height: 8),
-              Card(
-                child: ListTile(
-                  leading: Icon(Icons.cable, color: scheme.outline),
-                  title: const Text('Load cell wiring'),
-                  subtitle: const Text(
-                    'Terminal block pinout and connector guide',
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.of(context).push<void>(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const LoadCellWiringScreen(),
                     ),
                   ),
-                ),
+                  if (bt.linkState == BtLinkState.streaming) ...[
+                    const SizedBox(height: 16),
+                    RigSlotsSection(
+                      rig: context.read<RigState>(),
+                      editor: gate.rigEditor,
+                    ),
+                  ],
+                ],
               ),
-              if (bt.linkState == BtLinkState.streaming) ...[
-                const SizedBox(height: 16),
-                RigSlotsSection(
-                  rig: context.read<RigState>(),
-                  editor: gate.rigEditor,
-                ),
-              ],
-            ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
@@ -627,7 +686,7 @@ class _ActiveDeviceRow extends StatelessWidget {
     this.icon,
     this.model,
     required this.linkState,
-    required this.connectedRssi,
+    required this.telemetry,
     required this.onDisconnect,
     required this.onReviewUpdate,
   });
@@ -642,13 +701,39 @@ class _ActiveDeviceRow extends StatelessWidget {
 
   final BtLinkState linkState;
 
-  /// Live RSSI; null until the first read.
-  final int? connectedRssi;
+  /// Live RSSI source; null for simulated devices.
+  final ValueListenable<LinkTelemetryView?>? telemetry;
 
   final VoidCallback onDisconnect;
 
   /// Opens the firmware update screen from the notice line.
   final VoidCallback onReviewUpdate;
+
+  Widget _buildSubtitle(
+    ThemeData theme,
+    BtStatusVisual visual,
+    Color subtitleColor,
+    int? rssi,
+  ) => Text.rich(
+    // One Text.rich with only the bars glyph in a WidgetSpan keeps the dBm
+    // text on the paragraph's alphabetic baseline and lets narrow viewports
+    // wrap cleanly at word boundaries.
+    style: theme.textTheme.bodyMedium?.copyWith(color: subtitleColor),
+    TextSpan(
+      children: [
+        TextSpan(text: visual.label),
+        if (model != null) TextSpan(text: ' • $model'),
+        if (rssi != null) ...[
+          const TextSpan(text: ' • '),
+          WidgetSpan(
+            alignment: .middle,
+            child: Icon(rssiIcon(rssi), size: 15, color: subtitleColor),
+          ),
+          TextSpan(text: '\u00A0$rssi\u00A0dBm'),
+        ],
+      ],
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -660,7 +745,7 @@ class _ActiveDeviceRow extends StatelessWidget {
     final isConnecting = linkState == BtLinkState.connecting;
     final isDisconnecting = linkState == BtLinkState.disconnecting;
     final isStreaming = linkState == BtLinkState.streaming;
-    final rssi = connectedRssi;
+    final telemetryListenable = telemetry;
 
     // Match M3 ListTile's effective horizontalTitleGap (16 + density.dx * 2)
     // once [_nameChipHorizontalPadding] is added back inside the column.
@@ -729,32 +814,14 @@ class _ActiveDeviceRow extends StatelessWidget {
             crossAxisAlignment: .start,
             mainAxisSize: .min,
             children: [
-              // One Text.rich with only the bars glyph in a WidgetSpan keeps
-              // the dBm text on the paragraph's alphabetic baseline and lets
-              // narrow viewports wrap cleanly at word boundaries.
-              Text.rich(
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: subtitleColor,
-                ),
-                TextSpan(
-                  children: [
-                    TextSpan(text: visual.label),
-                    if (model != null) TextSpan(text: ' • $model'),
-                    if (rssi != null) ...[
-                      const TextSpan(text: ' • '),
-                      WidgetSpan(
-                        alignment: .middle,
-                        child: Icon(
-                          rssiIcon(rssi),
-                          size: 15,
-                          color: subtitleColor,
-                        ),
-                      ),
-                      TextSpan(text: '\u00A0$rssi\u00A0dBm'),
-                    ],
-                  ],
-                ),
-              ),
+              if (telemetryListenable != null && isStreaming)
+                ValueListenableBuilder<LinkTelemetryView?>(
+                  valueListenable: telemetryListenable,
+                  builder: (context, view, _) =>
+                      _buildSubtitle(theme, visual, subtitleColor, view?.rssi),
+                )
+              else
+                _buildSubtitle(theme, visual, subtitleColor, null),
               FeedHealthIndicator(
                 health: context.read<FeedHealthTracker>().health,
               ),

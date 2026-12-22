@@ -112,66 +112,72 @@ class _FirmwareUpdateScreenState extends State<FirmwareUpdateScreen> {
   @override
   Widget build(BuildContext context) {
     final service = context.watch<FirmwareUpdateService>();
-    final linkUp = context.select<BleLinkManager, bool>(
-      (l) => l.connectedDeviceId.isNotEmpty,
-    );
     final maintenance = context.select<DeviceSessionGate, LinkMaintenance?>(
       (g) => g.maintenance,
-    );
-    final hardwareRev = context.select<BleLinkManager, String?>(
-      (l) => l.connectedDeviceInfo?.hardwareRev,
     );
     final stage = service.flashState;
     final busy = stage is FlashPreparing || stage is Flashing;
     final inProgress = stage is! FlashIdle;
 
-    return PopScope(
-      canPop: !busy,
-      child: Scaffold(
-        appBar: AppBar(
-          // A blocked pop that looks tappable reads as a dead button.
-          // BackButton(onPressed: null) is not disabled — null means "use
-          // Navigator.maybePop", so the disabled state needs a plain
-          // IconButton.
-          leading: busy
-              ? const IconButton(icon: BackButtonIcon(), onPressed: null)
-              : null,
-          title: const Text('Firmware update'),
-        ),
-        body: SafeArea(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final hPad = contentSideInset(constraints.maxWidth);
-              if (inProgress) {
-                // The flash page is a single moment of attention: centered
-                // and narrow rather than stretched across a desktop window.
-                return Center(
-                  child: SingleChildScrollView(
+    return ValueListenableBuilder<LinkPhase>(
+      valueListenable: context.read<BleLinkManager>().linkPhase,
+      builder: (context, phase, _) {
+        final linkUp = phase is ActiveLinkPhase;
+        final hardwareRev = phase is ActiveLinkPhase
+            ? phase.deviceInfo?.hardwareRev
+            : null;
+        return PopScope(
+          canPop: !busy,
+          child: Scaffold(
+            appBar: AppBar(
+              // A blocked pop that looks tappable reads as a dead button.
+              // BackButton(onPressed: null) is not disabled — null means "use
+              // Navigator.maybePop", so the disabled state needs a plain
+              // IconButton.
+              leading: busy
+                  ? const IconButton(icon: BackButtonIcon(), onPressed: null)
+                  : null,
+              title: const Text('Firmware update'),
+            ),
+            body: SafeArea(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final hPad = contentSideInset(constraints.maxWidth);
+                  if (inProgress) {
+                    // The flash page is a single moment of attention: centered
+                    // and narrow rather than stretched across a desktop window.
+                    return Center(
+                      child: SingleChildScrollView(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: hPad,
+                          vertical: 24,
+                        ),
+                        child: Column(
+                          mainAxisSize: .min,
+                          crossAxisAlignment: .stretch,
+                          children: _buildProgress(stage),
+                        ),
+                      ),
+                    );
+                  }
+                  return ListView(
                     padding: EdgeInsets.symmetric(
                       horizontal: hPad,
-                      vertical: 24,
+                      vertical: 16,
                     ),
-                    child: Column(
-                      mainAxisSize: .min,
-                      crossAxisAlignment: .stretch,
-                      children: _buildProgress(stage),
+                    children: _buildOverview(
+                      service,
+                      linkUp: linkUp,
+                      maintenance: maintenance,
+                      hardwareRev: hardwareRev,
                     ),
-                  ),
-                );
-              }
-              return ListView(
-                padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 16),
-                children: _buildOverview(
-                  service,
-                  linkUp: linkUp,
-                  maintenance: maintenance,
-                  hardwareRev: hardwareRev,
-                ),
-              );
-            },
+                  );
+                },
+              ),
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 

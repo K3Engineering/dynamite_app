@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -95,9 +94,6 @@ class _FakeBackend implements LinkBackend {
 
   @override
   Future<String?> readDeviceName() async => null;
-
-  @override
-  void handleKvsFrame(Uint8List data) {}
 }
 
 class _RigTestHarness {
@@ -731,7 +727,7 @@ void main() {
         store: SessionStore.overFuture(Completer<SessionFilesBackend>().future)
             .recorder,
         deviceOperations: deviceOperations,
-        streamingChanges: link,
+        streamingChanges: link.linkPhase,
         streamingNow: () => link.isStreaming,
         deviceMetadataSnapshot: () => const {},
         deviceKvsSnapshot: () => null,
@@ -751,7 +747,7 @@ void main() {
       final rigEditor = gate.rigEditor!;
       final reset = StreamResetCoordinator(
         clearHub: hub.clear,
-        linkChanges: link,
+        linkChanges: link.linkPhase,
         streamingNow: () => link.isStreaming,
         linkUpNow: () => link.isLinkUp,
         onLinkDropped: rigAccess.linkEvents.onLinkDropped,

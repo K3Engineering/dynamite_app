@@ -29,8 +29,7 @@ class OtaClient {
   new({
     required this.writeControl,
     required this.writeData,
-    this.chunkSize =
-        244, // note that this is a default, see link_transport.dart
+    this.chunkSize = 244, // note that this is a default, see link_session.dart
     this.ackTimeout = const Duration(seconds: 30),
   });
 

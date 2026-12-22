@@ -9,10 +9,12 @@ import 'package:universal_ble/universal_ble.dart';
 import 'package:dynamite_app/models/board_calibration.dart';
 import 'package:dynamite_app/models/bt_scan.dart';
 import 'package:dynamite_app/models/device_flash.dart';
+import 'package:dynamite_app/models/device_info.dart';
 import 'package:dynamite_app/models/device_name.dart';
 import 'package:dynamite_app/services/adc_packet_decoder.dart';
 import 'package:dynamite_app/services/app_events.dart';
 import 'package:dynamite_app/services/ble_link_manager.dart';
+import 'package:dynamite_app/services/ble_link_state.dart';
 import 'package:dynamite_app/services/bt_device_config.dart';
 import 'package:dynamite_app/services/data_hub.dart';
 import 'package:dynamite_app/services/demo_device.dart';
@@ -26,6 +28,189 @@ import 'helpers/flash_docs.dart';
 import 'helpers/mockble.dart';
 
 void main() {
+  group('reduceBleState', () {
+    const settle = BleLinkManager.reconnectSettleDelay;
+    const sampleInfo = DeviceInfo(
+      manufacturer: 'K3',
+      model: 'Sampler',
+      hardwareRev: 'v1',
+      firmwareRev: '1.0.0',
+    );
+
+    BleTransition step(
+      BleState s,
+      BleEvent e, {
+      int nowMs = 1000,
+      bool isWeb = false,
+    }) => reduceBleState(
+      s,
+      e,
+      nowMs: nowMs,
+      isWeb: isWeb,
+      reconnectSettleDelay: settle,
+    );
+
+    test('stale attemptId completions are ignored without side effects', () {
+      var s = const BleState();
+      s = step(
+        s,
+        const ConnectRequested(
+          deviceId: 'dev1',
+          advertisedName: 'Unit 1',
+          isSimulated: false,
+        ),
+      ).state;
+      final firstId = (s.link as ConnectingPhase).attemptId;
+      s = step(s, ConnectSucceeded(firstId)).state;
+      s = step(
+        s,
+        SetupSucceeded(
+          firstId,
+          deviceInfo: sampleInfo,
+          mtu: 517,
+          storedName: null,
+        ),
+      ).state;
+
+      final stale = step(s, ConnectFailed(firstId + 99, timedOut: true));
+      expect(identical(stale.state, s), isTrue);
+      expect(stale.effects, isEmpty);
+
+      final staleSetup = step(
+        s,
+        SetupFailedEvent(firstId + 99, detail: 'late'),
+      );
+      expect(identical(staleSetup.state, s), isTrue);
+      expect(staleSetup.effects, isEmpty);
+    });
+
+    test('orphan platform connect emits ReleaseOrphanGatt', () {
+      final res = step(
+        const BleState(),
+        const PlatformConnectionChanged(
+          deviceId: 'stranger',
+          isConnected: true,
+        ),
+      );
+      expect(res.state.link, isA<IdleLink>());
+      expect(res.effects, [
+        isA<ReleaseOrphanGatt>().having((e) => e.deviceId, 'id', 'stranger'),
+      ]);
+    });
+
+    test('web exit funnel stamps pickerClears embargo by link phase', () {
+      // Cancel while Connecting -> pickerClears: false, no lastAliveMs.
+      var s = const BleState();
+      s = step(
+        s,
+        const ConnectRequested(
+          deviceId: 'dev1',
+          advertisedName: 'Unit 1',
+          isSimulated: false,
+        ),
+        nowMs: 1000,
+        isWeb: true,
+      ).state;
+      final cancel = step(
+        s,
+        const DisconnectRequested(),
+        nowMs: 1500,
+        isWeb: true,
+      );
+      expect(cancel.state.devices['dev1']?.embargo?.pickerClears, isFalse);
+      expect(cancel.state.devices['dev1']?.lastAliveMs, isNull);
+      expect(cancel.effects, contains(isA<ScheduleEmbargoPoke>()));
+
+      // Drop while Streaming -> pickerClears: true + lastAliveMs + BleConnectionLost.
+      var live = const BleState();
+      live = step(
+        live,
+        const ConnectRequested(
+          deviceId: 'dev2',
+          advertisedName: 'Unit 2',
+          isSimulated: false,
+        ),
+        nowMs: 1000,
+        isWeb: true,
+      ).state;
+      final liveId = (live.link as ConnectingPhase).attemptId;
+      live = step(
+        live,
+        ConnectSucceeded(liveId),
+        nowMs: 1100,
+        isWeb: true,
+      ).state;
+      live = step(
+        live,
+        SetupSucceeded(
+          liveId,
+          deviceInfo: sampleInfo,
+          mtu: null,
+          storedName: 'Rack A',
+        ),
+        nowMs: 1200,
+        isWeb: true,
+      ).state;
+      final drop = step(
+        live,
+        const PlatformConnectionChanged(
+          deviceId: 'dev2',
+          isConnected: false,
+          error: 'link timeout',
+        ),
+        nowMs: 2000,
+        isWeb: true,
+      );
+      expect(drop.state.link, isA<IdleLink>());
+      expect(drop.state.devices['dev2']?.lastAliveMs, 2000);
+      expect(drop.state.devices['dev2']?.embargo?.pickerClears, isTrue);
+      expect(drop.state.outcomeFor('dev2'), isA<Disconnected>());
+      expect(drop.effects.whereType<EmitAppEvent>().map((e) => e.event), [
+        isA<BleConnectionLost>(),
+      ]);
+
+      // Embargo expires cleanly once clock reaches untilMs.
+      final lifted = step(
+        drop.state,
+        const EmbargoExpired(),
+        nowMs: 2000 + settle.inMilliseconds,
+        isWeb: true,
+      );
+      expect(lifted.state.devices['dev2']?.embargo, isNull);
+      expect(
+        lifted.state.canConnectTo('dev2', nowMs: 2000 + settle.inMilliseconds),
+        isTrue,
+      );
+    });
+
+    test('releasing close hides active row while keeping linkBusy true', () {
+      var s = const BleState();
+      s = step(
+        s,
+        const ConnectRequested(
+          deviceId: 'dev1',
+          advertisedName: 'Unit 1',
+          isSimulated: false,
+        ),
+      ).state;
+      final id = (s.link as ConnectingPhase).attemptId;
+      s = step(s, ConnectSucceeded(id)).state;
+      final failed = step(s, SetupFailedEvent(id, detail: 'bad config'));
+
+      expect(failed.state.link, isA<ClosingPhase>());
+      expect(failed.state.linkState, BtLinkState.idle);
+      expect(failed.state.activeDeviceId, isEmpty);
+      expect(failed.state.connectedDeviceName, isEmpty);
+      expect(failed.state.linkBusy, isTrue);
+      expect(failed.state.canStartScan, isFalse);
+
+      // CloseSettled on releasing does not emit BleDisconnectTimeout.
+      final done = step(failed.state, CloseSettled(id, settled: false));
+      expect(done.state.link, isA<IdleLink>());
+      expect(done.effects.whereType<EmitAppEvent>(), isEmpty);
+    });
+  });
+
   /// Tests for the [BleLinkManager] state machine against [MockBlePlatform],
   /// driven deterministically with [fakeAsync]; no real time passes.
   ///
@@ -795,7 +980,7 @@ void main() {
       });
     });
 
-    test('dispose cancels RSSI polling', () {
+    test('dispose cancels RSSI polling and detaches radio callbacks', () {
       fakeAsync((async) {
         final (link, _) = wire();
         unawaited(link.connectToDevice(deviceId));
@@ -806,7 +991,43 @@ void main() {
         final callsAtDisposal = MockBlePlatform.instance.readRssiCalls;
         async.elapse(BleLinkManager.rssiPollInterval * 3);
 
+        // Late platform callbacks after disposal must be ignored cleanly.
+        MockBlePlatform.instance.updateScanResult(
+          BleDevice(deviceId: deviceId, name: 'Late', rssi: -50),
+        );
+        MockBlePlatform.instance.updateConnection(deviceId, false);
+        async.flushMicrotasks();
+
         expect(MockBlePlatform.instance.readRssiCalls, callsAtDisposal);
+      });
+    });
+
+    test('RSSI polls and scan adverts do not wake linkPhase listeners', () {
+      fakeAsync((async) {
+        final (link, _) = wire();
+        unawaited(link.connectToDevice(deviceId));
+        // Just past connect(1s) + discoverServices(1s), before first RSSI poll.
+        async.elapse(const Duration(milliseconds: 2100));
+        expect(link.isStreaming, isTrue);
+
+        var linkNotifies = 0;
+        var telemetryNotifies = 0;
+        var directoryNotifies = 0;
+        link.linkPhase.addListener(() => linkNotifies++);
+        link.telemetry.addListener(() => telemetryNotifies++);
+        link.directory.addListener(() => directoryNotifies++);
+
+        async.elapse(BleLinkManager.rssiPollInterval * 2);
+        MockBlePlatform.instance.updateScanResult(
+          BleDevice(deviceId: '99', name: 'Other', rssi: -70),
+        );
+        async.flushMicrotasks();
+
+        expect(linkNotifies, 0);
+        expect(telemetryNotifies, 1);
+        expect(directoryNotifies, 1);
+
+        teardownLink(async, link);
       });
     });
 
@@ -1062,7 +1283,7 @@ void main() {
         final (link, _) = wire();
         settleStartup(async);
         var observedScanning = false;
-        link.addListener(() {
+        link.directory.addListener(() {
           if (link.isScanning) observedScanning = true;
         });
 
@@ -1965,7 +2186,9 @@ void main() {
         // A late duplicate disconnect event arrives after the link is idle.
         // It must not touch state, notify, or re-stamp the settle window.
         var notifies = 0;
-        link.addListener(() => notifies++);
+        link.linkPhase.addListener(() => notifies++);
+        link.directory.addListener(() => notifies++);
+        link.telemetry.addListener(() => notifies++);
         MockBlePlatform.instance.updateConnection(deviceId, false);
         async.flushMicrotasks();
 
@@ -2406,7 +2629,7 @@ void main() {
       rig.addListener(syncRigToHub);
       final reset = StreamResetCoordinator(
         clearHub: hub.clear,
-        linkChanges: link,
+        linkChanges: link.linkPhase,
         streamingNow: () => link.isStreaming,
         linkUpNow: () => link.isLinkUp,
         onLinkDropped: rigAccess.linkEvents.onLinkDropped,

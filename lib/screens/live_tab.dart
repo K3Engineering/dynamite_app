@@ -150,14 +150,7 @@ class _LiveTabState extends State<LiveTab> {
     final unit = settings.displayUnit.effective(availability);
     // Rebind on tare edges: the display maps bake offsets in at bind time.
     context.select<DataHub, int>((h) => h.tareVersion);
-    // Narrow selects: the link manager notifies per RSSI poll.
-    final linkState = context.select<BleLinkManager, BtLinkState>(
-      (l) => l.linkState,
-    );
-    final streaming = linkState == BtLinkState.streaming;
-    final deviceName = context.select<BleLinkManager, String>(
-      (l) => l.connectedDeviceName,
-    );
+    final bt = context.read<BleLinkManager>();
     final recording = context.watch<RecordingController>();
     final paused = context.select<DataHub, bool>((h) => h.paused);
     final rig = context.watch<RigState>();
@@ -169,83 +162,93 @@ class _LiveTabState extends State<LiveTab> {
     );
 
     final healthListenable = context.read<FeedHealthTracker>().health;
-    return SafeArea(
-      child: Column(
-        children: [
-          ValueListenableBuilder<FeedHealth?>(
-            valueListenable: healthListenable,
-            builder: (context, health, _) => LiveStatusBar(
-              linkState: linkState,
-              connectedDeviceName: deviceName,
-              sampleRateHz: hub.sampleRateHz,
-              health: health,
-              firmwareNotice: FirmwareUpdateNotice(
-                onReview: () =>
-                    openFirmwareUpdate(context, onDone: widget.onGoToDevices),
-              ),
-            ),
-          ),
-          if (invalidBoardDetail != null)
-            BoardFaultBanner(detail: invalidBoardDetail),
-          if (streaming)
-            Expanded(
-              child: ValueListenableBuilder<bool>(
-                valueListenable: _showDerivative,
-                builder: (context, showDerivative, _) => Column(
-                  children: [
-                    LiveStats(
-                      settings: settings,
-                      rig: rig,
-                      hub: hub,
-                      ctrl: _graphCtrl,
-                      unit: unit,
-                      showDerivative: showDerivative,
+    return ValueListenableBuilder<LinkPhase>(
+      valueListenable: bt.linkPhase,
+      builder: (context, phase, _) {
+        final linkState = phase.screenState;
+        final streaming = phase is StreamingPhase;
+        final deviceName = bt.connectedDeviceName;
+        return SafeArea(
+          child: Column(
+            children: [
+              ValueListenableBuilder<FeedHealth?>(
+                valueListenable: healthListenable,
+                builder: (context, health, _) => LiveStatusBar(
+                  linkState: linkState,
+                  connectedDeviceName: deviceName,
+                  sampleRateHz: hub.sampleRateHz,
+                  health: health,
+                  firmwareNotice: FirmwareUpdateNotice(
+                    onReview: () => openFirmwareUpdate(
+                      context,
+                      onDone: widget.onGoToDevices,
                     ),
-                    Expanded(
-                      child: _buildGraphArea(
-                        hub,
-                        unit,
-                        settings.activeChannelIndices,
-                        showDerivative,
-                      ),
-                    ),
-                    GraphViewControls(
-                      showDerivative: showDerivative,
-                      onToggleDerivative: () =>
-                          _showDerivative.value = !showDerivative,
-                      data: hub,
-                      ctrl: _graphCtrl,
-                    ),
-                  ],
+                  ),
                 ),
               ),
-            )
-          else
-            Expanded(
-              child: DisconnectedPrompt(
-                linkState: linkState,
-                deviceName: deviceName,
-                onConnect: widget.onGoToDevices,
-              ),
-            ),
-          if (streaming)
-            ActionButtons(
-              isRecording: recording.sessionInProgress,
-              sessionStartTime: recording.sessionStartTime,
-              isPaused: paused,
-              onToggleRecord: _onToggleRecord,
-              onTogglePause: _onTogglePause,
-              onTare: _onTare,
-              onTareSettings: () => showTareSheet(
-                context,
-                hub: hub,
-                rig: rig,
-                settings: settings,
-                unit: unit,
-              ),
-            ),
-        ],
-      ),
+              if (invalidBoardDetail != null)
+                BoardFaultBanner(detail: invalidBoardDetail),
+              if (streaming)
+                Expanded(
+                  child: ValueListenableBuilder<bool>(
+                    valueListenable: _showDerivative,
+                    builder: (context, showDerivative, _) => Column(
+                      children: [
+                        LiveStats(
+                          settings: settings,
+                          rig: rig,
+                          hub: hub,
+                          ctrl: _graphCtrl,
+                          unit: unit,
+                          showDerivative: showDerivative,
+                        ),
+                        Expanded(
+                          child: _buildGraphArea(
+                            hub,
+                            unit,
+                            settings.activeChannelIndices,
+                            showDerivative,
+                          ),
+                        ),
+                        GraphViewControls(
+                          showDerivative: showDerivative,
+                          onToggleDerivative: () =>
+                              _showDerivative.value = !showDerivative,
+                          data: hub,
+                          ctrl: _graphCtrl,
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              else
+                Expanded(
+                  child: DisconnectedPrompt(
+                    linkState: linkState,
+                    deviceName: deviceName,
+                    onConnect: widget.onGoToDevices,
+                  ),
+                ),
+              if (streaming)
+                ActionButtons(
+                  isRecording: recording.sessionInProgress,
+                  sessionStartTime: recording.sessionStartTime,
+                  isPaused: paused,
+                  onToggleRecord: _onToggleRecord,
+                  onTogglePause: _onTogglePause,
+                  onTare: _onTare,
+                  onTareSettings: () => showTareSheet(
+                    context,
+                    hub: hub,
+                    rig: rig,
+                    settings: settings,
+                    unit: unit,
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -420,26 +423,34 @@ class LiveStatusBar extends StatelessWidget {
 // _ConnectedRssiIndicator
 // ---------------------------------------------------------------------------
 
-/// The connected device's live signal strength; a narrow select so RSSI polls
-/// rebuild only this indicator.
+/// The connected device's live signal strength; listens only to
+/// [BleLinkManager.telemetry] so RSSI polls rebuild only this indicator.
 class _ConnectedRssiIndicator extends StatelessWidget {
   const new();
 
   @override
   Widget build(BuildContext context) {
-    final rssi = context.select<BleLinkManager, int?>((l) => l.connectedRssi);
-    if (rssi == null) return const SizedBox.shrink();
-    final color = Theme.of(context).extension<StatusColors>()!.onStateContainer;
-    return Padding(
-      padding: const EdgeInsets.only(right: 8),
-      child: DefaultTextStyle(
-        // Match the sample-rate label; the ambient default style's color is
-        // wrong on this tinted stateContainer surface.
-        style:
-            Theme.of(context).textTheme.labelSmall?.copyWith(color: color) ??
-            TextStyle(color: color),
-        child: RssiIndicator(rssi: rssi, color: color, size: 14),
-      ),
+    return ValueListenableBuilder<LinkTelemetryView?>(
+      valueListenable: context.read<BleLinkManager>().telemetry,
+      builder: (context, telemetry, _) {
+        final rssi = telemetry?.rssi;
+        if (rssi == null) return const SizedBox.shrink();
+        final color = Theme.of(context)
+            .extension<StatusColors>()!
+            .onStateContainer;
+        return Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: DefaultTextStyle(
+            // Match the sample-rate label; the ambient default style's color is
+            // wrong on this tinted stateContainer surface.
+            style:
+                Theme.of(context).textTheme.labelSmall
+                    ?.copyWith(color: color) ??
+                TextStyle(color: color),
+            child: RssiIndicator(rssi: rssi, color: color, size: 14),
+          ),
+        );
+      },
     );
   }
 }

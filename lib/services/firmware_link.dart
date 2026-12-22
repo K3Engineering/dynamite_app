@@ -4,7 +4,9 @@ import '../models/device_info.dart';
 import 'ota_client.dart';
 
 /// The link notifications and identity reads used by firmware checks.
-abstract interface class FirmwareLink implements Listenable {
+abstract interface class FirmwareLink {
+  Listenable get linkPhase;
+
   String get connectedDeviceId;
 
   DeviceInfo? get connectedDeviceInfo;

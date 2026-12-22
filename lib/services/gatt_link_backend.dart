@@ -1,17 +1,13 @@
-import 'dart:typed_data';
-
 import '../models/device_flash.dart';
 import 'kvs_client.dart';
 import 'kvs_protocol.dart';
 import 'link_backend.dart';
 
-/// The GATT link's device-side backend: the per-link KVS channel with the
-/// firmware-lock workaround — firmware answers KVS commands busy ('B') while
-/// the ADC feed subscription holds the device lock, so doc/name operations
-/// pause the feed via [withFeedPaused] (the resume guard lives with the
-/// feed-owner that supplies the closure). The pause applies only while
-/// streaming; the connect-time flash read runs before the feed subscription and
-/// passes through.
+/// The GATT link's post-setup device-side backend: the per-link KVS channel
+/// wrapped in the firmware-lock workaround — firmware answers KVS commands busy
+/// ('B') while the ADC feed subscription holds the device lock, so post-setup
+/// operations pause the feed via [withFeedPaused]. Connect-time setup reads
+/// [KvsClient]/[KvsFlashTransport] directly before the feed is subscribed.
 class GattLinkBackend implements LinkBackend {
   new({required KvsClient client, required this.withFeedPaused})
     : _client = client,
@@ -21,7 +17,7 @@ class GattLinkBackend implements LinkBackend {
   final KvsFlashTransport _transport;
 
   /// Run a KVS operation with the ADC feed subscription briefly paused,
-  /// supplied by the link manager (which owns the subscription).
+  /// supplied by the link session that owns the subscription.
   final WithFeedPaused withFeedPaused;
 
   @override
@@ -55,9 +51,6 @@ class GattLinkBackend implements LinkBackend {
   @override
   Future<String?> readDeviceName() =>
       withFeedPaused(() => _client.get(kvsFolderSettings, kvsKeyDeviceName));
-
-  @override
-  void handleKvsFrame(Uint8List data) => _client.handleNotification(data);
 }
 
 /// Document-level view of the device KVS: reads the folder-separated store

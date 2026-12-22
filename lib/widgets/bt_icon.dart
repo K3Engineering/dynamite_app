@@ -25,7 +25,7 @@ String? btLinkStateLabel(BtLinkState state) => switch (state) {
   .readingConstants => 'Reading board constants…',
   .subscribing => 'Starting data stream…',
   .connecting => 'Connecting…',
-  .idle || .releasing => null,
+  .idle => null,
 };
 
 /// Map an active link state to its active-row visual.

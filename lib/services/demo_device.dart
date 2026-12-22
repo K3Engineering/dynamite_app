@@ -1,32 +1,25 @@
-import 'dart:typed_data';
+import 'package:universal_ble/universal_ble.dart' show BleCharacteristicValue;
 
 import '../models/device_flash.dart';
 import '../models/device_info.dart';
 import '../models/device_profile.dart';
-import 'adc_protocol.dart';
+import 'ble_link_state.dart';
 import 'demo_calibration.dart';
 import 'demo_signal_source.dart';
 import 'link_backend.dart';
-import 'link_transport.dart';
-import 'ota_client.dart';
+import 'link_session.dart';
 
 /// The demo's synthetic device id (a real link's is the platform's).
 const String demoDeviceId = 'demo_device';
 
 /// The simulated demo device: a synthetic feed, factory calibration, and an
-/// in-memory settings round trip, for running the app without hardware. It
-/// implements the link manager's [LinkTransport] contract directly — so the
-/// demo runs through the same connect / post-connect setup / teardown path as
-/// a real BLE link — plus [LinkBackend] for the slot and name round trips.
-class DemoDevice implements LinkTransport, LinkBackend {
-  @override
+/// in-memory settings round trip, for running the app without hardware.
+/// Implements [LinkConnector] (spawning one [LinkAttempt] per connect while
+/// retaining flash/name edits across reconnects) and [LinkBackend].
+class DemoDevice implements LinkConnector, LinkBackend {
   String get deviceId => demoDeviceId;
 
-  @override
   String get displayName => 'Demo Device';
-
-  @override
-  bool get isSimulated => true;
 
   /// The demo's identity (real links read theirs from the Device Information
   /// service in post-connect setup).
@@ -42,87 +35,23 @@ class DemoDevice implements LinkTransport, LinkBackend {
   /// The demo chain is Pro-like: AFE 101x, PGA 1x on every channel.
   final List<double> pgaGains = List.filled(kAdcChannelCount, 1.0);
 
-  /// The demo feed's rate — its analogue of the config readback's sample
-  /// rate on real links.
+  /// The demo feed's rate — its analogue of the config readback's sample rate
+  /// on real links.
   int get sampleRateHz => DemoSignalSource.sampleRateHz;
 
-  /// The flash snapshot, mutable so "Save to device" round-trips (a
-  /// reconnect serves whatever was last written). Writes hit the slot keys
-  /// only — mirroring the real transport, the demo's board half is
-  /// read-only to the app.
+  /// The flash snapshot, mutable so "Save to device" round-trips (a reconnect
+  /// serves whatever was last written). Writes hit the slot keys only —
+  /// mirroring the real transport, the demo's board half is read-only.
   KvsSnapshot _kvs = demoKvs;
 
   /// The demo's stored name — the same round-trip rationale as [_kvs].
   String? _storedName;
 
   DemoSignalSource? _source;
-  void Function(Uint8List data)? _sink;
-
-  // -- LinkTransport ----------------------------------------------------------
 
   @override
-  Future<void> connect() async {}
+  LinkAttempt startAttempt() => _DemoLinkAttempt(this);
 
-  @override
-  Future<void> disconnect() => unsubscribeFromAdcFeed();
-
-  @override
-  Future<int?> negotiateMtu() async => null;
-
-  @override
-  Future<void> discoverServices() async {}
-
-  @override
-  Future<DeviceInfo> readDeviceInfo() async => identity;
-
-  @override
-  Future<AdcConfig> readAdcConfig() async =>
-      (pgaGains: pgaGains, sampleRateHz: sampleRateHz);
-
-  @override
-  Future<void> openBackend() async {}
-
-  @override
-  LinkBackend get backend => this;
-
-  @override
-  Future<void> subscribeToAdcFeed() async {
-    final sink = _sink;
-    assert(
-      sink != null,
-      'the manager must attach a feed sink before subscribing',
-    );
-    (_source ??= DemoSignalSource()).start(sink!);
-  }
-
-  @override
-  Future<void> unsubscribeFromAdcFeed() async => _source?.stop();
-
-  /// The demo has no radio to read a signal strength from; the manager never
-  /// calls this (see [isSimulated]).
-  @override
-  Future<int> readRssi() =>
-      throw StateError('RSSI is not available on the demo device');
-
-  /// The demo has no GATT notification path; a routed frame here means the
-  /// manager's routing itself is broken.
-  @override
-  void handleOtaFrame(Uint8List data) =>
-      throw StateError('OTA frame routed to the demo device');
-
-  @override
-  bool get isOtaActive => false;
-
-  /// The demo has no OTA service. The flash UI is gated off it, so a session
-  /// here means the guard failed — fail loudly rather than fake a flash.
-  @override
-  Future<T> runOta<T>(Future<T> Function(OtaClient client) body) =>
-      throw StateError('OTA is not available on the demo device');
-
-  @override
-  void attachFeedSink(void Function(Uint8List data) sink) => _sink = sink;
-
-  @override
   void dispose() => _source?.stop();
 
   // -- LinkBackend ------------------------------------------------------------
@@ -156,10 +85,69 @@ class DemoDevice implements LinkTransport, LinkBackend {
 
   @override
   Future<String?> readDeviceName() async => _storedName;
+}
 
-  /// The demo has no GATT notification path; a routed frame here means the
-  /// manager's routing itself is broken.
+class _DemoLinkAttempt implements LinkAttempt {
+  new(this._demo);
+
+  final DemoDevice _demo;
+  bool _disposed = false;
+  bool _feedOpen = false;
+
   @override
-  void handleKvsFrame(Uint8List data) =>
-      throw StateError('KVS frame routed to the demo device');
+  String get deviceId => _demo.deviceId;
+
+  @override
+  String get advertisedName => _demo.displayName;
+
+  @override
+  bool get isSimulated => true;
+
+  @override
+  Future<void> connect() async {}
+
+  @override
+  Future<ConnectedSession> setup(SetupCallbacks callbacks) async {
+    if (_disposed) throw const AttemptAbortedException();
+    callbacks.onMtu(null);
+    callbacks.onDeviceInfo(_demo.identity);
+    callbacks.onPhase(SetupPhase.readingConstants);
+    callbacks.onStoredName(_demo._storedName);
+    final flash = DeviceFlash.fromKvs(_demo._kvs, pgaGains: _demo.pgaGains);
+    callbacks.onFlash(_demo, flash);
+    callbacks.onPhase(SetupPhase.subscribing);
+
+    final source = _demo._source ??= DemoSignalSource();
+    source.start((packet) {
+      if (!_disposed && _feedOpen) callbacks.onAdcData(packet);
+    });
+
+    return ConnectedSession(
+      deviceInfo: _demo.identity,
+      mtu: null,
+      storedName: _demo._storedName,
+      sampleRateHz: _demo.sampleRateHz,
+      backend: _demo,
+      readRssi: null,
+      runOta: null,
+      enableFeedDelivery: () {
+        if (!_disposed) _feedOpen = true;
+      },
+    );
+  }
+
+  @override
+  void handleNotification(BleCharacteristicValue update) {}
+
+  @override
+  void abortLocal() {
+    _disposed = true;
+    _feedOpen = false;
+    _demo._source?.stop();
+  }
+
+  @override
+  Future<void> closePlatform() async {
+    _demo._source?.stop();
+  }
 }

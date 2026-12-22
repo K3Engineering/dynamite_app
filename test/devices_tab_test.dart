@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -17,7 +16,6 @@ import 'package:dynamite_app/services/app_events.dart';
 import 'package:dynamite_app/services/ble_link_manager.dart';
 import 'package:dynamite_app/services/data_hub.dart';
 import 'package:dynamite_app/services/demo_device.dart';
-import 'package:dynamite_app/services/device_freshness_ticker.dart';
 import 'package:dynamite_app/services/device_operation_tracker.dart';
 import 'package:dynamite_app/services/device_session_gate.dart';
 import 'package:dynamite_app/services/feed_health_tracker.dart';
@@ -30,6 +28,7 @@ import 'package:dynamite_app/services/session_metadata.dart';
 import 'package:dynamite_app/services/session_store.dart';
 import 'package:dynamite_app/services/session_store_backend.dart';
 import 'package:dynamite_app/status_colors.dart';
+import 'package:dynamite_app/utils/format.dart';
 import 'package:dynamite_app/widgets/rig_slots_section.dart';
 
 import 'helpers/mockble.dart';
@@ -41,45 +40,44 @@ void main() {
     MockBlePlatform.instance.resetKnobs();
   });
 
-  test(
-    'freshness ticks only while the Devices tab is visible and has devices',
-    () {
-      fakeAsync((async) {
-        final deviceCount = ValueNotifier(0);
-        final ticker = DeviceFreshnessTicker(
-          source: deviceCount,
-          hasDevices: () => deviceCount.value > 0,
-        );
-        var ticks = 0;
-        ticker.addListener(() => ticks++);
+  testWidgets('DevicesTab refreshes relative device ages only while visible', (
+    tester,
+  ) async {
+    var nowMs = 1_000_000;
+    final fixture = await _DevicesFixture.create(
+      now: () => DateTime.fromMillisecondsSinceEpoch(nowMs),
+    );
+    addTearDown(fixture.dispose);
 
-        ticker.setVisible(true);
-        async.elapse(const Duration(seconds: 2));
-        expect(ticks, 0);
+    // Seed one stale discovered device just before a bucket boundary.
+    final advertTs = nowMs - 14_000;
+    MockBlePlatform.instance.updateScanResult(
+      BleDevice(deviceId: '2', name: 'Bench 2', rssi: -60, timestamp: advertTs),
+    );
 
-        deviceCount.value = 1;
-        async.elapse(const Duration(seconds: 3));
-        expect(ticks, 3);
+    String ageText(int elapsedSec) =>
+        'Last seen ${formatRelativeAge(Duration(seconds: elapsedSec))}';
 
-        deviceCount.value = 0;
-        async.elapse(const Duration(seconds: 2));
-        expect(ticks, 3);
+    await tester.pumpWidget(fixture.wrap(const DevicesTab(isVisible: true)));
+    await tester.pump();
+    expect(find.text(ageText(14)), findsOneWidget);
 
-        deviceCount.value = 1;
-        async.elapse(const Duration(seconds: 1));
-        expect(ticks, 4);
+    nowMs += 2_000;
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text(ageText(16)), findsOneWidget);
 
-        ticker.setVisible(false);
-        async.elapse(const Duration(seconds: 2));
-        expect(ticks, 4);
+    // Hidden tab stops ticking; crossing the next boundary does not rebuild.
+    await tester.pumpWidget(fixture.wrap(const DevicesTab(isVisible: false)));
+    await tester.pump();
+    nowMs += 20_000;
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.text(ageText(16)), findsOneWidget);
 
-        ticker.stop();
-        ticker.stop();
-        ticker.dispose();
-        deviceCount.dispose();
-      });
-    },
-  );
+    // Becoming visible again resumes periodic refreshes.
+    await tester.pumpWidget(fixture.wrap(const DevicesTab(isVisible: true)));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text(ageText(36)), findsOneWidget);
+  });
 
   testWidgets('DevicesTab opens LoadCellWiringScreen without a linked device', (
     tester,
@@ -143,8 +141,7 @@ void main() {
       MultiProvider(
         providers: [
           ChangeNotifierProvider.value(value: gate),
-          ChangeNotifierProvider.value(value: link),
-          ChangeNotifierProvider.value(value: link.freshness),
+          Provider.value(value: link),
           ChangeNotifierProvider.value(value: recording),
         ],
         child: MaterialApp(
@@ -391,7 +388,7 @@ void main() {
 }
 
 class _DevicesFixture {
-  new _(this.prefs) {
+  new _(this.prefs, {DateTime Function()? now}) {
     streaming = ValueNotifier(false);
     final rigAccess = RigState.create(prefs: prefs, events: events);
     rig = rigAccess.state;
@@ -401,6 +398,7 @@ class _DevicesFixture {
       onDeviceFlash: rigAccess.linkEvents.onFlashRead,
       onAdcData: (_) {},
       onSampleRate: hub.setSampleRate,
+      now: now,
     );
     link = linkAccess.link;
     recording = RecordingController(
@@ -429,14 +427,14 @@ class _DevicesFixture {
     rigEditor = gate.rigEditor!;
     reset = StreamResetCoordinator(
       clearHub: hub.clear,
-      linkChanges: link,
+      linkChanges: link.linkPhase,
       streamingNow: () => link.isStreaming,
       linkUpNow: () => link.isLinkUp,
       onLinkDropped: rigAccess.linkEvents.onLinkDropped,
     );
     feedHealth = FeedHealthTracker(
       source: hub,
-      streamingChanges: link,
+      streamingChanges: link.linkPhase,
       streamingNow: () => link.isStreaming,
     );
     firmware = FirmwareUpdateService(
@@ -447,8 +445,8 @@ class _DevicesFixture {
     );
   }
 
-  static Future<_DevicesFixture> create() async =>
-      _DevicesFixture._(await SharedPreferences.getInstance());
+  static Future<_DevicesFixture> create({DateTime Function()? now}) async =>
+      _DevicesFixture._(await SharedPreferences.getInstance(), now: now);
 
   final events = AppEvents();
   final hub = DataHub();
@@ -470,8 +468,7 @@ class _DevicesFixture {
       Provider.value(value: feedHealth),
       ChangeNotifierProvider.value(value: hub),
       ChangeNotifierProvider.value(value: gate),
-      ChangeNotifierProvider.value(value: link),
-      ChangeNotifierProvider.value(value: link.freshness),
+      Provider.value(value: link),
       ChangeNotifierProvider.value(value: rig),
       ChangeNotifierProvider.value(value: recording),
       ChangeNotifierProvider.value(value: firmware),

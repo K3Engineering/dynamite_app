@@ -4,8 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../models/board_calibration.dart';
-import '../models/bt_scan.dart';
-import '../models/device_info.dart';
 import '../services/ble_link_manager.dart';
 import '../services/data_hub.dart';
 import '../services/firmware_update_service.dart';
@@ -45,13 +43,16 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final streaming = context.select<BleLinkManager, bool>(
-      (link) => link.linkState == BtLinkState.streaming,
-    );
-    return Scaffold(
-      appBar: AppBar(title: const Text('Device details')),
-      body: SafeArea(
-        child: streaming ? _buildConnected(context) : _buildDisconnected(),
+    final bt = context.read<BleLinkManager>();
+    return ValueListenableBuilder<LinkPhase>(
+      valueListenable: bt.linkPhase,
+      builder: (context, phase, _) => Scaffold(
+        appBar: AppBar(title: const Text('Device details')),
+        body: SafeArea(
+          child: phase is StreamingPhase
+              ? _buildConnected(context, bt, phase)
+              : _buildDisconnected(),
+        ),
       ),
     );
   }
@@ -65,20 +66,11 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
     ),
   );
 
-  Widget _buildConnected(BuildContext context) {
-    // Narrow selects: the link manager also notifies for every RSSI poll.
-    final deviceInfo = context.select<BleLinkManager, DeviceInfo?>(
-      (l) => l.connectedDeviceInfo,
-    );
-    final negotiatedMtu = context.select<BleLinkManager, int?>(
-      (l) => l.negotiatedMtu,
-    );
-    final minPacketBytes = context.select<BleLinkManager, int?>(
-      (l) => l.minAdcPacketBytes,
-    );
-    final maxPacketBytes = context.select<BleLinkManager, int?>(
-      (l) => l.maxAdcPacketBytes,
-    );
+  Widget _buildConnected(
+    BuildContext context,
+    BleLinkManager bt,
+    StreamingPhase phase,
+  ) {
     final boardCal = context.select<RigState, BoardCalibration?>(
       (r) => r.boardCalibration,
     );
@@ -95,8 +87,7 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
           children: [
             Text('Device info', style: Theme.of(context).textTheme.titleSmall),
             const SizedBox(height: 8),
-            // Connect-time setup reads DIS before entering streaming.
-            DeviceInfoCard(info: deviceInfo!),
+            DeviceInfoCard(info: phase.deviceInfo),
             const SizedBox(height: 16),
 
             Text(
@@ -104,10 +95,13 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
               style: Theme.of(context).textTheme.titleSmall,
             ),
             const SizedBox(height: 8),
-            _LiveConnectionInfoCard(
-              mtu: negotiatedMtu,
-              minPacketBytes: minPacketBytes,
-              maxPacketBytes: maxPacketBytes,
+            ValueListenableBuilder<LinkTelemetryView?>(
+              valueListenable: bt.telemetry,
+              builder: (context, telemetry, _) => _LiveConnectionInfoCard(
+                mtu: phase.mtu,
+                minPacketBytes: telemetry?.minAdcPacketBytes,
+                maxPacketBytes: telemetry?.maxAdcPacketBytes,
+              ),
             ),
             const SizedBox(height: 16),
 
