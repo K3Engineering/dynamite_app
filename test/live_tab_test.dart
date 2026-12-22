@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:dynamite_app/models/derived_channel.dart';
 import 'package:dynamite_app/models/device_profile.dart';
 import 'package:dynamite_app/models/display_unit.dart';
 import 'package:dynamite_app/screens/live_tab.dart';
@@ -37,8 +38,13 @@ void main() {
 
         final restored = AppSettings(prefs: prefs);
         expect(restored.displayUnit, DisplayUnit.kgf);
-        expect(restored.activeChannels, [true, false, true, true]);
-        expect(restored.activeChannelIndices, [0, 2, 3]);
+        expect(restored.activeChannels, [
+          for (int i = 0; i < kMaxChannelCount; i++) i != 1,
+        ]);
+        expect(restored.activeChannelIndices, [
+          for (int i = 0; i < kMaxChannelCount; i++)
+            if (i != 1) i,
+        ]);
         expect(restored.wakelockEnabled, isTrue);
         expect(restored.showDebugLiveValues, isTrue);
       },

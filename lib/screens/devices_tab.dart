@@ -16,6 +16,7 @@ import '../widgets/device_name_dialog.dart';
 import '../widgets/empty_placeholder.dart';
 import '../widgets/feed_health_indicator.dart';
 import '../widgets/firmware_update_notice.dart';
+import '../widgets/math_channels_section.dart';
 import '../widgets/middle_click_autoscroll.dart';
 import '../widgets/rig_slots_section.dart';
 import '../widgets/rssi_indicator.dart';
@@ -255,6 +256,13 @@ class _DevicesTabState extends State<DevicesTab> {
                   rig: context.read<RigState>(),
                   editor: gate.rigEditor,
                 ),
+                const SizedBox(height: 16),
+                Text(
+                  'Math channels',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                const SizedBox(height: 8),
+                const MathChannelsSection(),
               ],
             ],
           ),
