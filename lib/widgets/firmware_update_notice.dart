@@ -4,7 +4,7 @@ import 'package:provider/provider.dart';
 import '../services/firmware_update_service.dart';
 import '../status_colors.dart';
 
-/// The "firmware update available" line, shown on the two dark
+/// The "firmware update available" action, shown on the two
 /// [StatusColors.stateContainer] surfaces: the Live status bar and the connected
 /// Devices row. Represents [FirmwareUpdateService.checkState] directly — it
 /// renders nothing unless the connected device's release check found a
@@ -27,27 +27,48 @@ class FirmwareUpdateNotice extends StatelessWidget {
           : null;
     });
     if (tag == null) return const SizedBox.shrink();
-    final accent = Theme.of(context).extension<StatusColors>()!.stateAccent;
+    final theme = Theme.of(context);
+    final foreground = theme.extension<StatusColors>()!.stateContainer;
     return Semantics(
       button: true,
       label: 'Firmware update available',
       hint: 'Double-tap to review',
-      child: GestureDetector(
-        onTap: onReview,
-        child: Row(
-          mainAxisSize: .min,
-          children: [
-            Icon(Icons.system_update_alt, size: 14, color: accent),
-            const SizedBox(width: 4),
-            Flexible(
-              child: Text(
-                'Firmware update available · $tag',
-                overflow: .ellipsis,
-                style: TextStyle(color: accent, fontSize: 12),
+      child: Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Material(
+          // stateContainer on a normal surface is readable in both themes;
+          // white is not on the dark theme's light-teal connected surface.
+          color: theme.colorScheme.surface,
+          shape: const StadiumBorder(),
+          clipBehavior: .antiAlias,
+          child: InkWell(
+            onTap: onReview,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(
+                  mainAxisSize: .min,
+                  children: [
+                    Icon(Icons.system_update_alt, size: 18, color: foreground),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        'Firmware update available · $tag',
+                        overflow: .ellipsis,
+                        style: TextStyle(
+                          color: foreground,
+                          fontSize: 14,
+                          fontWeight: .w600,
+                        ),
+                      ),
+                    ),
+                    Icon(Icons.chevron_right, size: 20, color: foreground),
+                  ],
+                ),
               ),
             ),
-            Icon(Icons.chevron_right, size: 16, color: accent),
-          ],
+          ),
         ),
       ),
     );

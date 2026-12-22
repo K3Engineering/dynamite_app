@@ -4,11 +4,13 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+import 'package:pub_semver/pub_semver.dart' as semver;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:universal_ble/universal_ble.dart';
 
 import 'package:dynamite_app/app_theme.dart';
 import 'package:dynamite_app/models/device_info.dart';
+import 'package:dynamite_app/models/firmware_release.dart';
 import 'package:dynamite_app/models/load_cell.dart';
 import 'package:dynamite_app/screens/device_details_screen.dart';
 import 'package:dynamite_app/screens/devices_tab.dart';
@@ -30,6 +32,7 @@ import 'package:dynamite_app/services/session_metadata.dart';
 import 'package:dynamite_app/services/session_store.dart';
 import 'package:dynamite_app/services/session_store_backend.dart';
 import 'package:dynamite_app/status_colors.dart';
+import 'package:dynamite_app/widgets/firmware_update_notice.dart';
 import 'package:dynamite_app/widgets/rig_slots_section.dart';
 
 import 'helpers/mockble.dart';
@@ -359,6 +362,71 @@ void main() {
     expect(fixture.link.connectedDeviceName, 'Bench 2');
     expect(find.text('Bench 2'), findsOneWidget);
     expect(find.byType(AlertDialog), findsNothing);
+  });
+
+  testWidgets('firmware update notice uses contrasting theme roles and taps', (
+    tester,
+  ) async {
+    final fixture = await _DevicesFixture.create();
+    addTearDown(fixture.dispose);
+    final checkState = CheckOk(
+      FirmwareCheck(
+        channel: FirmwareChannel.stable,
+        installedDescribe: 'v1.0.0',
+        candidates: [
+          FirmwareRelease(
+            tag: 'v1.2.3',
+            version: semver.Version(1, 2, 3),
+            assetName: 'image.bin',
+            size: 1,
+            downloadUrl: Uri.parse('https://example.com/image.bin'),
+            sha256Url: Uri.parse('https://example.com/image.sha256'),
+          ),
+        ],
+      ),
+    );
+
+    var reviews = 0;
+    for (final theme in [AppTheme.light, AppTheme.dark]) {
+      await tester.pumpWidget(
+        fixture.wrap(
+          Center(child: FirmwareUpdateNotice(onReview: () => reviews++)),
+          theme: theme,
+        ),
+      );
+      fixture.firmware.checkState = checkState;
+      fixture.firmware.notifyListeners();
+      await tester.pumpAndSettle();
+
+      final notice = find.byType(FirmwareUpdateNotice);
+      final foreground = theme.extension<StatusColors>()!.stateContainer;
+      final chip = tester.widget<Material>(
+        find.descendant(of: notice, matching: find.byType(Material)),
+      );
+      final label = tester.widget<Text>(
+        find.descendant(of: notice, matching: find.byType(Text)),
+      );
+      final icons = tester.widgetList<Icon>(
+        find.descendant(of: notice, matching: find.byType(Icon)),
+      );
+      expect(chip.color, theme.colorScheme.surface);
+      expect(label.style?.color, foreground);
+      expect(icons, isNotEmpty);
+      expect(icons.map((icon) => icon.color), everyElement(foreground));
+      expect(
+        tester
+            .getSize(
+              find.descendant(of: notice, matching: find.byType(InkWell)),
+            )
+            .height,
+        greaterThanOrEqualTo(48),
+      );
+
+      final reviewsBeforeTap = reviews;
+      await tester.tap(find.text('Firmware update available · v1.2.3'));
+      await tester.pumpAndSettle();
+      expect(reviews, reviewsBeforeTap + 1);
+    }
   });
 
   testWidgets(
