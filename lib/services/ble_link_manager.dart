@@ -86,9 +86,6 @@ sealed class Link {
   LinkTransport? get transport => null;
   LinkInfo? get info => null;
 
-  /// Device shown as active in the UI; empty for [NoLink] and [Releasing].
-  String get activeDeviceId => platformDeviceId;
-
   /// Null until the backend is brought up.
   @nonVirtual
   LinkBackend? get backend => transport?.backend;
@@ -97,7 +94,7 @@ sealed class Link {
   @nonVirtual
   bool get isLinkUp => switch (state) {
     .connected || .readingConstants || .subscribing || .streaming => true,
-    .idle || .connecting || .disconnecting => false,
+    .idle || .connecting || .disconnecting || .releasing => false,
   };
 
   /// Feed subscribed. Not proof of data flow — see deriveFeedHealth.
@@ -182,13 +179,7 @@ final class Releasing extends Link {
   final LinkTransport transport;
 
   @override
-  String get activeDeviceId => '';
-
-  @override
-  String get displayName => '';
-
-  @override
-  BtLinkState get state => BtLinkState.idle;
+  BtLinkState get state => BtLinkState.releasing;
 }
 
 /// Chrome signals picker dismissal with UserCancelledDialogError /
@@ -313,7 +304,7 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
   /// stamped, so the demo device is never embargoed. Both the Devices tab's
   /// Connect buttons and [_beginConnect] gate on this.
   bool canConnectTo(String deviceId) =>
-      _link is NoLink && !reconnectPendingFor(deviceId);
+      !linkBusy && !reconnectPendingFor(deviceId);
 
   Timer? _reconnectPoke;
 
@@ -367,21 +358,26 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
 
   bool get isLinkUp => _link.isLinkUp;
 
-  BtLinkState get linkState => _link.state;
+  /// Screen-facing lifecycle. [Releasing] still owns a platform handle and
+  /// keeps [linkBusy] true, but has no active device for screens to display.
+  BtLinkState get linkState =>
+      _link.state == BtLinkState.releasing ? BtLinkState.idle : _link.state;
 
   /// A link transition is in flight. The per-device reconnect embargo is NOT
   /// folded in — callers deciding whether a given device can be connected
   /// must use [canConnectTo].
-  bool get linkBusy => _link is! NoLink;
+  bool get linkBusy => _link.state != BtLinkState.idle;
 
   @override
-  String get connectedDeviceId => _link.isLinkUp ? _link.activeDeviceId : '';
+  String get connectedDeviceId => _link.isLinkUp ? _link.platformDeviceId : '';
 
-  String get activeDeviceId => _link.activeDeviceId;
+  String get activeDeviceId =>
+      linkState == BtLinkState.idle ? '' : _link.platformDeviceId;
 
-  bool get canStartScan => _link is NoLink || _link.isStreaming;
+  bool get canStartScan => !linkBusy || isStreaming;
 
-  String get connectedDeviceName => _link.displayName;
+  String get connectedDeviceName =>
+      linkState == BtLinkState.idle ? '' : _link.displayName;
 
   LinkInfo? get _activeInfo => _link.isLinkUp ? _link.info : null;
 
