@@ -795,6 +795,21 @@ void main() {
       });
     });
 
+    test('dispose cancels RSSI polling', () {
+      fakeAsync((async) {
+        final (link, _) = wire();
+        unawaited(link.connectToDevice(deviceId));
+        async.elapse(const Duration(seconds: 4));
+        expect(link.isStreaming, isTrue);
+
+        link.dispose();
+        final callsAtDisposal = MockBlePlatform.instance.readRssiCalls;
+        async.elapse(BleLinkManager.rssiPollInterval * 3);
+
+        expect(MockBlePlatform.instance.readRssiCalls, callsAtDisposal);
+      });
+    });
+
     test('a slow RSSI read does not overlap later polls', () {
       fakeAsync((async) {
         final (link, _) = wire();

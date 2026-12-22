@@ -1115,8 +1115,26 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
     }
   }
 
+  /// Synchronous teardown shared by disposal and hot restart. Returns the old
+  /// phase so the caller can decide whether its platform connection was live.
+  Link _silenceAndReleaseLocally() {
+    _onAdcData = _ignoreFeedData;
+    _onSampleRate = _ignoreSampleRate;
+    final link = _link;
+    if (link is BoundLink) link.transport.dispose();
+    // Invalidate an in-flight setup before hot restart's first await: its
+    // continuations use object identity, and teardown callbacks may never arrive.
+    _link = const NoLink();
+    _stopRssiPolling();
+    freshness.stop();
+    _reconnectPoke?.cancel();
+    _reconnectPoke = null;
+    return link;
+  }
+
   @override
   void dispose() {
+    _silenceAndReleaseLocally();
     freshness.dispose();
     super.dispose();
   }
@@ -1136,21 +1154,8 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
   /// immediately; the async platform teardown then releases the browser-level
   /// connection so the new generation can reconnect the device.
   Future<void> shutdownForHotRestart() async {
-    _onAdcData = _ignoreFeedData;
-    _onSampleRate = _ignoreSampleRate;
-    final link = _link;
-    final transport = switch (link) {
-      final BoundLink link => link.transport,
-      _ => null,
-    };
-    transport?.dispose();
-    // Invalidate an in-flight setup before the first await: its continuations
-    // use object identity, and teardown callbacks may never arrive.
-    _link = const NoLink();
-    _stopRssiPolling();
-    freshness.stop();
-    _reconnectPoke?.cancel();
-    _reconnectPoke = null;
+    final link = _silenceAndReleaseLocally();
+    final transport = link is BoundLink ? link.transport : null;
 
     try {
       if (_isScanning) {
