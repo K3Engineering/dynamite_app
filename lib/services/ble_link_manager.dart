@@ -65,21 +65,14 @@ class LinkTelemetry {
 }
 
 class LinkInfo {
-  new({
-    required this.transport,
-    required this.storedName,
-    required this.info,
-    required this.mtu,
-    required this.adcConfig,
-    required this.telemetry,
-  });
+  new(this.transport);
 
   final LinkTransport transport;
+  final LinkTelemetry telemetry = LinkTelemetry();
+
   String? storedName;
-  final DeviceInfo info;
-  final int? mtu;
-  final AdcConfig adcConfig;
-  final LinkTelemetry telemetry;
+  DeviceInfo? deviceInfo;
+  int? mtu;
 }
 
 sealed class Link {
@@ -91,11 +84,7 @@ sealed class Link {
   String get platformDeviceId => transport?.deviceId ?? '';
 
   LinkTransport? get transport => null;
-  LinkTelemetry? get telemetry => null;
-  String? get storedName => null;
-  DeviceInfo? get deviceInfo => null;
-  int? get mtu => null;
-  AdcConfig? get adcConfig => null;
+  LinkInfo? get info => null;
 
   /// Device shown as active in the UI; empty for [NoLink] and [Releasing].
   String get activeDeviceId => platformDeviceId;
@@ -120,7 +109,8 @@ sealed class Link {
   String get displayName {
     final t = transport;
     if (t == null) return '';
-    return storedName ?? (t.displayName.isEmpty ? t.deviceId : t.displayName);
+    return info?.storedName ??
+        (t.displayName.isEmpty ? t.deviceId : t.displayName);
   }
 }
 
@@ -142,28 +132,17 @@ final class Connecting extends Link {
 }
 
 final class SettingUp extends Link {
-  new(this.transport, this.phase);
+  new(this.info, this.phase);
 
   @override
-  final LinkTransport transport;
+  final LinkInfo info;
 
   @override
-  final LinkTelemetry telemetry = LinkTelemetry();
+  LinkTransport get transport => info.transport;
 
   /// One of [BtLinkState.connected], [BtLinkState.readingConstants],
   /// [BtLinkState.subscribing].
   BtLinkState phase;
-
-  DeviceInfo? info;
-  @override
-  int? mtu;
-  @override
-  AdcConfig? adcConfig;
-  @override
-  String? storedName;
-
-  @override
-  DeviceInfo? get deviceInfo => info;
 
   @override
   BtLinkState get state => phase;
@@ -172,25 +151,11 @@ final class SettingUp extends Link {
 final class Ready extends Link {
   new(this.info);
 
+  @override
   final LinkInfo info;
 
   @override
   LinkTransport get transport => info.transport;
-
-  @override
-  LinkTelemetry get telemetry => info.telemetry;
-
-  @override
-  String? get storedName => info.storedName;
-
-  @override
-  DeviceInfo get deviceInfo => info.info;
-
-  @override
-  int? get mtu => info.mtu;
-
-  @override
-  AdcConfig get adcConfig => info.adcConfig;
 
   @override
   BtLinkState get state => BtLinkState.streaming;
@@ -418,22 +383,21 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
 
   String get connectedDeviceName => _link.displayName;
 
-  String? get connectedStoredDeviceName =>
-      _link.isLinkUp ? _link.storedName : null;
+  LinkInfo? get _activeInfo => _link.isLinkUp ? _link.info : null;
+
+  String? get connectedStoredDeviceName => _activeInfo?.storedName;
 
   @override
-  DeviceInfo? get connectedDeviceInfo =>
-      _link.isLinkUp ? _link.deviceInfo : null;
+  DeviceInfo? get connectedDeviceInfo => _activeInfo?.deviceInfo;
 
-  int? get negotiatedMtu => _link.isLinkUp ? _link.mtu : null;
+  int? get negotiatedMtu => _activeInfo?.mtu;
 
-  int? get minAdcPacketBytes =>
-      _link.isLinkUp ? _link.telemetry?.minAdcPacketBytes : null;
+  int? get minAdcPacketBytes => _activeInfo?.telemetry.minAdcPacketBytes;
 
-  int? get maxAdcPacketBytes =>
-      _link.isLinkUp ? _link.telemetry?.maxAdcPacketBytes : null;
+  int? get maxAdcPacketBytes => _activeInfo?.telemetry.maxAdcPacketBytes;
 
-  int? get connectedRssi => _link.isStreaming ? _link.telemetry?.rssi : null;
+  int? get connectedRssi =>
+      _link.isStreaming ? _activeInfo?.telemetry.rssi : null;
 
   LinkBackend? get _backend => _link.backend;
 
@@ -786,7 +750,7 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
       try {
         final int rssi = await transport.readRssi();
         if (identical(_link.transport, transport) && _link.isStreaming) {
-          _link.telemetry?.rssi = rssi;
+          _activeInfo?.telemetry.rssi = rssi;
           notifyListeners();
         }
       } catch (_) {
@@ -938,7 +902,8 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
 
   Future<void> _runPostConnectSetup(LinkTransport transport) async {
     final String deviceId = transport.deviceId;
-    final setup = SettingUp(transport, BtLinkState.connected);
+    final info = LinkInfo(transport);
+    final setup = SettingUp(info, BtLinkState.connected);
     _link = setup;
     notifyListeners();
 
@@ -949,10 +914,9 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
     }
 
     try {
-      setup.mtu = await step(transport.negotiateMtu());
+      info.mtu = await step(transport.negotiateMtu());
       await step(transport.discoverServices());
-      final deviceInfo = await step(transport.readDeviceInfo());
-      setup.info = deviceInfo;
+      info.deviceInfo = await step(transport.readDeviceInfo());
 
       // The KVS channel comes up BEFORE the ADC feed subscription: firmware
       // locks the KVS while the feed holds the device lock.
@@ -960,7 +924,6 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
       notifyListeners();
 
       final AdcConfig adcConfig = await step(transport.readAdcConfig());
-      setup.adcConfig = adcConfig;
 
       await step(transport.openBackend());
       final backend = transport.backend;
@@ -969,7 +932,7 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
       }
       // The stored name lands before the flash read: the rig's provenance
       // label is read off the link at doc delivery time.
-      setup.storedName = await step(backend.readDeviceName());
+      info.storedName = await step(backend.readDeviceName());
       notifyListeners();
 
       final snapshot = await step(backend.readKvsSnapshot());
@@ -984,16 +947,7 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
       await step(transport.subscribeToAdcFeed());
 
       _onSampleRate(adcConfig.sampleRateHz);
-      _link = Ready(
-        LinkInfo(
-          transport: transport,
-          storedName: setup.storedName,
-          info: deviceInfo,
-          mtu: setup.mtu,
-          adcConfig: adcConfig,
-          telemetry: setup.telemetry,
-        ),
-      );
+      _link = Ready(info);
       _stampAlive(deviceId);
       notifyListeners();
       _startRssiPolling(transport);
@@ -1116,7 +1070,7 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
   }
 
   void _deliverAdcData(Uint8List data) {
-    final telemetry = _link.telemetry;
+    final telemetry = _link.info?.telemetry;
     if (telemetry == null) return;
     final n = data.length;
     final prevMin = telemetry.minAdcPacketBytes;
