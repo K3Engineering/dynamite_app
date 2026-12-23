@@ -35,36 +35,55 @@ class FirmwareUpdateNotice extends StatelessWidget {
       hint: 'Double-tap to review',
       child: Padding(
         padding: const EdgeInsets.only(top: 4),
+        // The visible badge is compact; the transparent InkWell keeps a
+        // 48 px tap target around it.
         child: Material(
-          // stateContainer on a normal surface is readable in both themes;
-          // white is not on the dark theme's light-teal connected surface.
-          color: theme.colorScheme.surface,
-          shape: const StadiumBorder(),
-          clipBehavior: .antiAlias,
+          type: .transparency,
           child: InkWell(
             onTap: onReview,
+            borderRadius: BorderRadius.circular(4),
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 48),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Row(
-                  mainAxisSize: .min,
-                  children: [
-                    Icon(Icons.system_update_alt, size: 18, color: foreground),
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text(
-                        'Firmware update available · $tag',
-                        overflow: .ellipsis,
-                        style: TextStyle(
-                          color: foreground,
-                          fontSize: 14,
-                          fontWeight: .w600,
-                        ),
-                      ),
+              child: Align(
+                widthFactor: 1,
+                heightFactor: 1,
+                child: Material(
+                  // stateContainer on a normal surface is readable in both themes;
+                  // white is not on the dark theme's light-teal connected surface.
+                  color: theme.colorScheme.surface,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  clipBehavior: .antiAlias,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2,
                     ),
-                    Icon(Icons.chevron_right, size: 20, color: foreground),
-                  ],
+                    child: Row(
+                      mainAxisSize: .min,
+                      children: [
+                        Icon(
+                          Icons.system_update_alt,
+                          size: 16,
+                          color: foreground,
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            'Firmware update available · $tag',
+                            overflow: .ellipsis,
+                            style: TextStyle(
+                              color: foreground,
+                              fontSize: 12,
+                              fontWeight: .w600,
+                            ),
+                          ),
+                        ),
+                        Icon(Icons.chevron_right, size: 18, color: foreground),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),

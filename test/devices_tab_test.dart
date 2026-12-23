@@ -400,9 +400,13 @@ void main() {
 
       final notice = find.byType(FirmwareUpdateNotice);
       final foreground = theme.extension<StatusColors>()!.stateContainer;
-      final chip = tester.widget<Material>(
-        find.descendant(of: notice, matching: find.byType(Material)),
-      );
+      final chip = tester
+          .widgetList<Material>(
+            find.descendant(of: notice, matching: find.byType(Material)),
+          )
+          .singleWhere(
+            (material) => material.color == theme.colorScheme.surface,
+          );
       final label = tester.widget<Text>(
         find.descendant(of: notice, matching: find.byType(Text)),
       );
@@ -410,6 +414,9 @@ void main() {
         find.descendant(of: notice, matching: find.byType(Icon)),
       );
       expect(chip.color, theme.colorScheme.surface);
+      final shape = chip.shape! as RoundedRectangleBorder;
+      expect(shape.borderRadius, BorderRadius.circular(4));
+      expect(tester.getSize(find.byWidget(chip)).height, lessThan(48));
       expect(label.style?.color, foreground);
       expect(icons, isNotEmpty);
       expect(icons.map((icon) => icon.color), everyElement(foreground));
