@@ -4,7 +4,7 @@ import 'package:provider/provider.dart';
 import '../services/firmware_update_service.dart';
 import '../status_colors.dart';
 
-/// The "firmware update available" line, shown on the two dark
+/// The "firmware update available" action, shown on the two
 /// [StatusColors.stateContainer] surfaces: the Live status bar and the connected
 /// Devices row. Represents [FirmwareUpdateService.checkState] directly — it
 /// renders nothing unless the connected device's release check found a
@@ -27,27 +27,67 @@ class FirmwareUpdateNotice extends StatelessWidget {
           : null;
     });
     if (tag == null) return const SizedBox.shrink();
-    final accent = Theme.of(context).extension<StatusColors>()!.stateAccent;
+    final theme = Theme.of(context);
+    final foreground = theme.extension<StatusColors>()!.stateContainer;
     return Semantics(
       button: true,
       label: 'Firmware update available',
       hint: 'Double-tap to review',
-      child: GestureDetector(
-        onTap: onReview,
-        child: Row(
-          mainAxisSize: .min,
-          children: [
-            Icon(Icons.system_update_alt, size: 14, color: accent),
-            const SizedBox(width: 4),
-            Flexible(
-              child: Text(
-                'Firmware update available · $tag',
-                overflow: .ellipsis,
-                style: TextStyle(color: accent, fontSize: 12),
+      child: Padding(
+        padding: const EdgeInsets.only(top: 4),
+        // The visible badge is compact; the transparent InkWell keeps a
+        // 48 px tap target around it.
+        child: Material(
+          type: .transparency,
+          child: InkWell(
+            onTap: onReview,
+            borderRadius: BorderRadius.circular(4),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Align(
+                widthFactor: 1,
+                heightFactor: 1,
+                child: Material(
+                  // stateContainer on a normal surface is readable in both themes;
+                  // white is not on the dark theme's light-teal connected surface.
+                  color: theme.colorScheme.surface,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  clipBehavior: .antiAlias,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2,
+                    ),
+                    child: Row(
+                      mainAxisSize: .min,
+                      children: [
+                        Icon(
+                          Icons.system_update_alt,
+                          size: 16,
+                          color: foreground,
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            'Firmware update available · $tag',
+                            overflow: .ellipsis,
+                            style: TextStyle(
+                              color: foreground,
+                              fontSize: 12,
+                              fontWeight: .w600,
+                            ),
+                          ),
+                        ),
+                        Icon(Icons.chevron_right, size: 18, color: foreground),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ),
-            Icon(Icons.chevron_right, size: 16, color: accent),
-          ],
+          ),
         ),
       ),
     );
