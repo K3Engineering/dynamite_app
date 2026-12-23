@@ -947,26 +947,28 @@ void main() {
         expect(hub.valueBucketsFor(0).sumMvV, isNull);
       });
 
-      test('unit availability reflects the board constants and the rig', () {
+      test('unit conversion reflects nominal conversion and the rig', () {
         final hub = DataHub();
         const cell = LoadCellProfile(capacityKg: 200, sensitivityMvV: 2);
-        expect(hub.unitAvailability, (
-          boardHasNominals: false,
-          anyChannelHasLoadCell: false,
-        ));
+        expect(hub.hasBoardNominals, isFalse);
+        expect(hub.hasAnyLoadCell, isFalse);
+        expect(hub.converterFor(0).netMap(DisplayUnit.mVv), isNull);
+        expect(hub.converterFor(0).netMap(DisplayUnit.raw), isNotNull);
+        // Untared does not make an unconvertible unit display +0.000.
+        expect(hub.converterFor(0).tareOffset(DisplayUnit.mVv), isNull);
 
         hub.updateBoardCalibration(nominalBoard());
-        expect(hub.unitAvailability, (
-          boardHasNominals: true,
-          anyChannelHasLoadCell: false,
-        ));
+        expect(hub.hasBoardNominals, isTrue);
+        expect(hub.converterFor(0).netMap(DisplayUnit.mVv), isNotNull);
+        expect(hub.converterFor(0).tareOffset(DisplayUnit.mVv), 0);
+        expect(hub.converterFor(0).netMap(DisplayUnit.kgf), isNull);
+        expect(hub.converterFor(0).tareOffset(DisplayUnit.kgf), isNull);
 
-        // Visibility is not an input: a cell on any channel counts.
         hub.updateLoadCells([cell, null, null, null]);
-        expect(hub.unitAvailability, (
-          boardHasNominals: true,
-          anyChannelHasLoadCell: true,
-        ));
+        expect(hub.hasAnyLoadCell, isTrue);
+        expect(hub.converterFor(0).netMap(DisplayUnit.kgf), isNotNull);
+        expect(hub.converterFor(0).tareOffset(DisplayUnit.kgf), 0);
+        expect(hub.converterFor(1).netMap(DisplayUnit.kgf), isNull);
       });
 
       test('content-equal board calibration does not bump the version', () {

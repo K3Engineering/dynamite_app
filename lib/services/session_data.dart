@@ -4,7 +4,6 @@ import '../models/bucket_series.dart';
 import '../models/channel_calibration.dart';
 import '../models/channel_converter.dart';
 import '../models/device_flash.dart';
-import '../models/display_unit.dart';
 import '../models/gap_list.dart';
 import '../models/graph_data_source.dart';
 
@@ -107,8 +106,10 @@ class SessionData implements GraphDataSource {
       calibrations[channelIndex];
 
   @override
-  UnitAvailability get unitAvailability =>
-      resolveUnitAvailability(calibrations);
+  bool get hasBoardNominals => calibrations.first.board != null;
+
+  @override
+  bool get hasAnyLoadCell => calibrations.any((cal) => cal.loadCell != null);
 
   @override
   ChannelConverter converterFor(int channelIndex) =>

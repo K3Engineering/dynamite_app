@@ -1,27 +1,9 @@
 import 'dart:math' as math;
 
-import 'channel_calibration.dart';
-
 /// One rung of a unit's SI-prefix axis ladder: [factor] base units equal one
 /// rung unit (1e-3 mV per µV, 1e3 kgf per tf); [symbol] is the axis-label
 /// suffix for values expressed in the rung unit.
 typedef AxisRung = ({double factor, String symbol});
-
-/// Whether the board's resolved constants exist and any channel carries a load
-/// cell — i.e. which units a data source can convert right now.
-typedef UnitAvailability = ({
-  bool boardHasNominals,
-  bool anyChannelHasLoadCell,
-});
-
-/// Resolve availability for [calibrations]. Board data is all-or-nothing per
-/// board, so channel 0 stands in for it. Channel visibility is not an input.
-UnitAvailability resolveUnitAvailability(
-  List<ChannelCalibration> calibrations,
-) => (
-  boardHasNominals: calibrations.first.board != null,
-  anyChannelHasLoadCell: calibrations.any((cal) => cal.loadCell != null),
-);
 
 /// Supported force and electrical display units: presentation metadata only;
 /// conversion is calibration-side (see `ChannelConverter`).
@@ -140,24 +122,12 @@ enum DisplayUnit {
     orElse: () => fallback,
   );
 
+  /// Units shown in the display picker. [kN] stays in [values] for CSV export
+  /// only; on graphs, [n] already scales across the kN/N/mN ladder.
+  static const List<DisplayUnit> pickerValues = [n, kgf, lbf, mVv, mV, raw];
+
   /// True for the force units (which fold in the load cell).
   bool get isForce => kgfFactor != null;
-
-  /// Raw always; electrical units need board constants; force units also need
-  /// a load cell on some channel.
-  bool isAvailable(UnitAvailability availability) {
-    if (this == DisplayUnit.raw) return true;
-    if (!availability.boardHasNominals) return false;
-    return !isForce || availability.anyChannelHasLoadCell;
-  }
-
-  /// This unit when available under [availability], else the first available
-  /// fallback. The saved preference is not written.
-  DisplayUnit effective(UnitAvailability availability) => [
-    this,
-    DisplayUnit.mVv,
-    DisplayUnit.raw,
-  ].firstWhere((u) => u.isAvailable(availability));
 
   /// Format a [value] (already in this unit) with an explicit sign, and a
   /// trailing [suffix] when given (e.g. the unit symbol).

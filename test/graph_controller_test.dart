@@ -11,6 +11,7 @@ import 'package:dynamite_app/models/graph_data_source.dart';
 import 'package:dynamite_app/models/load_cell.dart';
 import 'package:dynamite_app/services/data_hub.dart';
 import 'package:dynamite_app/widgets/graph_components.dart';
+import 'package:dynamite_app/widgets/graph_view_controls.dart';
 
 GraphBounds bounds(int totalSamples, int oldestSample, [int generation = 0]) =>
     (
@@ -377,7 +378,7 @@ void main() {
       excitationV: 4.53,
     );
 
-    DataHub calibratedHub() => DataHub()
+    DataHub nominalHub() => DataHub()
       ..updateBoardCalibration(
         ProvisionedBoardCalibration(
           nominals: BoardNominals(
@@ -403,14 +404,15 @@ void main() {
           home: GraphWorkspace(
             data: data,
             ctrl: GraphController(isLiveSource: isLiveSource),
-            unit: DisplayUnit.mVv.effective(data.unitAvailability),
+            unit: DisplayUnit.mVv,
             activeChannels: const [0, 1],
+            onUnitChanged: (_) {},
             showDerivative: showDerivative,
           ),
         ),
       );
 
-      await pumpGraph(calibratedHub());
+      await pumpGraph(nominalHub());
       expect(
         find.bySemanticsLabel(
           'Live force graph. Channels: CH 0, CH 1. Unit: mV/V.',
@@ -418,24 +420,11 @@ void main() {
         findsOneWidget,
       );
 
-      await pumpGraph(
-        calibratedHub(),
-        isLiveSource: false,
-        showDerivative: true,
-      );
+      await pumpGraph(nominalHub(), isLiveSource: false, showDerivative: true);
       expect(
         find.bySemanticsLabel(
           'Recorded force graph. Channels: CH 0, CH 1. Unit: mV/V. '
           'Rate-of-change graph below.',
-        ),
-        findsOneWidget,
-      );
-
-      // Fallback labels report the unit actually painted, not the preference.
-      await pumpGraph(DataHub());
-      expect(
-        find.bySemanticsLabel(
-          'Live force graph. Channels: CH 0, CH 1. Unit: Raw.',
         ),
         findsOneWidget,
       );
@@ -453,6 +442,188 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await tester.pump();
       semantics.dispose();
+    });
+
+    testWidgets(
+      'unit picker keeps all units selectable and previews no cells',
+      (tester) async {
+        final hub = nominalHub();
+        final selected = <DisplayUnit>[];
+        var configureCalled = 0;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: GraphViewControls(
+                data: hub,
+                ctrl: GraphController(),
+                showDerivative: false,
+                onToggleDerivative: () {},
+                unit: .mVv,
+                onUnitChanged: selected.add,
+                onConfigureLoadCells: () => configureCalled++,
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.byKey(const Key('graph-view-unit-button')));
+        await tester.pumpAndSettle();
+
+        for (final unit in DisplayUnit.pickerValues) {
+          expect(
+            tester
+                .getSemantics(
+                  find.byKey(ValueKey('display-unit-option-${unit.name}')),
+                )
+                .getSemanticsData()
+                .hasAction(SemanticsAction.tap),
+            isTrue,
+            reason: unit.symbol,
+          );
+        }
+        expect(find.byKey(const Key('display-unit-option-kN')), findsNothing);
+        expect(find.byKey(const Key('no-load-cell-warning')), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('configure-load-cells-button')));
+        await tester.pumpAndSettle();
+        expect(configureCalled, 1);
+        expect(find.byType(AlertDialog), findsNothing);
+
+        await tester.tap(find.byKey(const Key('graph-view-unit-button')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('display-unit-option-kgf'), skipOffstage: false),
+        );
+        await tester.pumpAndSettle();
+        expect(selected, [DisplayUnit.kgf]);
+        expect(find.byType(AlertDialog), findsNothing);
+
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump();
+      },
+    );
+
+    testWidgets('missing board constants do not disable converted units', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: GraphViewControls(
+              data: DataHub(),
+              ctrl: GraphController(),
+              showDerivative: false,
+              onToggleDerivative: () {},
+              unit: .mVv,
+              onUnitChanged: (_) {},
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.byKey(const Key('graph-view-unit-button')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('board-unavailable-notice')), findsOneWidget);
+      expect(find.byKey(const Key('no-load-cell-warning')), findsNothing);
+      for (final unit in DisplayUnit.pickerValues) {
+        expect(
+          tester
+              .getSemantics(
+                find.byKey(ValueKey('display-unit-option-${unit.name}')),
+              )
+              .getSemanticsData()
+              .hasAction(SemanticsAction.tap),
+          isTrue,
+          reason: unit.symbol,
+        );
+      }
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+    });
+
+    testWidgets('graph empty state assigns visible cause and offers recovery', (
+      tester,
+    ) async {
+      final selected = <DisplayUnit>[];
+      var configureCalled = 0;
+      Future<void> pumpEmpty(
+        DataHub hub,
+        DisplayUnit unit,
+        List<int> channels,
+      ) => tester.pumpWidget(
+        MaterialApp(
+          home: GraphWorkspace(
+            data: hub,
+            ctrl: GraphController(),
+            unit: unit,
+            activeChannels: channels,
+            showDerivative: true,
+            onUnitChanged: selected.add,
+            onConfigureLoadCells: () => configureCalled++,
+          ),
+        ),
+      );
+
+      final nominal = nominalHub();
+      await pumpEmpty(nominal, .kgf, const [0]);
+      expect(find.text('No load cell specs assigned'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('graph-assign-load-cells-button')));
+      expect(configureCalled, 1);
+      await tester.tap(find.byKey(const Key('graph-switch-unit-button')));
+      expect(selected, [DisplayUnit.mVv]);
+
+      nominal.updateLoadCells([
+        const LoadCellProfile(capacityKg: 200, sensitivityMvV: 2),
+        null,
+        null,
+        null,
+      ]);
+      await pumpEmpty(nominal, .kgf, const [1]);
+      expect(
+        find.text('Visible channels have no load cell specs'),
+        findsOneWidget,
+      );
+
+      await pumpEmpty(DataHub(), .mVv, const [0]);
+      expect(find.text('Board constants unavailable'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('graph-switch-unit-button')));
+      expect(selected, [DisplayUnit.mVv, DisplayUnit.raw]);
+
+      await pumpEmpty(DataHub(), .raw, const []);
+      expect(find.text('All channels hidden'), findsOneWidget);
+      expect(find.byKey(const Key('graph-switch-unit-button')), findsNothing);
+    });
+
+    testWidgets('view controls do not wrap at narrow width and large text', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(320, 240));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(1.4)),
+          child: MaterialApp(
+            home: Scaffold(
+              body: GraphViewControls(
+                data: nominalHub(),
+                ctrl: GraphController(),
+                showDerivative: true,
+                onToggleDerivative: () {},
+                unit: .mVv,
+                onUnitChanged: (_) {},
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      final derivativeChip = tester.widget<FilterChip>(
+        find.widgetWithText(FilterChip, 'dF/dt'),
+      );
+      expect(derivativeChip.showCheckmark, isFalse);
+      expect(find.byType(GraphViewControls), findsOneWidget);
+      expect(find.byType(GraphZoomControls), findsOneWidget);
     });
 
     testWidgets('zoom actions carry their names on their tappable nodes', (
@@ -508,6 +679,7 @@ void main() {
               ctrl: ctrl,
               unit: .raw,
               activeChannels: const [0],
+              onUnitChanged: (_) {},
             ),
           ),
         ),
@@ -565,6 +737,7 @@ void main() {
                 ctrl: ctrl,
                 unit: .raw,
                 activeChannels: const [0],
+                onUnitChanged: (_) {},
                 showDerivative: true,
               ),
             ),
@@ -669,6 +842,7 @@ void main() {
             ctrl: ctrl,
             unit: .mVv,
             activeChannels: [for (int i = 0; i < channels; i++) i],
+            onUnitChanged: (_) {},
           ),
         ),
       );
@@ -742,6 +916,7 @@ void main() {
                 ctrl: ctrl,
                 unit: .raw,
                 activeChannels: const [0],
+                onUnitChanged: (_) {},
                 showDerivative: true,
               ),
             ),
@@ -835,6 +1010,7 @@ void main() {
                 unit: .raw,
                 activeChannels: const [0],
                 showDerivative: true,
+                onUnitChanged: (_) {},
               ),
             ),
           ),

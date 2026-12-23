@@ -6,9 +6,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/app_meta.dart';
-import '../models/display_unit.dart';
 import '../services/app_settings.dart';
-import '../services/data_hub.dart';
 import '../widgets/middle_click_autoscroll.dart';
 import '../widgets/section_header.dart';
 import '../widgets/wide_layout.dart';
@@ -34,13 +32,6 @@ class _SettingsTabState extends State<SettingsTab> {
     final settings = context.watch<AppSettings>();
     final appMeta = context.read<AppMeta>();
     const bool dart2wasm = bool.fromEnvironment('dart.tool.dart2wasm');
-    context.select<DataHub, int>((h) => h.calibrationVersion);
-    final availability = context.read<DataHub>().unitAvailability;
-    final unit = settings.displayUnit.effective(availability);
-    final enabledUnits = {
-      for (final u in DisplayUnit.values)
-        if (u.isAvailable(availability)) u,
-    };
     const buildMode = kDebugMode
         ? 'Debug'
         : (kProfileMode ? 'Profile' : 'Release');
@@ -66,31 +57,6 @@ class _SettingsTabState extends State<SettingsTab> {
               const SizedBox(height: 16),
 
               const SectionHeader('App settings'),
-              const SizedBox(height: 16),
-
-              Text(
-                'Display Units',
-                style: Theme.of(context).textTheme.titleSmall,
-              ),
-              const SizedBox(height: 8),
-              _UnitGroup(
-                label: 'Force',
-                units: [
-                  for (final u in DisplayUnit.values)
-                    if (u.isForce) u,
-                ],
-                selected: unit,
-                enabled: enabledUnits,
-              ),
-              _UnitGroup(
-                label: 'Electrical',
-                units: [
-                  for (final u in DisplayUnit.values)
-                    if (!u.isForce) u,
-                ],
-                selected: unit,
-                enabled: enabledUnits,
-              ),
               const SizedBox(height: 16),
 
               SwitchListTile(
@@ -143,57 +109,6 @@ class _SettingsTabState extends State<SettingsTab> {
           ),
         ),
       ),
-    );
-  }
-}
-
-/// One unit family's row in the display-units picker.
-class _UnitGroup extends StatelessWidget {
-  const new({
-    required this.label,
-    required this.units,
-    required this.selected,
-    required this.enabled,
-  });
-
-  final String label;
-  final List<DisplayUnit> units;
-
-  /// The effective unit; the other group shows an empty selection.
-  final DisplayUnit selected;
-
-  /// The units the board/rig can convert right now.
-  final Set<DisplayUnit> enabled;
-
-  @override
-  Widget build(BuildContext context) {
-    // read: the tab above already watches [AppSettings] and passes the resolved
-    // selection in.
-    final settings = context.read<AppSettings>();
-    return Column(
-      crossAxisAlignment: .start,
-      children: [
-        Text(label, style: Theme.of(context).textTheme.labelMedium),
-        const SizedBox(height: 4),
-        SegmentedButton<DisplayUnit>(
-          segments: [
-            for (final u in units)
-              ButtonSegment(
-                value: u,
-                label: Text(u.symbol),
-                enabled: enabled.contains(u),
-              ),
-          ],
-          selected: {if (units.contains(selected)) selected},
-          emptySelectionAllowed: true,
-          showSelectedIcon: false,
-          onSelectionChanged: (set) {
-            if (set.isEmpty) return;
-            unawaited(settings.setDisplayUnit(set.first));
-          },
-        ),
-        const SizedBox(height: 8),
-      ],
     );
   }
 }

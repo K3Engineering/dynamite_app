@@ -141,12 +141,13 @@ class const ChannelConverter(
 
   /// The display value of the tare point in [unit]: the amount the net
   /// converter subtracts, i.e. the gross value there. "No offset" is
-  /// exactly 0 in every unit. Null when the unit is unavailable for the
-  /// channel (and a tare is set).
+  /// exactly 0 in every unit. Null when [grossMap] is, even without a tare:
+  /// an untared channel whose unit cannot convert has no tare offset VALUE,
+  /// so tare UIs must treat the offset cell as unconvertible (not +0.000).
   double? tareOffset(DisplayUnit unit) {
-    final t = tare;
-    if (t == null) return 0;
-    return gross(unit, t);
+    final map = grossMap(unit);
+    if (map == null) return null;
+    return tare == null ? 0 : map(tare!);
   }
 
   /// Inverse of [grossMap]: the raw count at which the channel's gross map

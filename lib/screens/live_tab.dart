@@ -37,10 +37,13 @@ import 'firmware_update_screen.dart';
 // ---------------------------------------------------------------------------
 
 class LiveTab extends StatefulWidget {
-  const new({super.key, required this.onGoToDevices});
+  const new({super.key, required this.onGoToDevices, this.onGoToLoadCells});
 
   /// The idle prompt's "Connect a device" action; the shell owns the tab index.
   final VoidCallback onGoToDevices;
+
+  /// The unit picker's "Assign load cells" action on the Devices tab.
+  final VoidCallback? onGoToLoadCells;
 
   @override
   State<LiveTab> createState() => _LiveTabState();
@@ -107,12 +110,11 @@ class _LiveTabState extends State<LiveTab> {
       }
     } else {
       final settings = context.read<AppSettings>();
-      final hub = context.read<DataHub>();
       final result = recording.startSession(
         channelLabels: context.read<RigState>().channelTitles,
         visibleChannels: settings.activeChannels,
         // The unit the instrument is drawing, as the export's default.
-        displayUnit: settings.displayUnit.effective(hub.unitAvailability),
+        displayUnit: settings.displayUnit,
       );
 
       switch (result) {
@@ -144,10 +146,9 @@ class _LiveTabState extends State<LiveTab> {
   Widget build(BuildContext context) {
     final settings = context.watch<AppSettings>();
     final hub = context.read<DataHub>();
-    // Resolve availability only on calibration edges, not on every packet.
+    // Calibration edges change both conversion maps and the empty-state pane.
     context.select<DataHub, int>((h) => h.calibrationVersion);
-    final availability = hub.unitAvailability;
-    final unit = settings.displayUnit.effective(availability);
+    final unit = settings.displayUnit;
     // Rebind on tare edges: the display maps bake offsets in at bind time.
     context.select<DataHub, int>((h) => h.tareVersion);
     // Narrow selects: the link manager notifies per RSSI poll.
@@ -215,6 +216,9 @@ class _LiveTabState extends State<LiveTab> {
                           _showDerivative.value = !showDerivative,
                       data: hub,
                       ctrl: _graphCtrl,
+                      unit: unit,
+                      onUnitChanged: settings.setDisplayUnit,
+                      onConfigureLoadCells: widget.onGoToLoadCells,
                     ),
                   ],
                 ),
@@ -261,6 +265,8 @@ class _LiveTabState extends State<LiveTab> {
       unit: unit,
       activeChannels: activeChannels,
       showDerivative: showDerivative,
+      onUnitChanged: context.read<AppSettings>().setDisplayUnit,
+      onConfigureLoadCells: widget.onGoToLoadCells,
     );
   }
 }
@@ -561,7 +567,9 @@ class _LiveStatsState extends State<LiveStats> {
           activeChannels: settings.activeChannels,
           unassignedChannels: [
             for (int i = 0; i < kAdcChannelCount; i++)
-              unit.isForce && hub.calibrationFor(i).loadCell == null,
+              hub.hasBoardNominals &&
+                  unit.isForce &&
+                  hub.calibrationFor(i).loadCell == null,
           ],
           onToggleChannel: (i) =>
               settings.setChannelActive(i, !settings.activeChannels[i]),
@@ -606,7 +614,9 @@ class _LiveStatsState extends State<LiveStats> {
             ],
             if (widget.showDerivative)
               ChannelStatsRow(
-                label: 'dF/dt',
+                // Values already use widget.unit/second; the heading here is
+                // the suffix offset from the table-wide "In <unit>" label.
+                label: 'dF/dt (/s)',
                 values: [
                   for (int i = 0; i < kAdcChannelCount; i++)
                     hub.currentDerivative(i, unit),
@@ -615,22 +625,6 @@ class _LiveStatsState extends State<LiveStats> {
               ),
           ],
         ),
-        // Say why converted units show '—', once.
-        if (switch (hub.boardCalibration) {
-              UnprovisionedBoardCalibration() =>
-                'no board data — unit not provisioned',
-              InvalidBoardCalibration() => 'board data invalid',
-              _ => null,
-            }
-            case final notice?)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: Text(
-              '— $notice — raw counts only',
-              style: Theme.of(context).textTheme.labelSmall
-                  ?.copyWith(color: Theme.of(context).colorScheme.error),
-            ),
-          ),
       ],
     );
   }

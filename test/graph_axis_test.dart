@@ -571,28 +571,16 @@ void main() {
     });
   });
 
-  group('DisplayUnit availability and axis scaling', () {
-    const noBoard = (boardHasNominals: false, anyChannelHasLoadCell: false);
-    const boardNoCell = (boardHasNominals: true, anyChannelHasLoadCell: false);
-    const boardAndCell = (boardHasNominals: true, anyChannelHasLoadCell: true);
-
-    test('unavailable preferences fall back to electrical units, then raw', () {
-      for (final unit in DisplayUnit.values) {
-        expect(unit.effective(noBoard), DisplayUnit.raw, reason: unit.symbol);
-      }
-      for (final unit in [
-        DisplayUnit.kN,
-        DisplayUnit.lbf,
-        DisplayUnit.kgf,
+  group('DisplayUnit axis scaling', () {
+    test('picker lists three force units and three electrical units', () {
+      expect(DisplayUnit.pickerValues, [
         DisplayUnit.n,
-      ]) {
-        expect(unit.effective(boardNoCell), DisplayUnit.mVv);
-        expect(unit.effective(boardAndCell), unit);
-        expect(unit.isAvailable(boardNoCell), isFalse);
-        expect(unit.isAvailable(boardAndCell), isTrue);
-      }
-      expect(DisplayUnit.mVv.effective(boardNoCell), DisplayUnit.mVv);
-      expect(DisplayUnit.mV.effective(boardNoCell), DisplayUnit.mV);
+        DisplayUnit.kgf,
+        DisplayUnit.lbf,
+        DisplayUnit.mVv,
+        DisplayUnit.mV,
+        DisplayUnit.raw,
+      ]);
     });
 
     test('axisRung picks the coarsest scale with magnitude at least one', () {
