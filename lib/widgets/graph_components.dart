@@ -1030,14 +1030,10 @@ class GraphZoomControls extends StatelessWidget {
       child: FilledButton(
         style: FilledButton.styleFrom(
           shape: shape,
-          // M3 defaults to 64dp min-width icon buttons here, which used to eat
-          // the view-bar row's unit-chip room; the middle span readout (68dp)
-          // keeps its exact hours-folded width.
-          minimumSize: const Size(44, 36),
-          padding: const EdgeInsets.symmetric(horizontal: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
         ),
         onPressed: onPressed,
-        child: Icon(icon, semanticLabel: label, size: 20),
+        child: Icon(icon, semanticLabel: label),
       ),
     );
   }
