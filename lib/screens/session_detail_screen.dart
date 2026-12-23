@@ -7,7 +7,6 @@ import 'package:provider/provider.dart';
 
 import '../models/app_meta.dart';
 import '../models/session_catalog.dart';
-import '../services/app_settings.dart';
 import '../models/display_unit.dart';
 import '../models/session_summary.dart';
 import '../services/csv_export.dart';
@@ -43,6 +42,11 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
   /// dF/dt pane visibility for the replay graph.
   bool _showDerivative = false;
 
+  /// Viewing preference local to this open recording, initialized to the
+  /// unit used when recording started. Unit changes never rewrite the
+  /// recording or Live's app-wide default.
+  late DisplayUnit _unit = widget.session.displayUnit;
+
   late final SessionStore _store = context.read<SessionStore>();
   late final ValueListenable<SessionCatalogState> _catalog = _store.catalog;
 
@@ -70,15 +74,15 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
     super.dispose();
   }
 
+  void _setDisplayUnit(DisplayUnit unit) => setState(() => _unit = unit);
+
   @override
   Widget build(BuildContext context) {
-    final settings = context.watch<AppSettings>();
-
     return ValueListenableBuilder<SessionCatalogState>(
       valueListenable: _catalog,
       builder: (context, state, _) {
         return switch (state) {
-          SessionCatalogLoading() => _buildSession(settings, widget.session),
+          SessionCatalogLoading() => _buildSession(widget.session),
           SessionCatalogFailed(:final error) => Scaffold(
             appBar: AppBar(title: const Text('Error loading sessions')),
             body: EmptyPlaceholder(
@@ -91,7 +95,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
           SessionCatalogReady(:final catalog) => switch (catalog.session(
             widget.session.id,
           )) {
-            final session? => _buildSession(settings, session),
+            final session? => _buildSession(session),
             null => Scaffold(
               appBar: AppBar(title: const Text('Session unavailable')),
               body: const EmptyPlaceholder(
@@ -106,10 +110,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
     );
   }
 
-  Widget _buildSession(
-    AppSettings settings,
-    SessionSummary session,
-  ) => Scaffold(
+  Widget _buildSession(SessionSummary session) => Scaffold(
     appBar: AppBar(
       title: Text(session.name.isEmpty ? untitledSessionName : session.name),
       actions: [
@@ -150,20 +151,14 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
         hint: '$error',
         color: Theme.of(context).colorScheme.error,
       ),
-      _Ready(:final data) => _buildContent(settings, session, data),
+      _Ready(:final data) => _buildContent(session, data),
     },
   );
 
-  Widget _buildContent(
-    AppSettings settings,
-    SessionSummary session,
-    SessionData data,
-  ) {
+  Widget _buildContent(SessionSummary session, SessionData data) {
     final visibleChannels = session.visibleChannels;
     final channelLabels = session.channelLabels;
-    final unit = settings.displayUnit.effective(
-      boardHasNominals: data.hasBoardNominals,
-    );
+    final unit = _unit;
 
     return SingleChildScrollView(
       child: Column(
@@ -177,7 +172,9 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
             activeChannels: visibleChannels,
             unassignedChannels: [
               for (final calibration in data.calibrations)
-                unit.isForce && calibration.loadCell == null,
+                data.hasBoardNominals &&
+                    unit.isForce &&
+                    calibration.loadCell == null,
             ],
             onToggleChannel: (index) => unawaited(
               _store
@@ -222,7 +219,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
                     if (visibleChannels[i]) i,
                 ],
                 showDerivative: _showDerivative,
-                onUnitChanged: settings.setDisplayUnit,
+                onUnitChanged: _setDisplayUnit,
               ),
             ),
           ),
@@ -233,6 +230,8 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
                 setState(() => _showDerivative = !_showDerivative),
             data: data,
             ctrl: _graphCtrl,
+            unit: unit,
+            onUnitChanged: _setDisplayUnit,
           ),
 
           const Divider(height: 24),
@@ -371,7 +370,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
     ExportDelivery deliver,
   ) => runExportAction(context, () async {
     final generator = context.read<AppMeta>().generator;
-    final unit = await _pickExportUnit(session.displayUnit);
+    final unit = await _pickExportUnit(_unit, data);
     if (unit == null || !context.mounted) return null;
     return deliver(
       buildSessionCsvArtifact(
@@ -393,31 +392,59 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
       _exportCsv(session, data, shareDelivery('Share CSV', context));
 
   /// Ask the user for the export's converted unit (one file, one unit,
-  /// chosen by the user), preselected to [initial].
+  /// chosen by the user), preselected to the unit currently being viewed.
   /// Returns null when cancelled — the caller stays silent then.
   @useResult
-  Future<DisplayUnit?> _pickExportUnit(DisplayUnit initial) {
+  Future<DisplayUnit?> _pickExportUnit(DisplayUnit initial, SessionData data) {
     return showDialog<DisplayUnit>(
       context: context,
       builder: (ctx) {
         var selected = initial;
+        // A blank column is valid CSV output, not a failed export, but it
+        // should never be a surprise after choosing the unit.
+        String? warningFor(DisplayUnit unit) {
+          final convertible = [
+            for (int channel = 0; channel < data.channels.length; channel++)
+              data.converterFor(channel).netMap(unit) != null,
+          ];
+          if (convertible.every((value) => !value)) {
+            return 'No channels can convert to ${unit.symbol}; converted '
+                'columns will be blank.';
+          }
+          if (convertible.any((value) => !value)) {
+            return 'Channels without load cell specs will have blank columns.';
+          }
+          return null;
+        }
+
         return StatefulBuilder(
           builder: (ctx, setState) => AlertDialog(
             title: const Text('Export CSV'),
-            content: SingleChildScrollView(
-              child: RadioGroup<DisplayUnit>(
-                groupValue: selected,
-                onChanged: (unit) {
-                  if (unit != null) setState(() => selected = unit);
-                },
+            content: RadioGroup<DisplayUnit>(
+              groupValue: selected,
+              onChanged: (unit) {
+                if (unit != null) setState(() => selected = unit);
+              },
+              child: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: .min,
                   children: [
-                    for (final u in DisplayUnit.values)
+                    for (final unit in DisplayUnit.values)
                       RadioListTile<DisplayUnit>(
-                        value: u,
-                        title: Text(u.symbol),
-                        subtitle: Text(u.label),
+                        value: unit,
+                        title: Text(unit.symbol),
+                        subtitle: Text(unit.label),
+                      ),
+                    if (warningFor(selected) case final warning?)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                        child: Text(
+                          warning,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(
+                                color: Theme.of(context).colorScheme.error,
+                              ),
+                        ),
                       ),
                   ],
                 ),

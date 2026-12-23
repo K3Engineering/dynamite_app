@@ -3,8 +3,13 @@ import 'package:material_ui/material_ui.dart';
 import '../models/display_unit.dart';
 import '../status_colors.dart';
 
-/// Choose the unit used to present a graph and its readings. Selection applies
-/// immediately; cancellation means dismissing the dialog without choosing.
+/// Choose the unit used to present graphs and their channel statistics.
+/// Selection applies immediately; cancellation means dismissing the dialog.
+///
+/// All units stay selectable even when the data source can't convert some of
+/// them: the picker isn't a separate availability policy. An already-selected
+/// unplottable unit shows its reason at the plot with a one-tap fix, and the
+/// warnings here preview that same reason before switching to it.
 Future<void> showDisplayUnitPicker(
   BuildContext context, {
   required DisplayUnit selected,
@@ -17,8 +22,10 @@ Future<void> showDisplayUnitPicker(
     context: context,
     builder: (dialogContext) => AlertDialog(
       title: const Text('Display Units'),
+      // The two section groups stack vertically: at 320dp each row is a
+      // symbol plus its full meaning, rather than abbreviation-only buttons.
       content: SizedBox(
-        width: 320,
+        width: 340,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: .min,
@@ -29,37 +36,22 @@ Future<void> showDisplayUnitPicker(
                 const SizedBox(height: 12),
               ],
               for (final force in [true, false]) ...[
-                Text(
-                  force ? 'Force' : 'Electrical',
-                  style: Theme.of(dialogContext).textTheme.labelMedium,
+                _UnitSection(
+                  force: force,
+                  selected: selected,
+                  highlightNoCell: force && hasBoardNominals && !hasAnyLoadCell,
+                  onSelected: (unit) {
+                    Navigator.of(dialogContext).pop();
+                    onSelected(unit);
+                  },
+                  onConfigureLoadCells: onConfigureLoadCells == null
+                      ? null
+                      : () {
+                          Navigator.of(dialogContext).pop();
+                          onConfigureLoadCells();
+                        },
                 ),
-                const SizedBox(height: 4),
-                if (force && hasBoardNominals && !hasAnyLoadCell) ...[
-                  _NoLoadCellWarning(
-                    onConfigure: onConfigureLoadCells == null
-                        ? null
-                        : () {
-                            Navigator.of(dialogContext).pop();
-                            onConfigureLoadCells();
-                          },
-                  ),
-                  const SizedBox(height: 6),
-                ],
-                for (final unit in DisplayUnit.pickerValues.where(
-                  (unit) => unit.isForce == force,
-                ))
-                  _UnitOption(
-                    unit: unit,
-                    selected: unit == selected,
-                    enabled: unit.isAvailable(
-                      boardHasNominals: hasBoardNominals,
-                    ),
-                    onTap: () {
-                      Navigator.of(dialogContext).pop();
-                      onSelected(unit);
-                    },
-                  ),
-                if (force) const SizedBox(height: 8),
+                if (force) const SizedBox(height: 12),
               ],
             ],
           ),
@@ -69,49 +61,95 @@ Future<void> showDisplayUnitPicker(
   );
 }
 
-class _UnitOption extends StatelessWidget {
+/// One unit family's radio group. When no channel has load-cell specs the
+/// FORCE container itself is tinted (not just a detached note): the whole
+/// family's rows are affected, while electrical units below remain unaffected.
+class _UnitSection extends StatelessWidget {
   const new({
-    required this.unit,
+    required this.force,
     required this.selected,
-    required this.enabled,
-    required this.onTap,
+    required this.highlightNoCell,
+    required this.onSelected,
+    required this.onConfigureLoadCells,
   });
 
-  final DisplayUnit unit;
-  final bool selected;
-  final bool enabled;
-  final VoidCallback onTap;
+  final bool force;
+  final DisplayUnit selected;
+  final bool highlightNoCell;
+  final ValueChanged<DisplayUnit> onSelected;
+  final VoidCallback? onConfigureLoadCells;
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return ListTile(
-      key: ValueKey('display-unit-option-${unit.name}'),
-      dense: true,
-      visualDensity: .compact,
-      enabled: enabled,
-      selected: selected,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      selectedTileColor: colors.primary.withValues(alpha: 0.10),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-      title: Text(
-        unit.symbol,
-        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-          fontWeight: selected ? .w600 : .w400,
-          color: enabled
-              ? colors.onSurface
-              : colors.onSurface.withValues(alpha: 0.38),
+    final theme = Theme.of(context);
+    final status = theme.extension<StatusColors>() ?? StatusColors.light;
+    return Container(
+      key: highlightNoCell ? const Key('no-load-cell-warning') : null,
+      decoration: highlightNoCell
+          ? BoxDecoration(
+              color: status.warningContainer.withValues(alpha: 0.13),
+              border: Border(
+                left: BorderSide(color: status.warningContainer, width: 3),
+              ),
+              borderRadius: BorderRadius.circular(8),
+            )
+          : null,
+      padding: highlightNoCell
+          ? const EdgeInsets.symmetric(vertical: 4)
+          : EdgeInsets.zero,
+      child: Material(
+        // RadioListTile draws ink on its nearest Material, so the translucent
+        // section tint must sit *outside* that Material rather than cover it.
+        type: .transparency,
+        child: RadioGroup<DisplayUnit>(
+          groupValue: selected.isForce == force ? selected : null,
+          onChanged: (unit) {
+            if (unit != null) onSelected(unit);
+          },
+          child: Column(
+            mainAxisSize: .min,
+            crossAxisAlignment: .start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 6, 8, 4),
+                child: Text(
+                  force ? 'Force' : 'Electrical',
+                  style: theme.textTheme.labelMedium,
+                ),
+              ),
+              if (highlightNoCell)
+                _NoLoadCellNotice(onConfigure: onConfigureLoadCells),
+              for (final unit in DisplayUnit.pickerValues.where(
+                (u) => u.isForce == force,
+              ))
+                RadioListTile<DisplayUnit>(
+                  key: ValueKey('display-unit-option-${unit.name}'),
+                  value: unit,
+                  dense: true,
+                  visualDensity: .compact,
+                  contentPadding: const EdgeInsets.only(left: 10, right: 8),
+                  title: Text(
+                    unit.symbol,
+                    style: theme.textTheme.bodyLarge?.copyWith(
+                      fontWeight: .w600,
+                    ),
+                  ),
+                  subtitle: Text(
+                    unit.label,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
-      trailing: selected
-          ? Icon(Icons.check, size: 18, color: colors.primary)
-          : null,
-      onTap: enabled ? onTap : null,
     );
   }
 }
 
-class _NoLoadCellWarning extends StatelessWidget {
+class _NoLoadCellNotice extends StatelessWidget {
   const new({this.onConfigure});
 
   final VoidCallback? onConfigure;
@@ -120,48 +158,35 @@ class _NoLoadCellWarning extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final status = theme.extension<StatusColors>() ?? StatusColors.light;
-    final fg = status.onWarningContainer;
-    return Container(
-      key: const Key('no-load-cell-warning'),
-      width: double.infinity,
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: status.warningContainer,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Column(
-        crossAxisAlignment: .start,
+    // Text on the soft tint is onSurface (dark-mode safe), not a fixed black.
+    final text = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurface,
+    );
+    return Padding(
+      key: const Key('no-load-cell-notice'),
+      padding: const EdgeInsets.fromLTRB(12, 8, 10, 6),
+      child: Row(
         children: [
-          Row(
-            crossAxisAlignment: .start,
-            children: [
-              Icon(Icons.warning_amber_rounded, size: 18, color: fg),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'No load cell specs assigned on any channel.',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: fg,
-                    fontWeight: .w600,
-                  ),
-                ),
-              ),
-            ],
+          Icon(
+            Icons.warning_amber_rounded,
+            size: 18,
+            color: status.warningContainer,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text('No load cell specs on any channel', style: text),
           ),
           if (onConfigure != null) ...[
-            const SizedBox(height: 8),
-            Align(
-              alignment: .centerRight,
-              child: OutlinedButton(
-                key: const Key('configure-load-cells-button'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: fg,
-                  side: BorderSide(color: fg.withValues(alpha: 0.5)),
-                  visualDensity: .compact,
-                ),
-                onPressed: onConfigure,
-                child: const Text('Assign load cells'),
+            const SizedBox(width: 8),
+            OutlinedButton(
+              key: const Key('configure-load-cells-button'),
+              style: OutlinedButton.styleFrom(
+                visualDensity: .compact,
+                tapTargetSize: .shrinkWrap,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
               ),
+              onPressed: onConfigure,
+              child: const Text('Assign'),
             ),
           ],
         ],
@@ -184,7 +209,8 @@ class _BoardUnavailableNotice extends StatelessWidget {
         const SizedBox(width: 8),
         Expanded(
           child: Text(
-            'Board constants unavailable — raw counts only.',
+            'Board constants unavailable — converted units need board\n'
+            'calibration. Raw always converts.',
             style: theme.textTheme.bodySmall?.copyWith(
               color: colors.onSurfaceVariant,
             ),

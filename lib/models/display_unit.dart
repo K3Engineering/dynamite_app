@@ -129,16 +129,6 @@ enum DisplayUnit {
   /// True for the force units (which fold in the load cell).
   bool get isForce => kgfFactor != null;
 
-  /// Raw always; converted units need resolved board constants (calibrated or
-  /// nominal). Load-cell presence does not gate selection.
-  bool isAvailable({required bool boardHasNominals}) =>
-      this == DisplayUnit.raw || boardHasNominals;
-
-  /// This unit when [boardHasNominals] allows it, else [DisplayUnit.raw]. The
-  /// saved preference is not written.
-  DisplayUnit effective({required bool boardHasNominals}) =>
-      isAvailable(boardHasNominals: boardHasNominals) ? this : DisplayUnit.raw;
-
   /// Format a [value] (already in this unit) with an explicit sign, and a
   /// trailing [suffix] when given (e.g. the unit symbol).
   String _formatValue(double value, String suffix) {

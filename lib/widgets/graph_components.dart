@@ -17,7 +17,6 @@ import '../models/gap_list.dart';
 import '../models/graph_data_source.dart';
 import '../models/load_cell.dart';
 import 'channel_palette.dart';
-import 'display_unit_picker.dart';
 import 'graph/axis_math.dart';
 import 'graph/block_reduction_cache.dart';
 import 'graph/envelope_renderer.dart';
@@ -500,19 +499,19 @@ class GraphWorkspace extends StatefulWidget {
   final GraphDataSource data;
   final GraphController ctrl;
 
-  /// Resolved against the data source's availability
-  /// (see [DisplayUnit.effective]).
+  /// Selected exactly as chosen: a unit no visible channel converts shows
+  /// [_GraphEmptyState] instead of falling back to another unit.
   final DisplayUnit unit;
 
   /// Indices of the channels to plot.
   final List<int> activeChannels;
   final bool showDerivative;
 
-  /// Persist a unit picked from the force axis's chip.
+  /// Apply the empty-state pane's quick unit switch ([mV/V] or [Raw]).
   final ValueChanged<DisplayUnit> onUnitChanged;
 
-  /// Navigate to load-cell assignment from the picker's no-cell warning (live
-  /// view only; recorded sessions freeze their calibration).
+  /// Navigate to load-cell assignment from the empty-state pane (live view
+  /// only; recorded sessions freeze their calibration).
   final VoidCallback? onConfigureLoadCells;
 
   const new({
@@ -542,11 +541,6 @@ class _GraphWorkspaceState extends State<GraphWorkspace>
   final AxisLabelCache _forceLabels = AxisLabelCache();
   final AxisLabelCache _derivLabels = AxisLabelCache();
 
-  /// The force painter's resolved unit symbol (including SI prefix), shown by
-  /// [_UnitChip] without recomputing the visible data range in the widget tree.
-  late final ValueNotifier<String> _axisTopLabel;
-  String? _pendingAxisTopLabel;
-
   /// The one window snapshot every chart surface paints from (see
   /// [_GraphGeometry]); its notifier also drives the painters' repaints for
   /// window changes (data content repaints ride [GraphDataSource.repaint]).
@@ -559,7 +553,6 @@ class _GraphWorkspaceState extends State<GraphWorkspace>
   @override
   void initState() {
     super.initState();
-    _axisTopLabel = ValueNotifier(widget.unit.symbol);
     _geometry = ValueNotifier(_computeGeometry(widget.data, widget.ctrl));
     _ticker = createTicker((_) {
       _updateGeometry();
@@ -570,30 +563,9 @@ class _GraphWorkspaceState extends State<GraphWorkspace>
     _syncTicker();
   }
 
-  void _resetAxisTopLabel() {
-    _pendingAxisTopLabel = null;
-    _axisTopLabel.value = widget.unit.symbol;
-  }
-
-  /// Painting cannot notify the chip's ValueListenableBuilder directly: that
-  /// schedules a build during paint. Keep only the latest requested label and
-  /// publish it after the frame; equal labels schedule nothing.
-  void _publishAxisTopLabel(String label) {
-    if (_axisTopLabel.value == label || _pendingAxisTopLabel == label) return;
-    _pendingAxisTopLabel = label;
-    SchedulerBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _pendingAxisTopLabel != label) return;
-      _pendingAxisTopLabel = null;
-      _axisTopLabel.value = label;
-    });
-  }
-
   @override
   void didUpdateWidget(GraphWorkspace oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.unit != widget.unit) {
-      _resetAxisTopLabel();
-    }
     if (oldWidget.ctrl != widget.ctrl || oldWidget.data != widget.data) {
       oldWidget.ctrl.removeListener(_onGeometrySourceChanged);
       oldWidget.data.repaint.removeListener(_onGeometrySourceChanged);
@@ -616,9 +588,6 @@ class _GraphWorkspaceState extends State<GraphWorkspace>
   }
 
   void _onGeometrySourceChanged() {
-    if (widget.data.totalSamples == 0) {
-      _resetAxisTopLabel();
-    }
     _updateGeometry();
     _syncTicker();
   }
@@ -652,7 +621,6 @@ class _GraphWorkspaceState extends State<GraphWorkspace>
     _derivCache.dispose();
     _forceLabels.dispose();
     _derivLabels.dispose();
-    _axisTopLabel.dispose();
     super.dispose();
   }
 
@@ -665,6 +633,18 @@ class _GraphWorkspaceState extends State<GraphWorkspace>
       for (final ch in widget.activeChannels)
         ?_ConvertedChannel.of(widget.data, ch, unit),
     ];
+    if (convertedChannels.isEmpty) {
+      // Both graphs and the minimap draw from [convertedChannels], so zero
+      // convertible channels means their frame would otherwise be three
+      // stacked blank boxes (crushed further when dF/dt is toggled).
+      return _GraphEmptyState(
+        data: widget.data,
+        unit: unit,
+        activeChannels: widget.activeChannels,
+        onUnitChanged: widget.onUnitChanged,
+        onConfigureLoadCells: widget.onConfigureLoadCells,
+      );
+    }
     // The canvas exposes no semantics of its own; explicitChildNodes keeps
     // the overlay button as its own node rather than merging into this label.
     return Semantics(
@@ -695,7 +675,6 @@ class _GraphWorkspaceState extends State<GraphWorkspace>
                     colorScheme: colorScheme,
                     dpr: dpr,
                     labels: _forceLabels,
-                    onAxisTopLabel: _publishAxisTopLabel,
                     bakePump: _bakePump,
                   ),
                 ),
@@ -728,21 +707,6 @@ class _GraphWorkspaceState extends State<GraphWorkspace>
               ),
             ],
           ),
-          Positioned(
-            right: 0,
-            top: 0,
-            child: _UnitChip(
-              label: _axisTopLabel,
-              onPressed: () => showDisplayUnitPicker(
-                context,
-                selected: unit,
-                hasBoardNominals: widget.data.hasBoardNominals,
-                hasAnyLoadCell: widget.data.hasAnyLoadCell,
-                onSelected: widget.onUnitChanged,
-                onConfigureLoadCells: widget.onConfigureLoadCells,
-              ),
-            ),
-          ),
           if (widget.ctrl.isLiveSource)
             _LiveButton(data: widget.data, ctrl: widget.ctrl),
         ],
@@ -751,64 +715,139 @@ class _GraphWorkspaceState extends State<GraphWorkspace>
   }
 }
 
-/// The force axis's unit label as a button, sized to fit inside
-/// [kGraphRightSpace] even for `mV/V`.
-class _UnitChip extends StatelessWidget {
-  const new({required this.label, required this.onPressed});
+/// Reason [GraphWorkspace] has no channel trace to draw. Pure over the data
+/// source's calibration, so an unplottable unit needs no fallback/shadow state:
+/// the reason and its fix stay visible until the user resolves either.
+enum _EmptyPlotReason {
+  allChannelsHidden,
+  noBoardCalibration,
+  noLoadCellAnywhere,
+  noLoadCellOnVisibleChannels,
+}
 
-  final ValueListenable<String> label;
-  final VoidCallback onPressed;
+/// The one framed pane shown when no channel converts in [unit]. Sits at the
+/// plot, not in a snackbar (config changes take effect live, so it must not
+/// expire) nor only in the picker (the user may arrive here via a [👁] toggle).
+class _GraphEmptyState extends StatelessWidget {
+  const new({
+    required this.data,
+    required this.unit,
+    required this.activeChannels,
+    required this.onUnitChanged,
+    required this.onConfigureLoadCells,
+  });
+
+  final GraphDataSource data;
+  final DisplayUnit unit;
+  final List<int> activeChannels;
+  final ValueChanged<DisplayUnit> onUnitChanged;
+  final VoidCallback? onConfigureLoadCells;
+
+  @visibleForTesting
+  static _EmptyPlotReason reasonFor(
+    GraphDataSource data,
+    DisplayUnit unit,
+    List<int> activeChannels,
+  ) {
+    if (activeChannels.isEmpty) return .allChannelsHidden;
+    if (unit != DisplayUnit.raw && !data.hasBoardNominals) {
+      return .noBoardCalibration;
+    }
+    return data.hasAnyLoadCell
+        ? .noLoadCellOnVisibleChannels
+        : .noLoadCellAnywhere;
+  }
 
   @override
   Widget build(BuildContext context) {
+    final reason = reasonFor(data, unit, activeChannels);
     final colors = Theme.of(context).colorScheme;
-    return ValueListenableBuilder<String>(
-      valueListenable: label,
-      builder: (context, label, _) => SizedBox(
-        width: kGraphRightSpace,
-        child: Material(
-          type: .transparency,
-          child: ActionChip(
-            key: const Key('display-unit-chip'),
-            tooltip: 'Change display unit',
-            onPressed: onPressed,
-            visualDensity: .compact,
-            backgroundColor: colors.surface,
-            padding: const EdgeInsets.only(left: 5, right: 2),
-            labelPadding: EdgeInsets.zero,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(6),
-              side: BorderSide(color: colors.outlineVariant),
-            ),
-            // RawChip's internal Center loosens the outer width constraint.
-            // Fill its label slot so the visible chip keeps the outer width.
-            label: SizedBox(
-              width: double.infinity,
-              child: FittedBox(
-                fit: .scaleDown, // fallback for wider font metrics
-                child: Row(
-                  mainAxisSize: .min,
+    final theme = Theme.of(context).textTheme;
+    final title = switch (reason) {
+      .allChannelsHidden => 'All channels hidden',
+      .noBoardCalibration => 'Board constants unavailable',
+      .noLoadCellAnywhere => 'No load cell specs assigned',
+      .noLoadCellOnVisibleChannels =>
+        'Visible channels have no load cell specs',
+    };
+    final body = switch (reason) {
+      .allChannelsHidden =>
+        'Show a channel with the 👁 toggles in the stats table.',
+      .noBoardCalibration =>
+        'Board calibration is missing or unreadable, so only Raw counts '
+            'can be drawn.',
+      .noLoadCellAnywhere || .noLoadCellOnVisibleChannels =>
+        'Force units (${unit.symbol}) need a load cell with capacity '
+            'and sensitivity assigned to a visible channel.',
+    };
+    // Switching to the broadest unit the data source can convert (mV/V over
+    // a calibrated board, Raw without one) restores traces in one tap.
+    final DisplayUnit fallbackUnit = data.hasBoardNominals ? .mVv : .raw;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(
+        _kGraphLeftSpace,
+        4,
+        kGraphRightSpace,
+        4,
+      ),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border.all(color: colors.primary.withAlpha(150), width: 0.5),
+      ),
+      child: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Column(
+            mainAxisSize: .min,
+            children: [
+              Text(
+                title,
+                textAlign: .center,
+                style: theme.bodyMedium?.copyWith(fontWeight: .w600),
+              ),
+              const SizedBox(height: 4),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 300),
+                child: Text(
+                  body,
+                  textAlign: .center,
+                  style: theme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              if (reason != _EmptyPlotReason.allChannelsHidden) ...[
+                const SizedBox(height: 12),
+                Wrap(
+                  alignment: .center,
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
-                    Text(
-                      label,
-                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                        color: colors.onSurface,
-                        fontWeight: .w600,
+                    if (onConfigureLoadCells != null &&
+                        (reason == .noLoadCellAnywhere ||
+                            reason == .noLoadCellOnVisibleChannels))
+                      FilledButton(
+                        key: const Key('graph-assign-load-cells-button'),
+                        style: FilledButton.styleFrom(
+                          visualDensity: .compact,
+                          tapTargetSize: .shrinkWrap,
+                        ),
+                        onPressed: onConfigureLoadCells,
+                        child: const Text('Assign load cells'),
                       ),
-                    ),
-                    // Trim the glyph's transparent side-bearings.
-                    Align(
-                      widthFactor: 0.6,
-                      child: Icon(
-                        Icons.arrow_drop_down,
-                        size: 16,
-                        color: colors.onSurfaceVariant,
+                    OutlinedButton(
+                      key: const Key('graph-switch-unit-button'),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: .compact,
+                        tapTargetSize: .shrinkWrap,
                       ),
+                      onPressed: () => onUnitChanged(fallbackUnit),
+                      child: Text('Switch to ${fallbackUnit.symbol}'),
                     ),
                   ],
                 ),
-              ),
-            ),
+              ],
+            ],
           ),
         ),
       ),
@@ -858,7 +897,7 @@ class _LiveButton extends StatelessWidget {
         final (start, end) = resolution.range;
         return Positioned(
           right: 64,
-          top: 48,
+          top: 8,
           child: Tooltip(
             message: 'Return to live data',
             excludeFromSemantics: true,
@@ -991,10 +1030,14 @@ class GraphZoomControls extends StatelessWidget {
       child: FilledButton(
         style: FilledButton.styleFrom(
           shape: shape,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          // M3 defaults to 64dp min-width icon buttons here, which used to eat
+          // the view-bar row's unit-chip room; the middle span readout (68dp)
+          // keeps its exact hours-folded width.
+          minimumSize: const Size(44, 36),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
         ),
         onPressed: onPressed,
-        child: Icon(icon, semanticLabel: label),
+        child: Icon(icon, semanticLabel: label, size: 20),
       ),
     );
   }
@@ -2155,17 +2198,9 @@ abstract class _TimeSeriesGraphPainter extends CustomPainter {
   /// Whether to draw time labels below the X axis.
   bool get showXLabels => true;
 
-  /// Whether [_UnitChip] replaces the top Y tick's text.
-  bool get unitLabelInOverlay => false;
-
   // --- Series hooks --------------------------------------------------------
 
   _GraphSeriesSpec get series;
-
-  /// Y-axis range (display units) for the visible window. Null when no
-  /// active channel is plottable in the window: the graph paints blank.
-  /// [graphSz] sizes the block grid and tick density.
-  YAxisRange? computeYRange(double viewStart, double viewEnd, Size graphSz);
 
   /// Optional chrome drawn after the axes, before the data lines.
   void drawOverlay(Canvas canvas) {}
@@ -2232,8 +2267,28 @@ abstract class _TimeSeriesGraphPainter extends CustomPainter {
       return;
     }
 
-    final yRange = computeYRange(viewStart, viewEnd, graphSz);
-    if (yRange == null) return;
+    // Zero converted channels is handled by the workspace's empty-state pane,
+    // so force and dF/dt share one rule for an empty visible window: [ext] is
+    // null inside an all-gap/pause range on dF/dt (first differences are NaN
+    // across gaps), but the axes and gap hatching must still draw on BOTH.
+    if (_channels.isEmpty) return;
+    final ext =
+        _foldRenderExtremes(
+          _data,
+          series,
+          _channels,
+          viewStart,
+          viewEnd,
+          graphSz.width,
+        ) ??
+        (0.0, 0.0);
+    final yRange = computeYAxisRange(
+      ext.$1,
+      ext.$2,
+      _unit,
+      graphSz.height,
+      perSecond: series.perSecond,
+    );
 
     final valueToY = _yProjection(graphSz.height, yRange.yMin, yRange.yMax);
 
@@ -2284,9 +2339,7 @@ abstract class _TimeSeriesGraphPainter extends CustomPainter {
               t.value,
               valueToY(t.value),
               labels.prepare(
-                t.value == yRange.yMax
-                    ? (unitLabelInOverlay ? '' : yRange.unitLabel)
-                    : t.label,
+                t.label,
                 color: colorScheme.onSurface,
                 bold: t.bold,
               ),
@@ -2367,13 +2420,9 @@ class _ForceGraphPainter extends _TimeSeriesGraphPainter {
   @override
   final bool showXLabels;
 
-  /// Publishes the axis's resolved unit symbol to [_UnitChip].
-  final ValueChanged<String> onAxisTopLabel;
-
   new(
     super.data, {
     this.showXLabels = true,
-    required this.onAxisTopLabel,
     required super.geometry,
     required super.unit,
     required super.channels,
@@ -2388,36 +2437,7 @@ class _ForceGraphPainter extends _TimeSeriesGraphPainter {
   double get topSpace => 4;
 
   @override
-  bool get unitLabelInOverlay => true;
-
-  @override
   _GraphSeriesSpec get series => _forceGraphSeries;
-
-  @override
-  YAxisRange? computeYRange(double viewStart, double viewEnd, Size graphSz) {
-    final ext = _foldRenderExtremes(
-      _data,
-      series,
-      _channels,
-      viewStart,
-      viewEnd,
-      graphSz.width,
-    );
-    if (ext == null) {
-      onAxisTopLabel(_unit.symbol);
-      return null;
-    }
-
-    final range = computeYAxisRange(
-      ext.$1,
-      ext.$2,
-      _unit,
-      graphSz.height,
-      perSecond: series.perSecond,
-    );
-    onAxisTopLabel(range.unitLabel);
-    return range;
-  }
 
   /// Limit bars in the right gutter: one column per channel, a rail zone from
   /// the ADC rail to the plot edge and (with a load cell) a capacity zone from
@@ -2494,26 +2514,6 @@ class _DerivativeGraphPainter extends _TimeSeriesGraphPainter {
 
   @override
   _GraphSeriesSpec get series => _derivativeGraphSeries;
-
-  @override
-  YAxisRange? computeYRange(double viewStart, double viewEnd, Size graphSz) {
-    final ext = _foldRenderExtremes(
-      _data,
-      series,
-      _channels,
-      viewStart,
-      viewEnd,
-      graphSz.width,
-    );
-    // No channel data: degenerate 0..1 axis via [computeYAxisRange]'s guard.
-    return computeYAxisRange(
-      ext?.$1 ?? 0.0,
-      ext?.$2 ?? 0.0,
-      _unit,
-      graphSz.height,
-      perSecond: series.perSecond,
-    );
-  }
 
   @override
   void drawOverlay(Canvas canvas) {
