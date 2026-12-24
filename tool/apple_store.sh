@@ -9,7 +9,7 @@ case "$platform" in
     profile_extension=mobileprovision
     profile_secret=APPLE_IOS_PROFILE_BASE64
     signing_config=ios/Flutter/Signing.xcconfig
-    package_name=Runner.ipa
+    package_name=dynamite_app.ipa
     ;;
   macos)
     destination='generic/platform=macOS'
