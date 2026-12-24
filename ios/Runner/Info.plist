@@ -24,6 +24,8 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Dynamite App uses Bluetooth to connect to Dynamite Sampler devices for configuration, streaming measurements, and firmware updates.</string>
 	<key>LSRequiresIPhoneOS</key>

@@ -12,3 +12,5 @@ PRODUCT_BUNDLE_IDENTIFIER = com.k3engineering.dynamite-sampler-app
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2026 com.k3engineering. All rights reserved.
+
+#include? "Signing.xcconfig"

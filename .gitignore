@@ -1,4 +1,5 @@
 # Miscellaneous
+/apple_crypto/
 *.class
 *.log
 *.pyc
