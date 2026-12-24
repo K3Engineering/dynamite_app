@@ -325,8 +325,8 @@ jobs:
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
       ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
-      FLUTTER_BUILD_NAME: ${{ needs.version.outputs.build_name }}
-      FLUTTER_BUILD_NUMBER: ${{ needs.version.outputs.build_number }}
+      APPLE_BUILD_NAME: ${{ needs.version.outputs.build_name }}
+      APPLE_BUILD_NUMBER: ${{ needs.version.outputs.build_number }}
       APPLE_UPLOAD: ${{ github.event_name == 'release' && needs.version.outputs.publish == 'true' }}
     steps:
       - uses: actions/checkout@v7

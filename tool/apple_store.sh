@@ -36,7 +36,7 @@ require_environment() {
 
 require_environment \
   RUNNER_TEMP GITHUB_OUTPUT APPLE_TEAM_ID APPLE_DIST_P12_BASE64 \
-  APPLE_P12_PASSWORD "$profile_secret" FLUTTER_BUILD_NAME FLUTTER_BUILD_NUMBER \
+  APPLE_P12_PASSWORD "$profile_secret" APPLE_BUILD_NAME APPLE_BUILD_NUMBER \
   APPLE_UPLOAD
 if [[ "$platform" == macos ]]; then
   require_environment APPLE_MAC_INSTALLER_P12_BASE64
@@ -128,7 +128,7 @@ if [[ "$platform" == macos ]]; then
 fi
 
 flutter build "$platform" --release --config-only \
-  --build-name="$FLUTTER_BUILD_NAME" --build-number="$FLUTTER_BUILD_NUMBER"
+  --build-name="$APPLE_BUILD_NAME" --build-number="$APPLE_BUILD_NUMBER"
 store_dir="build/$platform/apple_store"
 archive="$store_dir/Runner.xcarchive"
 export_dir="$store_dir/export"
@@ -160,8 +160,8 @@ if [[ "$APPLE_UPLOAD" == true ]]; then
     -t "$platform" \
     --apple-id "$ASC_APP_ID" \
     --bundle-id com.k3engineering.dynamite-sampler-app \
-    --bundle-short-version-string "$FLUTTER_BUILD_NAME" \
-    --bundle-version "$FLUTTER_BUILD_NUMBER" \
+    --bundle-short-version-string "$APPLE_BUILD_NAME" \
+    --bundle-version "$APPLE_BUILD_NUMBER" \
     --api-key "$ASC_KEY_ID" \
     --api-issuer "$ASC_ISSUER_ID"
 fi
