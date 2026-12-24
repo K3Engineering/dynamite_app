@@ -98,14 +98,17 @@ jobs:
       - name: Reachable-state invariants
         run: flutter test --tags slow test/graph_cache_model_check_test.dart
 
-  # Native platform builds. Full set on push/schedule/dispatch.
-  # On PRs only when labeled "build-all-platforms". Required status is only ever Analyze & Test.
+  # Native platform builds on release/schedule/dispatch. On PRs only when
+  # labeled "build-all-platforms". Required status is only ever Analyze & Test.
   build:
     name: Build ${{ matrix.platform }}
     needs: [analyze_and_test, version]
     if: >-
-      github.event_name != 'pull_request' ||
-      contains(github.event.pull_request.labels.*.name, 'build-all-platforms')
+      github.event_name == 'release' ||
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' &&
+       contains(github.event.pull_request.labels.*.name, 'build-all-platforms'))
     permissions:
       contents: write # attach platform archives to published GitHub Releases
     runs-on: ${{ matrix.os }}
@@ -119,8 +122,6 @@ jobs:
               artifact: build/windows/x64/runner/Release }
           - { platform: macos,   os: macos-latest,   cmd: "flutter build macos --release",
               artifact: build/macos/Build/Products/Release/dynamite_app.app }
-          - { platform: ios,     os: macos-latest,   cmd: "flutter build ios --release --no-codesign",
-              artifact: build/ios/iphoneos/Runner.app }
           - { platform: android, os: ubuntu-latest,  cmd: "flutter build apk --release --flavor store",
               artifact: build/app/outputs/apk/store/release/app-store-release.apk }
           - { platform: android-fdroid, os: ubuntu-latest, cmd: "flutter build apk --release --flavor fdroid",
@@ -186,10 +187,6 @@ jobs:
               asset="$asset-universal.zip"
               ditto -c -k --keepParent "$artifact" "$asset"
               ;;
-            ios)
-              asset="$asset-unsigned.zip"
-              ditto -c -k --keepParent "$artifact" "$asset"
-              ;;
             *)
               echo "Unsupported release platform: ${{ matrix.platform }}" >&2
               exit 1
@@ -201,12 +198,11 @@ jobs:
         with:
           name: release-${{ matrix.platform }}
           path: ${{ steps.package.outputs.asset }}
-      # Unsigned F-Droid Android and iOS packages are CI artifacts, not release downloads.
+      # Unsigned F-Droid Android packages are CI artifacts, not release downloads.
       - name: Publish ${{ matrix.platform }} to GitHub Release
         if: >-
           github.event_name == 'release' &&
           needs.version.outputs.publish == 'true' &&
-          matrix.platform != 'ios' &&
           matrix.platform != 'android-fdroid'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
