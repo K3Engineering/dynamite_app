@@ -38,10 +38,7 @@ class AppShellState extends State<AppShell> {
 
   /// universal_ble has no Android permission-change event, so returning from
   /// Settings is the app-driven re-check point.
-  late final AppLifecycleListener _appLifecycle = AppLifecycleListener(
-    onResume: () =>
-        unawaited(context.read<BleLinkManager>().refreshPermissionState()),
-  );
+  late final AppLifecycleListener _appLifecycle;
 
   static const _tabs = [
     _TabDef(icon: Icons.show_chart, label: 'Live'),
@@ -53,6 +50,10 @@ class AppShellState extends State<AppShell> {
   @override
   void initState() {
     super.initState();
+    _appLifecycle = AppLifecycleListener(
+      onResume: () =>
+          unawaited(context.read<BleLinkManager>().refreshPermissionState()),
+    );
     _eventsSub = context.read<AppEvents>().stream.listen(_onAppEvent);
     _onTabActivated(_currentIndex);
   }

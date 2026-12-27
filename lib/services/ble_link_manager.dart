@@ -378,9 +378,10 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
     final BoundLink link => link.platformDeviceId,
   };
 
+  /// A denied permission remains actionable: [_startScan] rechecks it. No BLE
+  /// support does not.
   bool get canStartScan =>
       (!linkBusy || isStreaming) &&
-      bluetoothState != AvailabilityState.unauthorized &&
       bluetoothState != AvailabilityState.unsupported;
 
   String get connectedDeviceName => switch (_link) {
@@ -695,10 +696,7 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
   }
 
   Future<void> _startScan() async {
-    if (bluetoothState == AvailabilityState.unauthorized ||
-        bluetoothState == AvailabilityState.unsupported) {
-      return;
-    }
+    if (bluetoothState == AvailabilityState.unsupported) return;
     // Do this even when Android's adapter is powered on: its availability
     // query says nothing about whether the first runtime request is needed.
     if (!isWeb && !await _ensureBlePermissions()) return;

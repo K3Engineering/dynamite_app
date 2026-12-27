@@ -154,6 +154,9 @@ class MockBlePlatform extends UniversalBlePlatform {
   /// When true, the adapter-availability query fails.
   bool failAvailability = false;
 
+  /// When false, the host has no usable BLE support, as on Firefox.
+  bool isSupported = true;
+
   /// When true, [startScan] throws.
   bool failScan = false;
 
@@ -222,6 +225,7 @@ class MockBlePlatform extends UniversalBlePlatform {
     feedUnsubscribeGate = null;
     feedUnsubscribeCalls = 0;
     failAvailability = false;
+    isSupported = true;
     failScan = false;
     isEnabled = true;
     refuseEnable = false;
@@ -256,6 +260,7 @@ class MockBlePlatform extends UniversalBlePlatform {
   Future<AvailabilityState> getBluetoothAvailabilityState() async {
     await Future<void>.delayed(hwDelay);
     if (failAvailability) throw StateError('Mock availability failure');
+    if (!isSupported) return AvailabilityState.unsupported;
     return isEnabled
         ? AvailabilityState.poweredOn
         : AvailabilityState.poweredOff;

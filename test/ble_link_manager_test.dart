@@ -1145,7 +1145,7 @@ void main() {
       });
     });
 
-    test('denied permission blocks scanning until the resume refresh', () {
+    test('denied permission leaves Scan available for a resume refresh', () {
       fakeAsync((async) {
         MockBlePlatform.instance.permissionsDenied = true;
         final (link, _) = wire();
@@ -1158,7 +1158,7 @@ void main() {
 
         expect(errors, isEmpty);
         expect(link.bluetoothState, AvailabilityState.unauthorized);
-        expect(link.canStartScan, isFalse);
+        expect(link.canStartScan, isTrue);
         expect(link.isScanning, isFalse);
 
         MockBlePlatform.instance.permissionsDenied = false;
@@ -1167,6 +1167,49 @@ void main() {
 
         expect(link.bluetoothState, AvailabilityState.poweredOn);
         expect(link.canStartScan, isTrue);
+      });
+    });
+
+    test('a denied permission is rechecked by the next Scan attempt', () {
+      fakeAsync((async) {
+        MockBlePlatform.instance.permissionsDenied = true;
+        final (link, _) = wire();
+        settleStartup(async);
+
+        unawaited(toggleScan(link));
+        async.elapse(const Duration(milliseconds: 100));
+        expect(link.bluetoothState, AvailabilityState.unauthorized);
+        expect(link.isScanning, isFalse);
+
+        MockBlePlatform.instance.permissionsDenied = false;
+        unawaited(toggleScan(link));
+        async.elapse(const Duration(milliseconds: 100));
+
+        expect(link.bluetoothState, AvailabilityState.poweredOn);
+        expect(link.isScanning, isTrue);
+        expect(MockBlePlatform.instance.requestPermissionsCalls, 2);
+
+        unawaited(toggleScan(link)); // stop scanning
+        async.elapse(const Duration(milliseconds: 100));
+      });
+    });
+
+    test('unsupported web Bluetooth keeps Scan disabled', () {
+      fakeAsync((async) {
+        MockBlePlatform.instance.isSupported = false;
+        final (link, _) = wire(isWeb: true);
+        settleStartup(async);
+
+        expect(link.bluetoothState, AvailabilityState.unsupported);
+        expect(link.canStartScan, isFalse);
+
+        final errors = <Object>[];
+        unawaited(toggleScan(link).catchError(errors.add));
+        async.elapse(const Duration(milliseconds: 100));
+        expect(errors, isEmpty);
+        expect(link.isScanning, isFalse);
+
+        teardownLink(async, link);
       });
     });
 
