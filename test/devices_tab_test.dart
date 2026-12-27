@@ -166,6 +166,40 @@ void main() {
     expect(find.byType(LoadCellWiringScreen), findsOneWidget);
   });
 
+  testWidgets('permission denial replaces scanning with a settings action', (
+    tester,
+  ) async {
+    MockBlePlatform.instance.permissionsDenied = true;
+    final fixture = await _DevicesFixture.create();
+    addTearDown(fixture.dispose);
+    var settingsOpens = 0;
+    await tester.pumpWidget(
+      fixture.wrap(
+        DevicesTab(openBluetoothSettings: () async => settingsOpens++),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final scan = find.widgetWithText(FilledButton, 'Scan');
+    expect(tester.widget<FilledButton>(scan).onPressed, isNotNull);
+    await tester.tap(scan);
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(tester.widget<FilledButton>(scan).onPressed, isNull);
+    final settings = find.byKey(const Key('open_bluetooth_settings'));
+    expect(settings, findsOneWidget);
+    await tester.tap(settings);
+    await tester.pump();
+    expect(settingsOpens, 1);
+
+    MockBlePlatform.instance.permissionsDenied = false;
+    unawaited(fixture.link.refreshPermissionState());
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(settings, findsNothing);
+    expect(tester.widget<FilledButton>(scan).onPressed, isNotNull);
+  });
+
   testWidgets('load cell wiring precedes the connected rig editor', (
     tester,
   ) async {

@@ -1145,6 +1145,52 @@ void main() {
       });
     });
 
+    test('denied permission blocks scanning until the resume refresh', () {
+      fakeAsync((async) {
+        MockBlePlatform.instance.permissionsDenied = true;
+        final (link, _) = wire();
+        settleStartup(async);
+        expect(link.bluetoothState, AvailabilityState.poweredOn);
+
+        final errors = <Object>[];
+        unawaited(toggleScan(link).catchError(errors.add));
+        async.elapse(const Duration(milliseconds: 100));
+
+        expect(errors, isEmpty);
+        expect(link.bluetoothState, AvailabilityState.unauthorized);
+        expect(link.canStartScan, isFalse);
+        expect(link.isScanning, isFalse);
+
+        MockBlePlatform.instance.permissionsDenied = false;
+        unawaited(link.refreshPermissionState());
+        async.elapse(const Duration(milliseconds: 300));
+
+        expect(link.bluetoothState, AvailabilityState.poweredOn);
+        expect(link.canStartScan, isTrue);
+      });
+    });
+
+    test(
+      'an unrelated permission request failure still reaches the caller',
+      () {
+        fakeAsync((async) {
+          final error = Exception('Mock permission channel failure');
+          MockBlePlatform.instance.requestPermissionsError = error;
+          final (link, _) = wire();
+          settleStartup(async);
+
+          final errors = <Object>[];
+          unawaited(toggleScan(link).catchError(errors.add));
+          async.elapse(const Duration(milliseconds: 100));
+
+          expect(errors, [same(error)]);
+          expect(link.bluetoothState, AvailabilityState.poweredOn);
+          expect(link.canStartScan, isTrue);
+          expect(link.isScanning, isFalse);
+        });
+      },
+    );
+
     test('isWebPickerDismissal distinguishes cancels (including Bluefy) from '
         'genuine failures', () {
       for (final cancel in [

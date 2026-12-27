@@ -6,6 +6,7 @@ import 'package:universal_ble/universal_ble.dart';
 
 import '../models/bt_scan.dart';
 import '../services/ble_link_manager.dart';
+import '../services/bluetooth_settings.dart' as bluetooth_settings;
 import '../services/demo_device.dart';
 import '../services/device_freshness_ticker.dart';
 import '../services/device_session_gate.dart';
@@ -29,7 +30,12 @@ import 'firmware_update_screen.dart';
 import 'load_cell_wiring_screen.dart';
 
 class DevicesTab extends StatefulWidget {
-  const new({super.key});
+  const new({
+    super.key,
+    this.openBluetoothSettings = bluetooth_settings.openBluetoothSettings,
+  });
+
+  final Future<void> Function() openBluetoothSettings;
 
   @override
   State<DevicesTab> createState() => DevicesTabState();
@@ -176,7 +182,11 @@ class DevicesTabState extends State<DevicesTab> {
                       width: deviceActionButtonWidth,
                       child: FilledButton(
                         onPressed: bt.isScanning
-                            ? () => _runScanAction(context, bt.stopScan)
+                            ? () => _runScanAction(
+                                context,
+                                bt.stopScan,
+                                verb: 'stop',
+                              )
                             : maintenance != null && bt.canStartScan
                             ? () =>
                                   _runScanAction(context, maintenance.startScan)
@@ -316,6 +326,16 @@ class DevicesTabState extends State<DevicesTab> {
         color: poweredOn ? null : visual.color,
         title: title,
         hint: hint,
+        action:
+            availability == AvailabilityState.unauthorized &&
+                bluetooth_settings.supportsBluetoothSettings
+            ? FilledButton.icon(
+                key: const Key('open_bluetooth_settings'),
+                onPressed: () => unawaited(widget.openBluetoothSettings()),
+                icon: const Icon(Icons.settings_outlined),
+                label: const Text('Open Settings'),
+              )
+            : null,
       ),
     );
   }
@@ -488,8 +508,9 @@ Future<void> _connectWithFeedback(
 /// picker dismissals are already swallowed by the manager.
 Future<void> _runScanAction(
   BuildContext context,
-  Future<void> Function() action,
-) async {
+  Future<void> Function() action, {
+  String verb = 'start',
+}) async {
   try {
     await action();
   } catch (e) {
@@ -497,7 +518,7 @@ Future<void> _runScanAction(
     if (context.mounted) {
       showErrorSnackBar(
         ScaffoldMessenger.of(context),
-        'Failed to start scan: $e',
+        'Failed to $verb scan: $e',
       );
     }
   }
