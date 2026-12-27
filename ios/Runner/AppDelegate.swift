@@ -12,5 +12,22 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    let channel = FlutterMethodChannel(
+      name: "com.k3engineering.dynamite_sampler/settings",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    channel.setMethodCallHandler { call, result in
+      guard call.method == "openBluetoothSettings" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      guard let url = URL(string: UIApplication.openSettingsURLString) else {
+        result(FlutterError(code: "invalid_url", message: nil, details: nil))
+        return
+      }
+      UIApplication.shared.open(url) { opened in
+        result(opened ? nil : FlutterError(code: "open_failed", message: nil, details: nil))
+      }
+    }
   }
 }

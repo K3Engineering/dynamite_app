@@ -288,8 +288,21 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
 
   Timer? _reconnectPoke;
 
-  AvailabilityState _bluetoothState = AvailabilityState.unknown;
-  AvailabilityState get bluetoothState => _bluetoothState;
+  AvailabilityState _adapterState = AvailabilityState.unknown;
+
+  /// universal_ble's Android availability reflects radio power, not runtime
+  /// permission. Apple already includes permission in [_adapterState].
+  bool _permissionDenied = false;
+
+  AvailabilityState get bluetoothState {
+    if (_adapterState == AvailabilityState.unsupported) {
+      return AvailabilityState.unsupported;
+    }
+    if (_permissionDenied || _adapterState == AvailabilityState.unauthorized) {
+      return AvailabilityState.unauthorized;
+    }
+    return _adapterState;
+  }
 
   final Map<String, DiscoveredDevice> _devices = {};
   List<DiscoveredDevice> get devices => List.unmodifiableOf(_devices.values);
@@ -365,7 +378,11 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
     final BoundLink link => link.platformDeviceId,
   };
 
-  bool get canStartScan => !linkBusy || isStreaming;
+  /// A denied permission remains actionable: [_startScan] rechecks it. No BLE
+  /// support does not.
+  bool get canStartScan =>
+      (!linkBusy || isStreaming) &&
+      bluetoothState != AvailabilityState.unsupported;
 
   String get connectedDeviceName => switch (_link) {
     NoLink() || Releasing() => '',
@@ -598,24 +615,51 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
   }
 
   Future<void> _updateBluetoothState() async {
-    _bluetoothState = await UniversalBle.getBluetoothAvailabilityState();
+    _adapterState = await UniversalBle.getBluetoothAvailabilityState();
+    _applyBluetoothState();
+  }
+
+  void _applyBluetoothState() {
+    if (bluetoothState == AvailabilityState.poweredOff ||
+        bluetoothState == AvailabilityState.unauthorized) {
+      _isScanning = false;
+      _devices.clear();
+    }
     notifyListeners();
   }
 
   /// [UniversalBle.timeout] (5 s) is shorter than a human reading a dialog.
   static const Duration _enableDialogTimeout = Duration(minutes: 2);
 
-  /// Permissions first: a clean install doesn't hold them, and the enable
-  /// intent is rejected with a SecurityException without BLUETOOTH_CONNECT.
-  /// Throws when permissions are denied; a dismissed enable dialog completes
-  /// normally with the radio still off.
+  /// A dismissed enable dialog completes normally with the radio still off.
+  /// Call [_ensureBlePermissions] first: Android rejects the enable intent
+  /// without BLUETOOTH_CONNECT.
   Future<void> _requestEnableBluetooth() async {
-    if (isWeb) return;
-    await UniversalBle.requestPermissions();
     if (BleCapabilities.supportsBluetoothEnableApi) {
       await UniversalBle.enableBluetooth(timeout: _enableDialogTimeout);
     }
     await _updateBluetoothState();
+  }
+
+  /// Requests the OS runtime permission. A denial is an expected state change,
+  /// not a scan error: the UI then directs the user to system settings.
+  Future<bool> _ensureBlePermissions() async {
+    try {
+      await UniversalBle.requestPermissions();
+      _permissionDenied = false;
+      return true;
+    } on UniversalBleException catch (e) {
+      if (e.code == UniversalBleErrorCode.notSupported ||
+          e.code == UniversalBleErrorCode.operationInProgress) {
+        rethrow;
+      }
+    }
+    final denied = !await UniversalBle.hasPermissions();
+    if (denied) {
+      _permissionDenied = true;
+      _applyBluetoothState();
+    }
+    return !denied;
   }
 
   void _onScanResult(BleDevice result) => _recordScanResult(result);
@@ -641,12 +685,8 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
   }
 
   void _onBluetoothAvailabilityChanged(AvailabilityState state) {
-    _bluetoothState = state;
-    if (_bluetoothState == AvailabilityState.poweredOff) {
-      _isScanning = false;
-      _devices.clear();
-    }
-    notifyListeners();
+    _adapterState = state;
+    _applyBluetoothState();
   }
 
   Future<void> _stopScan() async {
@@ -656,9 +696,13 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
   }
 
   Future<void> _startScan() async {
-    if (_bluetoothState != AvailabilityState.poweredOn) {
-      await _requestEnableBluetooth();
-      if (_bluetoothState != AvailabilityState.poweredOn) {
+    if (bluetoothState == AvailabilityState.unsupported) return;
+    // Do this even when Android's adapter is powered on: its availability
+    // query says nothing about whether the first runtime request is needed.
+    if (!isWeb && !await _ensureBlePermissions()) return;
+    if (bluetoothState != AvailabilityState.poweredOn) {
+      if (!isWeb) await _requestEnableBluetooth();
+      if (bluetoothState != AvailabilityState.poweredOn) {
         return;
       }
     }
@@ -714,6 +758,15 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
 
   /// Stop an active scan. Safe in every mode: it never interrupts the link.
   Future<void> stopScan() => _stopScan();
+
+  /// Re-check a denied permission after returning from system settings.
+  /// Platforms without a runtime Bluetooth permission never take this path.
+  Future<void> refreshPermissionState() async {
+    if (bluetoothState != AvailabilityState.unauthorized) return;
+    if (!await UniversalBle.hasPermissions()) return;
+    _permissionDenied = false;
+    await _updateBluetoothState();
+  }
 
   /// Only fires on Android (API 26+); universal_ble only calls
   /// updateConnectionParameters from its native (pigeon) channel, so web

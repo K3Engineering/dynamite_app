@@ -9,13 +9,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:universal_ble/universal_ble.dart';
 
 import 'package:dynamite_app/app_theme.dart';
+import 'package:dynamite_app/models/app_meta.dart';
 import 'package:dynamite_app/models/device_info.dart';
 import 'package:dynamite_app/models/firmware_release.dart';
 import 'package:dynamite_app/models/load_cell.dart';
+import 'package:dynamite_app/screens/app_shell.dart';
 import 'package:dynamite_app/screens/device_details_screen.dart';
 import 'package:dynamite_app/screens/devices_tab.dart';
 import 'package:dynamite_app/screens/load_cell_wiring_screen.dart';
 import 'package:dynamite_app/services/app_events.dart';
+import 'package:dynamite_app/services/app_settings.dart';
 import 'package:dynamite_app/services/ble_link_manager.dart';
 import 'package:dynamite_app/services/data_hub.dart';
 import 'package:dynamite_app/services/demo_device.dart';
@@ -164,6 +167,68 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(LoadCellWiringScreen), findsOneWidget);
+  });
+
+  testWidgets('permission denial leaves a settings action and Scan retry', (
+    tester,
+  ) async {
+    MockBlePlatform.instance.permissionsDenied = true;
+    final fixture = await _DevicesFixture.create();
+    addTearDown(fixture.dispose);
+    var settingsOpens = 0;
+    await tester.pumpWidget(
+      fixture.wrap(
+        DevicesTab(openBluetoothSettings: () async => settingsOpens++),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final scan = find.widgetWithText(FilledButton, 'Scan');
+    expect(tester.widget<FilledButton>(scan).onPressed, isNotNull);
+    await tester.tap(scan);
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(tester.widget<FilledButton>(scan).onPressed, isNotNull);
+    final settings = find.byKey(const Key('open_bluetooth_settings'));
+    expect(settings, findsOneWidget);
+    await tester.tap(settings);
+    await tester.pump();
+    expect(settingsOpens, 1);
+
+    MockBlePlatform.instance.permissionsDenied = false;
+    await tester.tap(scan);
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(settings, findsNothing);
+    expect(find.widgetWithText(FilledButton, 'Stop'), findsOneWidget);
+    await fixture.link.stopScan();
+  });
+
+  testWidgets('resuming the app refreshes denied Bluetooth permission', (
+    tester,
+  ) async {
+    MockBlePlatform.instance.permissionsDenied = true;
+    final fixture = await _DevicesFixture.create();
+    addTearDown(fixture.dispose);
+    await tester.pumpWidget(fixture.wrap(const AppShell()));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    tester.state<AppShellState>(find.byType(AppShell)).goToDevices();
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, 'Scan'));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(fixture.link.bluetoothState, AvailabilityState.unauthorized);
+    expect(find.byKey(const Key('open_bluetooth_settings')), findsOneWidget);
+
+    MockBlePlatform.instance.permissionsDenied = false;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(fixture.link.bluetoothState, AvailabilityState.poweredOn);
+    expect(fixture.link.isScanning, isFalse);
+    expect(find.byKey(const Key('open_bluetooth_settings')), findsNothing);
   });
 
   testWidgets('load cell wiring precedes the connected rig editor', (
@@ -467,6 +532,8 @@ void main() {
 
 class _DevicesFixture {
   new _(this.prefs) {
+    settings = AppSettings(prefs: prefs);
+    sessions = SessionStore.overFuture(Completer<SessionFilesBackend>().future);
     streaming = ValueNotifier(false);
     final rigAccess = RigState.create(prefs: prefs, events: events);
     rig = rigAccess.state;
@@ -480,8 +547,7 @@ class _DevicesFixture {
     link = linkAccess.link;
     recording = RecordingController(
       dataSource: hub,
-      store: SessionStore.overFuture(Completer<SessionFilesBackend>().future)
-          .recorder,
+      store: sessions.recorder,
       deviceOperations: deviceOperations,
       streamingChanges: streaming,
       streamingNow: () => streaming.value,
@@ -530,6 +596,8 @@ class _DevicesFixture {
   final demo = DemoDevice();
   final SharedPreferences prefs;
   final DeviceOperationTracker deviceOperations = DeviceOperationTracker();
+  late final AppSettings settings;
+  late final SessionAccess sessions;
   late final DeviceSessionGate gate;
   late final ValueNotifier<bool> streaming;
   late final RecordingController recording;
@@ -542,7 +610,13 @@ class _DevicesFixture {
 
   Widget wrap(Widget child, {ThemeData? theme}) => MultiProvider(
     providers: [
+      Provider.value(value: events),
+      Provider.value(value: sessions.store),
+      Provider.value(
+        value: const AppMeta(version: 'test', buildNumber: '1'),
+      ),
       Provider.value(value: feedHealth),
+      ChangeNotifierProvider.value(value: settings),
       ChangeNotifierProvider.value(value: hub),
       ChangeNotifierProvider.value(value: gate),
       ChangeNotifierProvider.value(value: link),
@@ -559,6 +633,7 @@ class _DevicesFixture {
 
   Future<void> dispose() async {
     await link.disconnectSelectedDevice();
+    settings.dispose();
     feedHealth.dispose();
     reset.dispose();
     firmware.dispose();

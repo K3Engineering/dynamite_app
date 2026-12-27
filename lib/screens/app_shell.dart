@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../services/app_events.dart';
+import '../services/ble_link_manager.dart';
 import '../services/device_freshness_ticker.dart';
 import '../widgets/snackbars.dart';
 import '../widgets/wide_layout.dart';
@@ -35,6 +36,10 @@ class AppShellState extends State<AppShell> {
   late final DeviceFreshnessTicker _freshness = context
       .read<DeviceFreshnessTicker>();
 
+  /// universal_ble has no Android permission-change event, so returning from
+  /// Settings is the app-driven re-check point.
+  late final AppLifecycleListener _appLifecycle;
+
   static const _tabs = [
     _TabDef(icon: Icons.show_chart, label: 'Live'),
     _TabDef(icon: Icons.folder_open, label: 'Sessions'),
@@ -45,12 +50,17 @@ class AppShellState extends State<AppShell> {
   @override
   void initState() {
     super.initState();
+    _appLifecycle = AppLifecycleListener(
+      onResume: () =>
+          unawaited(context.read<BleLinkManager>().refreshPermissionState()),
+    );
     _eventsSub = context.read<AppEvents>().stream.listen(_onAppEvent);
     _onTabActivated(_currentIndex);
   }
 
   @override
   void dispose() {
+    _appLifecycle.dispose();
     unawaited(_eventsSub?.cancel());
     super.dispose();
   }

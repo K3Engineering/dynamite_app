@@ -154,6 +154,9 @@ class MockBlePlatform extends UniversalBlePlatform {
   /// When true, the adapter-availability query fails.
   bool failAvailability = false;
 
+  /// When false, the host has no usable BLE support, as on Firefox.
+  bool isSupported = true;
+
   /// When true, [startScan] throws.
   bool failScan = false;
 
@@ -165,6 +168,12 @@ class MockBlePlatform extends UniversalBlePlatform {
 
   /// Test spy: how many [requestPermissions] calls arrived.
   int requestPermissionsCalls = 0;
+
+  /// Runtime Bluetooth authorization, independent of adapter power.
+  bool permissionsDenied = false;
+
+  /// Injected non-denial failure from [requestPermissions].
+  Exception? requestPermissionsError;
 
   /// When true, [disconnect] never fires the callback (exercises the client's
   /// disconnect timeout).
@@ -216,10 +225,13 @@ class MockBlePlatform extends UniversalBlePlatform {
     feedUnsubscribeGate = null;
     feedUnsubscribeCalls = 0;
     failAvailability = false;
+    isSupported = true;
     failScan = false;
     isEnabled = true;
     refuseEnable = false;
     requestPermissionsCalls = 0;
+    permissionsDenied = false;
+    requestPermissionsError = null;
     hangDisconnect = false;
     slowConnect = false;
     disconnectCalls.clear();
@@ -248,6 +260,7 @@ class MockBlePlatform extends UniversalBlePlatform {
   Future<AvailabilityState> getBluetoothAvailabilityState() async {
     await Future<void>.delayed(hwDelay);
     if (failAvailability) throw StateError('Mock availability failure');
+    if (!isSupported) return AvailabilityState.unsupported;
     return isEnabled
         ? AvailabilityState.poweredOn
         : AvailabilityState.poweredOff;
@@ -262,10 +275,22 @@ class MockBlePlatform extends UniversalBlePlatform {
   }
 
   @override
+  Future<bool> hasPermissions({bool withAndroidFineLocation = false}) async =>
+      !permissionsDenied;
+
+  @override
   Future<void> requestPermissions({
     bool withAndroidFineLocation = false,
   }) async {
     requestPermissionsCalls++;
+    final error = requestPermissionsError;
+    if (error != null) throw error;
+    if (permissionsDenied) {
+      throw UniversalBleException(
+        code: UniversalBleErrorCode.failed,
+        message: 'Permissions denied: android.permission.BLUETOOTH_SCAN',
+      );
+    }
   }
 
   @override
