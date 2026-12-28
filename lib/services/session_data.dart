@@ -8,7 +8,6 @@ import '../models/derived_dispatch.dart';
 import '../models/derived_series.dart';
 import '../models/device_flash.dart';
 import '../models/device_profile.dart';
-import '../models/display_unit.dart';
 import '../models/gap_list.dart';
 import '../models/graph_data_source.dart';
 import 'session_preparation.dart';
