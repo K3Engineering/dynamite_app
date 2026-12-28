@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:dynamite_app/models/analysis_pane.dart';
 import 'package:dynamite_app/models/board_calibration.dart';
+import 'package:dynamite_app/models/derived_channel.dart';
 import 'package:dynamite_app/models/device_profile.dart';
 import 'package:dynamite_app/models/display_unit.dart';
 import 'package:dynamite_app/models/graph_data_source.dart';
@@ -465,6 +466,7 @@ void main() {
                 ctrl: GraphController(),
                 selection: const AnalysisPaneSelection(),
                 onPaneChanged: (_) {},
+                mathProfile: MathProfile.none(),
                 unit: .mVv,
                 onUnitChanged: selected.add,
                 onConfigureLoadCells: () => configureCalled++,
@@ -521,6 +523,7 @@ void main() {
               ctrl: GraphController(),
               selection: const AnalysisPaneSelection(),
               onPaneChanged: (_) {},
+              mathProfile: MathProfile.none(),
               unit: .mVv,
               onUnitChanged: (_) {},
             ),
@@ -621,6 +624,7 @@ void main() {
                   kind: AnalysisPaneKind.derivative,
                 ),
                 onPaneChanged: (_) {},
+                mathProfile: MathProfile.none(),
                 unit: .mVv,
                 onUnitChanged: (_) {},
               ),
