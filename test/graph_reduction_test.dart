@@ -10,6 +10,7 @@ import 'package:dynamite_app/models/gap_list.dart';
 import 'package:dynamite_app/services/data_hub.dart';
 import 'package:dynamite_app/services/session_data.dart';
 import 'package:dynamite_app/widgets/graph/block_reduction_cache.dart';
+import 'package:dynamite_app/widgets/graph/histogram_cache.dart';
 import 'package:dynamite_app/widgets/graph_components.dart';
 
 import 'helpers/session_data_fixture.dart';
@@ -1439,6 +1440,135 @@ void main() {
         reduce: runs(r2),
       );
       expect(reduces, 5);
+    });
+  });
+
+  group('ChannelHistogramCache', () {
+    const binning = (yMin: 0.0, yMax: 10.0, binCount: 10);
+
+    ChannelHistogramCache prepared({
+      int generation = 1,
+      List<Object?> key = const ['unit', 7],
+      HistogramBinning bins = binning,
+    }) {
+      final cache = ChannelHistogramCache();
+      cache.prepare(generation: generation, suppressKey: key, binning: bins);
+      return cache;
+    }
+
+    test('counts clamped edge values and excludes NaN samples', () {
+      final cache = prepared();
+      final values = [-1.0, 0.0, 0.999, 1.0, 9.999, 10.0, 11.0, double.nan];
+      final histogram = cache.resolve(
+        channel: 0,
+        start: 0,
+        end: values.length,
+        sampleAt: (j) => values[j],
+      );
+
+      expect(histogram.bins, [3, 1, 0, 0, 0, 0, 0, 0, 0, 3]);
+      expect(histogram.sampleCount, 7);
+      expect(histogram.peakBinCount, 3);
+    });
+
+    test(
+      'completed blocks are reused; only incomplete edges are rescanned',
+      () {
+        final cache = prepared();
+        var calls = 0;
+        double sampleAt(int j) {
+          calls++;
+          return j.toDouble();
+        }
+
+        cache.resolve(channel: 0, start: 0, end: 2500, sampleAt: sampleAt);
+        expect(calls, 2500);
+
+        // The two completed blocks are cached, so the identical request scans
+        // only its partial 500-sample tail.
+        cache.resolve(channel: 0, start: 0, end: 2500, sampleAt: sampleAt);
+        expect(calls, 3000);
+
+        // The shift reuses block [1000, 2000): 900 samples at the leading edge
+        // and 600 at the trailing edge are partial and must be evaluated.
+        cache.resolve(channel: 0, start: 100, end: 2600, sampleAt: sampleAt);
+        expect(calls, 4500);
+      },
+    );
+
+    test('generation, mapping, and binning changes flush complete blocks', () {
+      final cache = prepared();
+      var calls = 0;
+      double sampleAt(int j) {
+        calls++;
+        return 1;
+      }
+
+      cache.resolve(channel: 0, start: 0, end: 1000, sampleAt: sampleAt);
+      expect(calls, 1000);
+      cache.prepare(
+        generation: 1,
+        suppressKey: const ['unit', 7],
+        binning: binning,
+      );
+      cache.resolve(channel: 0, start: 0, end: 1000, sampleAt: sampleAt);
+      expect(calls, 1000, reason: 'content-equal identity keeps the block');
+
+      void resolveAfterPrepare({
+        int generation = 1,
+        List<Object?> key = const ['unit', 7],
+        HistogramBinning bins = binning,
+      }) {
+        cache.prepare(generation: generation, suppressKey: key, binning: bins);
+        cache.resolve(channel: 0, start: 0, end: 1000, sampleAt: sampleAt);
+      }
+
+      resolveAfterPrepare(generation: 2);
+      expect(calls, 2000, reason: 'new stream recomputes');
+      resolveAfterPrepare(generation: 2, key: const ['unit', 8]);
+      expect(calls, 3000, reason: 'new display mapping recomputes');
+      resolveAfterPrepare(
+        generation: 2,
+        key: const ['unit', 8],
+        bins: (yMin: 0.0, yMax: 20.0, binCount: 10),
+      );
+      expect(calls, 4000, reason: 'new value bins recompute');
+    });
+
+    test('direct-mapped collisions replace blocks without wrong counts', () {
+      final cache = prepared();
+      var firstReads = 0;
+      var laterReads = 0;
+      const laterStart = 1024 * ChannelHistogramCache.blockSamples;
+
+      ChannelHistogram first() => cache.resolve(
+        channel: 0,
+        start: 0,
+        end: ChannelHistogramCache.blockSamples,
+        sampleAt: (_) {
+          firstReads++;
+          return 1;
+        },
+      );
+      ChannelHistogram later() => cache.resolve(
+        channel: 0,
+        start: laterStart,
+        end: laterStart + ChannelHistogramCache.blockSamples,
+        sampleAt: (_) {
+          laterReads++;
+          return 9;
+        },
+      );
+
+      expect(first().bins[1], 1000);
+      expect(later().bins[9], 1000);
+      expect(first().bins[1], 1000);
+      expect(later().bins[9], 1000);
+      expect(
+        [firstReads, laterReads],
+        [2000, 2000],
+        reason: 'each pan back recomputes the collided block',
+      );
     });
   });
 
