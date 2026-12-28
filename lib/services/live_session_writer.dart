@@ -230,7 +230,8 @@ class LiveSessionWriter {
       for (final (s, e) in slice.gapRanges) (s - startIndex, e - startIndex),
     ]);
 
-    return _writeQueue.run(() async {
+    Object? errorToNotify;
+    final written = _writeQueue.run(() async {
       try {
         if (writeError != null) return;
         totalSamplesRecorded += count;
@@ -247,12 +248,21 @@ class LiveSessionWriter {
           await existing.sink.append(bytes);
         }
       } catch (e) {
-        // Latch the first failure and stop accumulating.
+        // Latch immediately so later queued writes stop accumulating; notify
+        // below, after this operation has left its queue's Zone.
         debugPrint('Session write failed (session $sessionId): $e');
-        _latchError(e);
+        if (writeError == null) {
+          writeError = e;
+          errorToNotify = e;
+        }
       } finally {
         _unflushedSamples -= count;
       }
+    });
+    return written.whenComplete(() {
+      // Auto-stop enqueues flush(), so it must run outside the append's queue.
+      final error = errorToNotify;
+      if (error != null) onWriteError(error);
     });
   }
 
