@@ -385,16 +385,7 @@ BlockReduction reduceBlockBuckets(EnvelopeSeries series, int from, int to) {
   final int bs = buckets.bucketSize;
   final int numBuckets = buckets.mins.length;
   final int samples = buckets.samples;
-  final synthetic = _syntheticDiffRuns(series.diffGaps, from, to);
-  int syntheticCursor = 0;
-  bool overlapsSynthetic(int bucketFrom, int bucketTo) {
-    while (syntheticCursor < synthetic.length &&
-        synthetic[syntheticCursor].$2 <= bucketFrom) {
-      syntheticCursor++;
-    }
-    return syntheticCursor < synthetic.length &&
-        synthetic[syntheticCursor].$1 < bucketTo;
-  }
+  final overlapsSynthetic = _syntheticOverlapCursor(series.diffGaps, from, to);
 
   double min = double.infinity;
   double max = double.negativeInfinity;
@@ -550,6 +541,23 @@ List<(int, int)> _syntheticDiffRuns(GapList? gaps, int start, int end) =>
         for (final (gs, ge) in gaps.rangesIn(start - 1, end)) (gs, ge + 1),
       ]);
 
+/// Returns an overlap predicate for buckets visited in ascending order.
+bool Function(int from, int to) _syntheticOverlapCursor(
+  GapList? gaps,
+  int start,
+  int end,
+) {
+  final runs = _syntheticDiffRuns(gaps, start, end);
+  var cursor = 0;
+
+  return (from, to) {
+    while (cursor < runs.length && runs[cursor].$2 <= from) {
+      cursor++;
+    }
+    return cursor < runs.length && runs[cursor].$1 < to;
+  };
+}
+
 /// Exact (min, max) of a DIFFERENCE series over `[start, end)`, or null when
 /// the window yields no value. Gap-adjacent samples ingest into the diff
 /// buckets as diff 0 (see [ingestDiff]) even though the renderer suppresses
@@ -567,7 +575,7 @@ List<(int, int)> _syntheticDiffRuns(GapList? gaps, int start, int end) =>
   double Function(int sampleIndex) sampleAt,
   GapList gaps,
 ) {
-  final synthetic = _syntheticDiffRuns(gaps, start, end);
+  final overlapsSynthetic = _syntheticOverlapCursor(gaps, start, end);
 
   double mn = double.infinity;
   double mx = double.negativeInfinity;
@@ -585,16 +593,6 @@ List<(int, int)> _syntheticDiffRuns(GapList? gaps, int start, int end) =>
       if (v.isNaN) continue;
       fold(v);
     }
-  }
-
-  // Buckets arrive in ascending sample order, so the cursor advances beyond
-  // each run at most once.
-  int cursor = 0;
-  bool overlapsSynthetic(int from, int to) {
-    while (cursor < synthetic.length && synthetic[cursor].$2 <= from) {
-      cursor++;
-    }
-    return cursor < synthetic.length && synthetic[cursor].$1 < to;
   }
 
   foldBucketRange(
