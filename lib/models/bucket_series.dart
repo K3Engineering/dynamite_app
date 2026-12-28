@@ -531,23 +531,20 @@ List<(int, int)> _mergeRuns(List<(int, int)> runs) {
   return out;
 }
 
-/// Samples whose stored first difference is synthetic 0 rather than drawable
-/// data: sample 0, every gap sample, and the first real sample after each gap.
-List<(int, int)> _syntheticDiffRuns(GapList? gaps, int start, int end) =>
-    gaps == null
-    ? const []
-    : _mergeRuns([
-        (0, 1),
-        for (final (gs, ge) in gaps.rangesIn(start - 1, end)) (gs, ge + 1),
-      ]);
-
 /// Returns an overlap predicate for buckets visited in ascending order.
+/// Synthetic zeros come from sample 0, every gap sample, and the first real
+/// sample after each gap.
 bool Function(int from, int to) _syntheticOverlapCursor(
   GapList? gaps,
   int start,
   int end,
 ) {
-  final runs = _syntheticDiffRuns(gaps, start, end);
+  final runs = gaps == null
+      ? const <(int, int)>[]
+      : _mergeRuns([
+          (0, 1),
+          for (final (gs, ge) in gaps.rangesIn(start - 1, end)) (gs, ge + 1),
+        ]);
   var cursor = 0;
 
   return (from, to) {
