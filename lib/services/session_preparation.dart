@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../models/bucket_series.dart';
 import '../models/channel_calibration.dart';
+import '../models/derived_channel.dart';
 import '../models/device_flash.dart';
 import '../models/gap_list.dart';
 import 'live_session_writer.dart';
@@ -72,6 +73,7 @@ class _AggregateBuilder {
     required List<double?> tares,
     required int ssnOrigin,
     KvsSnapshot? deviceKvs,
+    MathProfile? mathProfile,
   }) => SessionData(
     channels: channels,
     sampleRate: sampleRate,
@@ -79,6 +81,7 @@ class _AggregateBuilder {
     tares: tares,
     ssnOrigin: ssnOrigin,
     deviceKvs: deviceKvs,
+    mathProfile: mathProfile,
     gaps: gaps,
     valueBuckets: _valueBuckets,
     diffBuckets: _diffBuckets,
@@ -103,6 +106,7 @@ SessionData decodeAndPrepareSession({
   required List<double?> tares,
   required int ssnOrigin,
   KvsSnapshot? deviceKvs,
+  MathProfile? mathProfile,
 }) {
   if (calibrations.length != codec.channelCount) {
     throw ArgumentError.value(
@@ -172,5 +176,6 @@ SessionData decodeAndPrepareSession({
     tares: tares,
     ssnOrigin: ssnOrigin,
     deviceKvs: deviceKvs,
+    mathProfile: mathProfile,
   );
 }
