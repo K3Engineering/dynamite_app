@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:dynamite_app/models/channel_limits.dart';
 import 'package:dynamite_app/models/device_profile.dart';
 import 'package:dynamite_app/models/display_unit.dart';
 import 'package:dynamite_app/screens/live_tab.dart';
@@ -274,6 +275,32 @@ void main() {
         .colorScheme
         .outline;
     expect(liveColor(tester, '+100'), staleColor);
+    await fixture.unmount();
+  });
+
+  testWidgets('a clipping badge overlays the label without moving it', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    const elapsed = Duration.zero;
+    final fixture = await pumpStats(tester, now: () => elapsed);
+    final label = find.text('CH 0');
+    final labelBounds = tester.getRect(label);
+    expect(find.byIcon(Icons.warning_rounded), findsNothing);
+
+    feed(fixture.hub, ChannelLimits.clipRawPos, 200);
+    await tester.pump();
+
+    expect(find.byIcon(Icons.warning_rounded), findsNWidgets(4));
+    expect(tester.getRect(label), labelBounds);
+    final context = tester.element(label);
+    final badgeBackground = find.byKey(const Key('channel-clip-badge-0'));
+    expect(
+      tester.widget<ColoredBox>(badgeBackground).color,
+      Theme.of(context).colorScheme.surface,
+    );
+
     await fixture.unmount();
   });
 
