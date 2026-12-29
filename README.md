@@ -2,6 +2,18 @@
 App that connects to the dynamite sampler board. 
 You can try out the `main` branch build at https://dynamite-app.k3engineering.com/
 
+## Installation
+
+Install the Android app from Google Play:
+
+<a href="https://play.google.com/store/apps/details?id=com.k3engineering.dynamite_sampler_app">
+  <img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" alt="Get it on Google Play" width="200">
+</a>
+
+iOS app is still in review, message us for TestFlight.
+
+Windows, Mac, and Linux - check [Releases](https://github.com/K3Engineering/dynamite_app/releases) 
+
 ## Getting Started
 
 `flutter run -d chrome --profile`
