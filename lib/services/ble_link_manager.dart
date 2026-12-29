@@ -502,54 +502,49 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
     // Connect-time reads run before the feed exists, so they pass through;
     // only a live Ready link pauses its own feed. Anything else is stale work
     // for a torn-down link and fails before reaching the platform.
-    final active = switch (_link) {
-      final SettingUp link when identical(link.transport, transport) => false,
-      final Ready link when identical(link.transport, transport) => true,
+    final ready = switch (_link) {
+      final SettingUp link when identical(link.transport, transport) => null,
+      final Ready link when identical(link.transport, transport) => link,
       _ => throw StateError('KVS/OTA operation on a torn-down link'),
     };
-    if (!active) return body();
-    await _feedUnsubscribe(transport);
+    if (ready == null) return body();
+
+    // A failed pause/resume leaves the live feed (and this link's GATT channel)
+    // in an unknown state: end the link instead of reporting streaming on a
+    // dead feed.
+    Future<void> feedStep(Future<void> Function() step) async {
+      try {
+        await step();
+      } catch (_) {
+        await _releaseBrokenLink(ready);
+        rethrow;
+      }
+    }
+
+    await feedStep(ready.transport.unsubscribeFromAdcFeed);
     await Future.pause(_feedPauseSettle);
     try {
       return await body();
     } finally {
-      final link = _link;
-      if (link is Ready && identical(link.transport, transport)) {
-        try {
-          await transport.subscribeToAdcFeed();
-        } catch (_) {
-          if (!identical(_link, link)) rethrow;
-          // A dead feed with no retry path: tear down, like a failed
-          // subscribe at connect time.
-          _events.emit(BleConnectionLost(link.displayName));
-          await _closePlatformLink(Releasing(link.transport));
-          rethrow;
-        }
+      if (identical(_link, ready)) {
+        await feedStep(ready.transport.subscribeToAdcFeed);
       }
     }
   }
 
-  /// A failed pause leaves the live feed (and this link's GATT channel) in an
-  /// unknown state: end the link instead of reporting streaming on a dead feed.
-  Future<void> _feedUnsubscribe(LinkTransport transport) async {
-    final link = _link;
-    try {
-      await transport.unsubscribeFromAdcFeed();
-    } catch (_) {
-      if (link is! Ready || !identical(_link, link)) rethrow;
-      _events.emit(BleConnectionLost(link.displayName));
-      await _closePlatformLink(Releasing(link.transport));
-      rethrow;
-    }
+  Future<void> _releaseBrokenLink(Ready expected) async {
+    if (!identical(_link, expected)) return;
+    _events.emit(BleConnectionLost(expected.displayName));
+    await _closePlatformLink(Releasing(expected.transport));
   }
 
   void _onKvsBroken(BleLinkTransport transport) {
     final link = _link;
     // During setup the ordinary setup-failure path owns teardown and its
     // outcome. A stale client must never tear down a replacement link.
-    if (link is! Ready || !identical(link.transport, transport)) return;
-    _events.emit(BleConnectionLost(link.displayName));
-    unawaited(_closePlatformLink(Releasing(link.transport)));
+    if (link is Ready && identical(link.transport, transport)) {
+      unawaited(_releaseBrokenLink(link));
+    }
   }
 
   /// Input is trimmed; empty (post-trim) CLEARS the name. Returns false when
