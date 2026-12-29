@@ -338,14 +338,9 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
     return stamp > scanTs ? stamp : scanTs;
   }
 
-  void _stampAlive(String deviceId) {
-    if (deviceId.isEmpty) return;
-    final transport = switch (_link) {
-      final BoundLink link => link.transport,
-      _ => null,
-    };
-    if (transport?.isSimulated ?? false) return;
-    _lastAliveMs[deviceId] = nowMs;
+  void _stampAlive(LinkTransport transport) {
+    if (transport.deviceId.isEmpty || transport.isSimulated) return;
+    _lastAliveMs[transport.deviceId] = nowMs;
   }
 
   /// Presentation timestamp from the same clock used for device freshness.
@@ -469,8 +464,7 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
       // The reboot may already have dropped or begun closing the link; only
       // the still-live link this session started needs a local close.
       if (identical(_link, link)) {
-        _stampAlive(link.platformDeviceId);
-        await _closePlatformLink(Closing(link.transport));
+        await _closePlatformLink(link);
       }
       return result;
     });
@@ -523,6 +517,9 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
 
     await feedStep(ready.transport.unsubscribeFromAdcFeed);
     await Future.pause(_feedPauseSettle);
+    if (!identical(_link, ready)) {
+      throw StateError('KVS/OTA operation on a torn-down link');
+    }
     try {
       return await body();
     } finally {
@@ -535,7 +532,7 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
   Future<void> _releaseBrokenLink(Ready expected) async {
     if (!identical(_link, expected)) return;
     _events.emit(BleConnectionLost(expected.displayName));
-    await _closePlatformLink(Releasing(expected.transport));
+    await _closePlatformLink(expected, releasing: true);
   }
 
   void _onKvsBroken(BleLinkTransport transport) {
@@ -830,6 +827,18 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
     });
   }
 
+  /// Proof-of-life and web reconnect bookkeeping for every exit of a linking
+  /// phase. Cancellation of a pending connect uses web's non-picker embargo;
+  /// other platform refusals do not need one.
+  void _stampLinkExit(BoundLink link, {bool stampConnectingEmbargo = false}) {
+    if (link case final ConfiguredLink live) {
+      _stampAlive(live.transport);
+      _stampWebEmbargo(live.transport, pickerClears: true);
+    } else if (link is Connecting && stampConnectingEmbargo) {
+      _stampWebEmbargo(link.transport, pickerClears: false);
+    }
+  }
+
   /// Local state reset once the platform has dropped (or been abandoned). Does
   /// not call [notifyListeners]. Reconnect embargoes are stamped where their
   /// causes are known; Closing/Releasing no longer retains enough information
@@ -840,18 +849,21 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
     _link = const NoLink();
   }
 
-  /// Close [closing] and release its platform GATT connection. Protocol
-  /// callbacks are silenced (and the RSSI poll stopped) synchronously, but the
-  /// manager stays [Closing]/[Releasing] until the platform disconnect settles
-  /// or times out: its own completion event is the same callback stream a
-  /// replacement connection would use, so going idle early would make that
-  /// late event look like an unexpected drop of the newer link.
-  /// Returns whether the platform settled.
-  Future<bool> _closePlatformLink(BoundLink closing) async {
-    final transport = closing.transport;
-    if (_link is ConfiguredLink) {
-      _stampWebEmbargo(transport, pickerClears: true);
-    }
+  /// Close [link] and release its platform GATT connection. Protocol callbacks
+  /// are silenced (and the RSSI poll stopped) synchronously, but the manager
+  /// stays [Closing]/[Releasing] until the platform disconnect settles or times
+  /// out: its own completion event is the same callback stream a replacement
+  /// connection would use, so going idle early would make that late event look
+  /// like an unexpected drop of the newer link. Returns whether it settled.
+  Future<bool> _closePlatformLink(
+    BoundLink link, {
+    bool releasing = false,
+    bool stampConnectingEmbargo = false,
+  }) async {
+    if (!identical(_link, link)) return true;
+    final transport = link.transport;
+    _stampLinkExit(link, stampConnectingEmbargo: stampConnectingEmbargo);
+    final closing = releasing ? Releasing(transport) : Closing(transport);
     _link = closing;
     transport.dispose();
     _stopRssiPolling();
@@ -929,8 +941,7 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
     // reboot is success. A generic lost-link snackbar/outcome would race both.
     final reportConnectionLost = wasActive && !link.transport.isOtaActive;
     if (wasActive) {
-      _stampAlive(deviceId);
-      _stampWebEmbargo(link.transport, pickerClears: true);
+      _stampLinkExit(link);
       if (reportConnectionLost) {
         if (err != null && err.isNotEmpty) {
           _outcomes[deviceId] = Disconnected(err);
@@ -992,7 +1003,7 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
 
       _onSampleRate(adcConfig.sampleRateHz);
       _link = Ready(info);
-      _stampAlive(deviceId);
+      _stampAlive(transport);
       notifyListeners();
       _startRssiPolling(transport);
     } on _StaleSetup {
@@ -1003,10 +1014,9 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
         return;
       }
       debugPrint('Post-connect setup failed for $deviceId: $e');
-      _stampAlive(deviceId);
       _outcomes[deviceId] = SetupFailed('$e');
       _events.emit(BleConnectionFailed(transport.displayName));
-      await _closePlatformLink(Releasing(setup.transport));
+      await _closePlatformLink(setup, releasing: true);
     }
   }
 
@@ -1037,15 +1047,16 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
       // Already torn down by a cancel, a newer attempt, or a refusal that
       // arrived via [_onConnectionChange] first.
       if (!identical(_link, connecting)) return;
-      if (e is TimeoutException) {
-        _stampWebEmbargo(transport, pickerClears: false);
-      }
       _outcomes[transport.deviceId] = ConnectRefused(
         e is TimeoutException
             ? ConnectFailureKind.timeout
             : ConnectFailureKind.failed,
       );
-      await _closePlatformLink(Releasing(connecting.transport));
+      await _closePlatformLink(
+        connecting,
+        releasing: true,
+        stampConnectingEmbargo: e is TimeoutException,
+      );
       rethrow;
     }
 
@@ -1100,13 +1111,10 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
     final link = _link;
     if (link is! BoundLink || link is Closing || link is Releasing) return;
 
-    // Stamped here, not in the callback: by the time it runs the state is
-    // already `disconnecting`, so its `wasActive` check is false.
-    if (link is ConfiguredLink) _stampAlive(link.platformDeviceId);
-    if (link is Connecting) {
-      _stampWebEmbargo(link.transport, pickerClears: false);
-    }
-    final settled = await _closePlatformLink(Closing(link.transport));
+    final settled = await _closePlatformLink(
+      link,
+      stampConnectingEmbargo: true,
+    );
     if (!settled && !link.transport.isSimulated) {
       _events.emit(BleDisconnectTimeout(link.displayName));
       notifyListeners();
@@ -1115,7 +1123,7 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
 
   void _deliverAdcData(Uint8List data) {
     final telemetry = switch (_link) {
-      final ConfiguredLink link => link.info.telemetry,
+      final Ready link => link.info.telemetry,
       _ => null,
     };
     if (telemetry == null) return;
