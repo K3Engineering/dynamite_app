@@ -100,15 +100,6 @@ class ChannelStatsTable extends StatelessWidget {
     return height;
   }
 
-  static Widget? _statusIcon({
-    required bool clipped,
-    required bool active,
-    required int channel,
-  }) {
-    if (!active) return null;
-    return _ClipStatusIcon(clipped: clipped, channel: channel);
-  }
-
   Widget _channelHeader(BuildContext context, int i) {
     final staleColor = Theme.of(context).colorScheme.outline;
     final active = activeChannels[i];
@@ -145,28 +136,32 @@ class ChannelStatsTable extends StatelessWidget {
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                       ),
-                      // Fixed-width slot so the label never reflows.
-                      SizedBox(
-                        width: 20,
-                        height: 16,
-                        child: _statusIcon(
-                          clipped: clipped?[i] ?? false,
-                          active: active,
-                          channel: i,
-                        ),
-                      ),
                       Flexible(
-                        child: Text(
-                          labels[i],
-                          textAlign: .right,
-                          style: Theme.of(context).textTheme.labelSmall
-                              ?.copyWith(
-                                color: active
-                                    ? getChannelColor(i)
-                                    : staleColor.withValues(alpha: 0.5),
+                        child: Stack(
+                          children: [
+                            Positioned.fill(
+                              child: Text(
+                                labels[i],
+                                textAlign: .right,
+                                style: Theme.of(context).textTheme.labelSmall
+                                    ?.copyWith(
+                                      color: active
+                                          ? getChannelColor(i)
+                                          : staleColor.withValues(alpha: 0.5),
+                                    ),
+                                maxLines: 1,
+                                overflow: .ellipsis,
                               ),
-                          maxLines: 1,
-                          overflow: .ellipsis,
+                            ),
+                            if (active)
+                              Positioned(
+                                right: 0,
+                                child: _ClipStatusIcon(
+                                  clipped: clipped?[i] ?? false,
+                                  channel: i,
+                                ),
+                              ),
+                          ],
                         ),
                       ),
                     ],
@@ -393,13 +388,23 @@ class _ClipStatusIconState extends State<_ClipStatusIcon> {
       opacity: widget.clipped ? 1.0 : 0.0,
       duration: widget.clipped ? Duration.zero : _ClipStatusIcon._fadeOut,
       onEnd: _onFadeEnd,
-      child: Tooltip(
-        message:
-            '${rigSlotTitle(widget.channel)} is at the ADC rail. The reading is clipping.',
-        child: Icon(
-          Icons.warning_rounded,
-          size: 14,
-          color: Theme.of(context).colorScheme.error,
+      child: ColoredBox(
+        key: ValueKey('channel-clip-badge-${widget.channel}'),
+        // The warning overlays the label's trailing glyphs; hide those rather
+        // than reserving label width and moving the name when clipping starts.
+        color: Theme.of(context).colorScheme.surface,
+        child: SizedBox(
+          width: 20,
+          height: 16,
+          child: Tooltip(
+            message:
+                '${rigSlotTitle(widget.channel)} is at the ADC rail. The reading is clipping.',
+            child: Icon(
+              Icons.warning_rounded,
+              size: 14,
+              color: Theme.of(context).colorScheme.error,
+            ),
+          ),
         ),
       ),
     );
