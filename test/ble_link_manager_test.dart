@@ -290,6 +290,42 @@ void main() {
       });
     });
 
+    test('ADC notifications wait for sample-rate setup and streaming', () {
+      fakeAsync((async) {
+        final subscribeGate = Completer<void>();
+        final mock = MockBlePlatform.instance
+          ..feedSubscribeGate = subscribeGate;
+        var received = 0;
+        final rates = <int>[];
+        final (link, _) = wire(
+          onAdcData: (_) => received++,
+          onSampleRate: rates.add,
+        );
+
+        unawaited(link.connectToDevice(deviceId));
+        async.elapse(const Duration(seconds: 4));
+        expect(link.linkState, BtLinkState.subscribing);
+
+        mock.updateCharacteristicValue(
+          deviceId,
+          btChrAdcFeedId,
+          Uint8List(20),
+          null,
+        );
+        async.flushMicrotasks();
+        expect(received, 0);
+        expect(rates, isEmpty);
+
+        subscribeGate.complete();
+        async.elapse(const Duration(milliseconds: 100));
+        expect(link.isStreaming, isTrue);
+        expect(rates, [1000]);
+        expect(received, greaterThan(0));
+
+        teardownLink(async, link);
+      });
+    });
+
     test('an unexpected disconnect while streaming emits BleConnectionLost', () {
       fakeAsync((async) {
         final (link, seen) = wire();
@@ -1473,6 +1509,36 @@ void main() {
       });
     });
 
+    test(
+      'disconnect during feed-pause settling rejects the stale operation',
+      () {
+        fakeAsync((async) {
+          LinkBackend? backend;
+          final (link, _) = wire(
+            onDeviceFlash: (_, _, delivered, _) => backend = delivered,
+          );
+          unawaited(link.connectToDevice(deviceId));
+          async.elapse(const Duration(seconds: 4));
+          expect(link.isStreaming, isTrue);
+
+          Object? error;
+          unawaited(
+            backend!.readDeviceName().then(
+              (_) {},
+              onError: (Object e) => error = e,
+            ),
+          );
+          async.elapse(const Duration(milliseconds: 100));
+          unawaited(link.disconnectSelectedDevice());
+          async.elapse(const Duration(milliseconds: 400));
+
+          expect(error, isA<StateError>());
+          expect('$error', contains('KVS/OTA operation on a torn-down link'));
+          expect(link.linkState, BtLinkState.idle);
+        });
+      },
+    );
+
     test('a failed feed resume after a flash write tears the link down', () {
       fakeAsync((async) {
         LinkBackend? backend;
@@ -1501,6 +1567,7 @@ void main() {
         expect(error, isA<StateError>());
         expect(link.isStreaming, isFalse);
         expect(link.linkState, BtLinkState.idle);
+        expect(link.lastAliveMs(deviceId), isNotNull);
         expect(seen, [isA<BleConnectionLost>()]);
         // The platform link was still up, so teardown released the GATT side.
         expect(MockBlePlatform.instance.disconnectCalls, [deviceId]);
