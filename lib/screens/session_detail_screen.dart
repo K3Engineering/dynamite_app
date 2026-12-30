@@ -165,6 +165,34 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
         crossAxisAlignment: .stretch,
         children: [
           if (session.interrupted) const _InterruptedBanner(),
+          SizedBox(
+            height: 332,
+            child: Padding(
+              padding: const EdgeInsets.all(8.0),
+              child: GraphWorkspace(
+                data: data,
+                ctrl: _graphCtrl,
+                unit: unit,
+                activeChannels: [
+                  for (int i = 0; i < visibleChannels.length; i++)
+                    if (visibleChannels[i]) i,
+                ],
+                showDerivative: _showDerivative,
+                onUnitChanged: _setDisplayUnit,
+              ),
+            ),
+          ),
+
+          GraphViewControls(
+            showDerivative: _showDerivative,
+            onToggleDerivative: () =>
+                setState(() => _showDerivative = !_showDerivative),
+            data: data,
+            ctrl: _graphCtrl,
+            unit: unit,
+            onUnitChanged: _setDisplayUnit,
+          ),
+
           // Channel header (same tappable table as the live view; toggles
           // this session's per-session channel visibility).
           ChannelStatsTable(
@@ -204,34 +232,6 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
                 ],
               ),
             ],
-          ),
-
-          SizedBox(
-            height: 332,
-            child: Padding(
-              padding: const EdgeInsets.all(8.0),
-              child: GraphWorkspace(
-                data: data,
-                ctrl: _graphCtrl,
-                unit: unit,
-                activeChannels: [
-                  for (int i = 0; i < visibleChannels.length; i++)
-                    if (visibleChannels[i]) i,
-                ],
-                showDerivative: _showDerivative,
-                onUnitChanged: _setDisplayUnit,
-              ),
-            ),
-          ),
-
-          GraphViewControls(
-            showDerivative: _showDerivative,
-            onToggleDerivative: () =>
-                setState(() => _showDerivative = !_showDerivative),
-            data: data,
-            ctrl: _graphCtrl,
-            unit: unit,
-            onUnitChanged: _setDisplayUnit,
           ),
 
           const Divider(height: 24),
