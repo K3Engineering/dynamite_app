@@ -6,9 +6,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:dynamite_app/models/app_meta.dart';
 import 'package:dynamite_app/models/device_profile.dart';
 import 'package:dynamite_app/models/display_unit.dart';
+import 'package:dynamite_app/models/stats_table_options.dart';
 import 'package:dynamite_app/screens/live_tab.dart';
+import 'package:dynamite_app/screens/settings_tab.dart';
 import 'package:dynamite_app/services/app_events.dart';
 import 'package:dynamite_app/services/app_settings.dart';
 import 'package:dynamite_app/services/data_hub.dart';
@@ -34,6 +37,8 @@ void main() {
         await settings.setChannelActive(1, false);
         await settings.setWakelockEnabled(true);
         await settings.setShowDebugLiveValues(true);
+        await settings.setStatsTableLayout(StatsTableLayout.channelsAsRows);
+        await settings.setStatsSurfaceStyle(StatsSurfaceStyle.tintedOutline);
 
         final restored = AppSettings(prefs: prefs);
         expect(restored.displayUnit, DisplayUnit.kgf);
@@ -41,8 +46,52 @@ void main() {
         expect(restored.activeChannelIndices, [0, 2, 3]);
         expect(restored.wakelockEnabled, isTrue);
         expect(restored.showDebugLiveValues, isTrue);
+        expect(restored.statsTableLayout, StatsTableLayout.channelsAsRows);
+        expect(restored.statsSurfaceStyle, StatsSurfaceStyle.tintedOutline);
       },
     );
+
+    test('unknown experiment names fall back to the defaults', () async {
+      SharedPreferences.setMockInitialValues({
+        'stats_table_layout': 'removed-layout',
+        'stats_surface_style': 'removed-surface',
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final settings = AppSettings(prefs: prefs);
+      expect(settings.statsTableLayout, StatsTableLayout.channelsAsColumns);
+      expect(settings.statsSurfaceStyle, StatsSurfaceStyle.neutral);
+    });
+  });
+
+  group('stats table experiments', () {
+    testWidgets('settings controls update layout and surface', (tester) async {
+      final prefs = await SharedPreferences.getInstance();
+      final settings = AppSettings(prefs: prefs);
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<AppSettings>.value(value: settings),
+            ChangeNotifierProvider<DataHub>.value(value: DataHub()),
+            Provider<AppMeta>.value(
+              value: const AppMeta(version: '0.0.0', buildNumber: 'test'),
+            ),
+          ],
+          child: const MaterialApp(home: Scaffold(body: SettingsTab())),
+        ),
+      );
+
+      Future<void> choose(String key) async {
+        final finder = find.byKey(ValueKey(key));
+        await tester.ensureVisible(finder);
+        await tester.tap(finder);
+        await tester.pump();
+      }
+
+      await choose('stats-choice-layout-channelsAsRows');
+      await choose('stats-choice-surface-tinted');
+      expect(settings.statsTableLayout, StatsTableLayout.channelsAsRows);
+      expect(settings.statsSurfaceStyle, StatsSurfaceStyle.tinted);
+    });
   });
 
   group('live action safety', () {

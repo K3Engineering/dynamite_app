@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/app_meta.dart';
+import '../models/stats_table_options.dart';
 import '../services/app_settings.dart';
 import '../widgets/middle_click_autoscroll.dart';
 import '../widgets/section_header.dart';
@@ -80,6 +81,36 @@ class _SettingsTabState extends State<SettingsTab> {
               ),
               const SizedBox(height: 24),
 
+              const SectionHeader('Stats table experiments'),
+              const SizedBox(height: 12),
+
+              _StatsChoice<StatsTableLayout>(
+                name: 'layout',
+                label: 'Channel arrangement',
+                value: settings.statsTableLayout,
+                options: const [
+                  (StatsTableLayout.channelsAsColumns, 'Columns'),
+                  (StatsTableLayout.channelsAsRows, 'Rows'),
+                ],
+                onChanged: (value) =>
+                    unawaited(settings.setStatsTableLayout(value)),
+              ),
+              _StatsChoice<StatsSurfaceStyle>(
+                name: 'surface',
+                label: 'Channel appearance',
+                value: settings.statsSurfaceStyle,
+                options: const [
+                  (StatsSurfaceStyle.neutral, 'Neutral'),
+                  (StatsSurfaceStyle.outlined, 'Outlined'),
+                  (StatsSurfaceStyle.tinted, 'Tinted'),
+                  (StatsSurfaceStyle.tintedOutline, 'Tinted + outlined'),
+                ],
+                onChanged: (value) =>
+                    unawaited(settings.setStatsSurfaceStyle(value)),
+              ),
+
+              const SizedBox(height: 24),
+
               const SectionHeader('About'),
               const SizedBox(height: 16),
               Text(
@@ -108,6 +139,49 @@ class _SettingsTabState extends State<SettingsTab> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _StatsChoice<T extends Enum> extends StatelessWidget {
+  const new({
+    required this.name,
+    required this.label,
+    required this.value,
+    required this.options,
+    required this.onChanged,
+  });
+
+  final String name;
+  final String label;
+  final T value;
+  final List<(T, String)> options;
+  final ValueChanged<T> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        crossAxisAlignment: .start,
+        children: [
+          Text(label, style: Theme.of(context).textTheme.bodyMedium),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final (option, text) in options)
+                ChoiceChip(
+                  key: ValueKey('stats-choice-$name-${option.name}'),
+                  label: Text(text),
+                  selected: option == value,
+                  onSelected: (_) => onChanged(option),
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }

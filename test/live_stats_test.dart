@@ -9,6 +9,7 @@ import 'package:dynamite_app/models/channel_limits.dart';
 import 'package:dynamite_app/models/device_profile.dart';
 import 'package:dynamite_app/models/display_unit.dart';
 import 'package:dynamite_app/models/load_cell.dart';
+import 'package:dynamite_app/models/stats_table_options.dart';
 import 'package:dynamite_app/screens/live_tab.dart';
 import 'package:dynamite_app/services/app_events.dart';
 import 'package:dynamite_app/services/app_settings.dart';
@@ -346,6 +347,8 @@ void main() {
             ),
           ],
           unassignedLimits: status,
+          layout: StatsTableLayout.channelsAsColumns,
+          surfaceStyle: StatsSurfaceStyle.neutral,
         ),
       ),
     );

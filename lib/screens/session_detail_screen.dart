@@ -9,6 +9,7 @@ import '../models/app_meta.dart';
 import '../models/session_catalog.dart';
 import '../models/display_unit.dart';
 import '../models/session_summary.dart';
+import '../services/app_settings.dart';
 import '../services/csv_export.dart';
 import '../services/export_delivery.dart';
 import '../services/session_data.dart';
@@ -156,6 +157,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
   );
 
   Widget _buildContent(SessionSummary session, SessionData data) {
+    final settings = context.watch<AppSettings>();
     final visibleChannels = session.visibleChannels;
     final channelLabels = session.channelLabels;
     final unit = _unit;
@@ -220,6 +222,8 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
                   .catchError(_showActionError),
             ),
             unit: unit,
+            layout: settings.statsTableLayout,
+            surfaceStyle: settings.statsSurfaceStyle,
             rows: [
               ChannelStatsRow(
                 label: 'Max',
