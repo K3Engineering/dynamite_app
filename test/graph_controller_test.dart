@@ -826,8 +826,11 @@ void main() {
       ]);
 
       final frame = Int32List(channels);
-      // Channel 0 carries mid-scale data; channel 1 is pinned at the positive
-      // rail.
+      // Exercise GROSS capacity limits translated onto a NET graph: channel 0
+      // carries a bolt/fixture tare, and its signal remains inside FS on the
+      // net scale. Regresses the old symmetric ±FS gutter under tare.
+      hub.setTareOffset(0, 0.8 * 2.0 * testNominals.countsPerMvV);
+      // Channel 0 carries data near capacity; channel 1 is pinned at the rail.
       frame[0] = (0.9 * 2.0 * testNominals.countsPerMvV).round();
       frame[1] = 0x7FFFFF;
       for (var i = 0; i < 200; i++) {

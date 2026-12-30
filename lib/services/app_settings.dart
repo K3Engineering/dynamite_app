@@ -46,6 +46,9 @@ class AppSettings extends ChangeNotifier {
   List<bool> _activeChannels = List.filled(kAdcChannelCount, true);
   List<bool> get activeChannels => List.unmodifiableOf(_activeChannels);
 
+  // TODO: add an optional Min stat-row setting for compression/bipolar work;
+  // its raw-extreme classification is symmetric to maxReading.
+
   List<int> get activeChannelIndices => [
     for (int i = 0; i < _activeChannels.length; i++)
       if (_activeChannels[i]) i,
