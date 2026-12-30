@@ -1376,7 +1376,8 @@ const double _kLabelGapPx = 8;
 
 /// Which axis [_drawAxis] renders: the grid-line direction and label
 /// placement (X: vertical lines, labels centered below the plot; Y:
-/// horizontal lines, labels centered vertically past the right edge).
+/// horizontal lines, labels centered vertically past the right edge except
+/// for the upper label, which starts at the plot's top border).
 enum _AxisOrientation { x, y }
 
 /// Fractional digits for [formatAxisTick] at [step]: enough to resolve the step,
@@ -1555,10 +1556,10 @@ void _drawAxis(
             Offset(t.pos - t.par.longestLine / 2, graphSz.height + 2),
           );
         case .y:
-          canvas.drawParagraph(
-            t.par,
-            Offset(graphSz.width + 4, t.pos - t.par.height / 2),
-          );
+          final labelY = identical(t, lines.ticks.last)
+              ? t.pos
+              : t.pos - t.par.height / 2;
+          canvas.drawParagraph(t.par, Offset(graphSz.width + 4, labelY));
       }
     }
     if (lines.clipLabels) canvas.restore();
@@ -2108,7 +2109,6 @@ _GraphLayout? _setupGraphFrame(
   Size size,
   GraphDataSource data,
   _GraphGeometry geo, {
-  required double topSpace,
   required double bottomSpace,
   required int minSamples,
   required Color frameColor,
@@ -2117,8 +2117,8 @@ _GraphLayout? _setupGraphFrame(
     ..color = frameColor
     ..style = PaintingStyle.stroke;
 
-  canvas.translate(_kGraphLeftSpace, topSpace);
-  final graphSz = _graphPlotSize(size, top: topSpace, bottom: bottomSpace);
+  canvas.translate(_kGraphLeftSpace, 0);
+  final graphSz = _graphPlotSize(size, bottom: bottomSpace);
 
   if (graphSz.width <= 0 || graphSz.height <= 0) return null;
 
@@ -2189,8 +2189,6 @@ abstract class _TimeSeriesGraphPainter extends CustomPainter {
 
   // --- Layout hooks --------------------------------------------------------
 
-  double get topSpace;
-
   /// Whether to draw time labels below the X axis.
   bool get showXLabels => true;
 
@@ -2218,9 +2216,7 @@ abstract class _TimeSeriesGraphPainter extends CustomPainter {
       size,
       _data,
       geometry.value,
-      topSpace: topSpace,
-      // TODO: Y labels centered on the top/bottom border overhang the pane;
-      // reserve their half-height and enough space at the Force/dF/dt seam.
+      // Bottom Y labels are centered on the border and overhang beneath it.
       bottomSpace: showXLabels ? _kGraphBottomSpace : 4,
       minSamples: 1 + series.firstSampleOffset,
       frameColor: colorScheme.primary.withAlpha(150),
@@ -2430,9 +2426,6 @@ class _ForceGraphPainter extends _TimeSeriesGraphPainter {
   });
 
   @override
-  double get topSpace => 4;
-
-  @override
   _GraphSeriesSpec get series => _forceGraphSeries;
 
   /// Limit bars in the right gutter: one column per channel, a rail zone from
@@ -2504,9 +2497,6 @@ class _DerivativeGraphPainter extends _TimeSeriesGraphPainter {
     required super.labels,
     required super.bakePump,
   });
-
-  @override
-  double get topSpace => 2;
 
   @override
   _GraphSeriesSpec get series => _derivativeGraphSeries;

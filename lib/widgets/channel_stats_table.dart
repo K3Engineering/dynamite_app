@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/display_unit.dart';
 import '../models/load_cell.dart';
 import 'channel_palette.dart';
+import 'wide_layout.dart';
 
 @immutable
 class ChannelStatsRow {
@@ -192,75 +193,69 @@ class ChannelStatsTable extends StatelessWidget {
     final normalRowHeight = _valueRowHeight(context, monoStyle);
     final emphasizedRowHeight = _valueRowHeight(context, emphasizedStyle);
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: Stack(
-        children: [
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: .stretch,
-              children: [
-                Column(
-                  mainAxisSize: .min,
-                  crossAxisAlignment: .start,
-                  children: [
-                    const SizedBox(height: _channelHeaderHeight),
-                    for (final row in rows)
-                      SizedBox(
-                        height: row.emphasized
-                            ? emphasizedRowHeight
-                            : normalRowHeight,
-                        child: Align(
-                          alignment: .centerLeft,
-                          child: Text(row.label, style: headerStyle),
-                        ),
+    return Align(
+      heightFactor: 1,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: kContentMaxWidth),
+        child: IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: .stretch,
+            children: [
+              Column(
+                mainAxisSize: .min,
+                crossAxisAlignment: .start,
+                children: [
+                  const SizedBox(height: _channelHeaderHeight),
+                  for (final row in rows)
+                    SizedBox(
+                      height: row.emphasized
+                          ? emphasizedRowHeight
+                          : normalRowHeight,
+                      child: Align(
+                        alignment: .centerLeft,
+                        child: Text(row.label, style: headerStyle),
                       ),
-                  ],
-                ),
-                for (int i = 0; i < channelCount; i++)
-                  Expanded(
-                    child: Column(
-                      mainAxisSize: .min,
-                      crossAxisAlignment: .stretch,
-                      children: [
-                        _channelHeader(context, i),
-                        if (activeChannels[i] && unassignedChannels[i])
-                          Expanded(
-                            child: _TappableChannelCell(
-                              channel: i,
-                              active: true,
-                              onTap: () => onToggleChannel(i),
-                              child: const Padding(
-                                padding: EdgeInsets.symmetric(horizontal: 2),
-                                child: _UnassignedChannelPanel(),
-                              ),
-                            ),
-                          )
-                        else
-                          for (final row in rows)
-                            _TableCellValue(
-                              channel: i,
-                              value: row.values[i],
-                              unit: unit,
-                              isActive: activeChannels[i],
-                              isStale: row.stale,
-                              textStyle: row.emphasized
-                                  ? emphasizedStyle
-                                  : monoStyle,
-                              onTap: () => onToggleChannel(i),
-                            ),
-                      ],
                     ),
+                ],
+              ),
+              for (int i = 0; i < channelCount; i++)
+                Expanded(
+                  child: Column(
+                    mainAxisSize: .min,
+                    crossAxisAlignment: .stretch,
+                    children: [
+                      _channelHeader(context, i),
+                      if (activeChannels[i] && unassignedChannels[i])
+                        Expanded(
+                          child: _TappableChannelCell(
+                            channel: i,
+                            active: true,
+                            onTap: () => onToggleChannel(i),
+                            child: const Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 2),
+                              child: _UnassignedChannelPanel(),
+                            ),
+                          ),
+                        )
+                      else
+                        for (final row in rows)
+                          _TableCellValue(
+                            channel: i,
+                            value: row.values[i],
+                            unit: unit,
+                            isActive: activeChannels[i],
+                            isStale: row.stale,
+                            textStyle: row.emphasized
+                                ? emphasizedStyle
+                                : monoStyle,
+                            onTap: () => onToggleChannel(i),
+                          ),
+                    ],
                   ),
-              ],
-            ),
+                ),
+            ],
           ),
-          Positioned(
-            top: 13,
-            left: 0,
-            child: Text('In ${unit.symbol}', style: headerStyle),
-          ),
-        ],
+        ),
       ),
     );
   }
