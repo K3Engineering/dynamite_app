@@ -242,8 +242,8 @@ class _LiveTabState extends State<LiveTab> {
                           if (constraints.maxWidth >= kWideLayoutWidth) {
                             return Row(
                               children: [
-                                Expanded(child: stats),
                                 SizedBox(width: 400, child: actions),
+                                Expanded(child: stats),
                               ],
                             );
                           }
