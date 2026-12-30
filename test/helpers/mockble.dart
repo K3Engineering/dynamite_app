@@ -10,6 +10,7 @@ import 'package:dynamite_app/services/bt_device_config.dart';
 import 'package:dynamite_app/services/demo_calibration.dart';
 import 'package:dynamite_app/services/kvs_protocol.dart';
 import 'package:dynamite_app/services/ota_protocol.dart';
+import 'package:dynamite_app/services/tx_power_protocol.dart';
 import 'package:dynamite_app/models/device_flash.dart';
 
 /// Samples per emitted feed packet (20 ms at 1 kHz, matching the mock's ADC
@@ -61,6 +62,18 @@ class MockBlePlatform extends UniversalBlePlatform {
 
   /// When false, the Device Information service omits Software Revision.
   bool includeSoftwareRevision = true;
+
+  /// Current TX power served by the standard characteristic and updated by
+  /// the custom setter.
+  int txPowerDbm = 0;
+  Uint8List? txPowerReadBytes;
+  Error? txPowerReadError;
+  Error? txPowerWriteError;
+  final List<int> txPowerWriteLog = [];
+  final List<BleOutputProperty> txPowerWritePropertyLog = [];
+
+  /// Optional services supplied to the most recent web device picker.
+  List<String>? lastPickerOptionalServices;
 
   /// When true, the ADC config read serves garbage, failing the connection.
   bool badAdcConfig = false;
@@ -208,6 +221,13 @@ class MockBlePlatform extends UniversalBlePlatform {
     dropEveryNPackets = 0;
     includeAdcService = true;
     includeSoftwareRevision = true;
+    txPowerDbm = 0;
+    txPowerReadBytes = null;
+    txPowerReadError = null;
+    txPowerWriteError = null;
+    txPowerWriteLog.clear();
+    txPowerWritePropertyLog.clear();
+    lastPickerOptionalServices = null;
     badAdcConfig = false;
     adcClockRegister = 0x0F14;
     failKvsCommands = false;
@@ -360,6 +380,7 @@ class MockBlePlatform extends UniversalBlePlatform {
     ScanFilter? scanFilter,
     PickerPlatformConfig? platformConfig,
   }) async {
+    lastPickerOptionalServices = platformConfig?.web?.optionalServices;
     if (failScan) throw StateError('Mock picker failure');
     return _generateDevices().singleWhere((d) => d.deviceId == '2');
   }
@@ -554,6 +575,14 @@ class MockBlePlatform extends UniversalBlePlatform {
         return Uint8List.fromList(utf8.encode(disValue));
       }
     }
+    if (service == btSvcTxPower && characteristic == btChrTxPowerLevel) {
+      final error = txPowerReadError;
+      if (error != null) throw error;
+      final bytes = txPowerReadBytes;
+      return bytes == null
+          ? encodeTxPowerDbm(txPowerDbm)
+          : Uint8List.fromList(bytes);
+    }
     if (characteristic == btChrAdcConfig) {
       if (badAdcConfig) return Uint8List(3);
       // ADC config: version 1; CLOCK defaults to 0x0F14 (four channels, OSR
@@ -578,7 +607,14 @@ class MockBlePlatform extends UniversalBlePlatform {
     if (service == otaServiceId) {
       otaWritePropertyLog.add(bleOutputProperty);
     }
-    if (characteristic == btChrKvs) {
+    if (service == btSvcTxPowerSet && characteristic == btChrTxPowerSet) {
+      final error = txPowerWriteError;
+      if (error != null) throw error;
+      txPowerWritePropertyLog.add(bleOutputProperty);
+      final dbm = decodeTxPowerDbm(value);
+      txPowerWriteLog.add(dbm);
+      txPowerDbm = dbm;
+    } else if (characteristic == btChrKvs) {
       if (failKvsCommands) {
         throw StateError('Mock KVS command failure');
       }
@@ -818,6 +854,16 @@ class MockBlePlatform extends UniversalBlePlatform {
                 chr != btChrDisSoftwareRev,
           ))
             BleCharacteristic(chr, [CharacteristicProperty.read], []),
+        ]),
+        BleService(btSvcTxPower, [
+          BleCharacteristic(btChrTxPowerLevel, [
+            CharacteristicProperty.read,
+          ], []),
+        ]),
+        BleService(btSvcTxPowerSet, [
+          BleCharacteristic(btChrTxPowerSet, [
+            CharacteristicProperty.write,
+          ], []),
         ]),
         BleService(otaServiceId, [
           BleCharacteristic(btChrOtaControl, [

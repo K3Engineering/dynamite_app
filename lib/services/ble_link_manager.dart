@@ -544,6 +544,30 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
     }
   }
 
+  /// Read the device's current TX power. Throws when no device is streaming or
+  /// the link is torn down while the read is in flight.
+  Future<int> readTxPowerDbm() async {
+    final link = _link;
+    if (link is! Ready) {
+      throw StateError('readTxPowerDbm with no device streaming');
+    }
+    final dbm = await link.transport.readTxPowerDbm();
+    if (!identical(_link, link)) {
+      throw StateError('TX power read finished on a torn-down link');
+    }
+    return dbm;
+  }
+
+  /// Set the device's TX power without pausing the feed. Throws when no
+  /// device is streaming or the device rejects the write.
+  Future<void> setTxPowerDbm(int dbm) async {
+    final link = _link;
+    if (link is! Ready) {
+      throw StateError('setTxPowerDbm with no device streaming');
+    }
+    await link.transport.setTxPowerDbm(dbm);
+  }
+
   /// Input is trimmed; empty (post-trim) CLEARS the name. Returns false when
   /// the device rejects the write, the transport fails, or the link drops.
   /// Throws on invalid input or no ready link.
@@ -716,7 +740,13 @@ class BleLinkManager extends ChangeNotifier implements FirmwareLink {
             // Web Bluetooth gates GATT access per service: anything touched
             // over GATT beyond the picker-filter service must be declared here.
             web: WebOptions(
-              optionalServices: [btServiceId, btSvcDeviceInfo, otaServiceId],
+              optionalServices: [
+                btServiceId,
+                btSvcDeviceInfo,
+                otaServiceId,
+                btSvcTxPower,
+                btSvcTxPowerSet,
+              ],
             ),
           ),
         );

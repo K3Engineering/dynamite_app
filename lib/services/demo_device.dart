@@ -104,6 +104,14 @@ class DemoDevice implements LinkTransport, LinkBackend {
   Future<int> readRssi() =>
       throw StateError('RSSI is not available on the demo device');
 
+  @override
+  Future<int> readTxPowerDbm() =>
+      throw StateError('TX power is not available on the demo device');
+
+  @override
+  Future<void> setTxPowerDbm(int dbm) =>
+      throw StateError('TX power is not available on the demo device');
+
   /// The demo has no GATT notification path; a routed frame here means the
   /// manager's routing itself is broken.
   @override

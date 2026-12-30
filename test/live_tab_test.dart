@@ -14,7 +14,9 @@ import 'package:dynamite_app/services/app_settings.dart';
 import 'package:dynamite_app/services/data_hub.dart';
 import 'package:dynamite_app/services/rig_state.dart';
 import 'package:dynamite_app/status_colors.dart';
+import 'package:dynamite_app/widgets/rssi_indicator.dart';
 import 'package:dynamite_app/widgets/tare_sheet.dart';
+import 'package:dynamite_app/widgets/tx_power_picker.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -207,6 +209,117 @@ void main() {
         isTrue,
       );
       semantics.dispose();
+    });
+  });
+
+  group('TX power control', () {
+    Future<void> pumpChip(
+      WidgetTester tester, {
+      required int? rssi,
+      required bool showRssi,
+      required VoidCallback onPressed,
+    }) => tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(
+          useMaterial3: true,
+          extensions: const [StatusColors.light],
+        ),
+        home: Scaffold(
+          body: TxPowerActionChip(
+            rssi: rssi,
+            showRssi: showRssi,
+            onPressed: onPressed,
+          ),
+        ),
+      ),
+    );
+
+    testWidgets('native chip stays actionable before RSSI arrives', (
+      tester,
+    ) async {
+      var taps = 0;
+      await pumpChip(
+        tester,
+        rssi: null,
+        showRssi: true,
+        onPressed: () => taps++,
+      );
+
+      expect(find.byType(RssiIndicator), findsNothing);
+      await tester.tap(find.byKey(const Key('tx-power-button')));
+      expect(taps, 1);
+    });
+
+    testWidgets('native chip carries RSSI; web chip omits it', (tester) async {
+      await pumpChip(tester, rssi: -48, showRssi: true, onPressed: () {});
+      expect(find.byType(RssiIndicator), findsOneWidget);
+
+      await pumpChip(tester, rssi: -48, showRssi: false, onPressed: () {});
+      expect(find.byType(RssiIndicator), findsNothing);
+    });
+
+    testWidgets('selector returns the chosen level', (tester) async {
+      int? selected;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () async {
+                  selected = await showDialog<int>(
+                    context: context,
+                    builder: (_) =>
+                        TxPowerPickerDialog(current: Future.value(-24)),
+                  );
+                },
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(find.byType(RadioListTile<int>), findsNWidgets(16));
+      final group = tester.widget<RadioGroup<int>>(
+        find.byType(RadioGroup<int>),
+      );
+      expect(group.groupValue, -24);
+
+      final option = find.byKey(const ValueKey('tx-power-option-20'));
+      await tester.ensureVisible(option);
+      await tester.tap(option);
+      await tester.pumpAndSettle();
+      expect(selected, 20);
+    });
+
+    testWidgets('dismissing selector returns no choice', (tester) async {
+      int? selected = -1;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () async {
+                  selected = await showDialog<int>(
+                    context: context,
+                    builder: (_) =>
+                        TxPowerPickerDialog(current: Future.value(0)),
+                  );
+                },
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      expect(selected, isNull);
     });
   });
 
