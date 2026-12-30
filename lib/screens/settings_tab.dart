@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/app_meta.dart';
+import '../models/derived_channel.dart';
 import '../services/app_settings.dart';
 import '../widgets/middle_click_autoscroll.dart';
 import '../widgets/section_header.dart';
@@ -57,6 +58,19 @@ class _SettingsTabState extends State<SettingsTab> {
               const SizedBox(height: 16),
 
               const SectionHeader('App settings'),
+              const SizedBox(height: 16),
+
+              Text('Channels', style: Theme.of(context).textTheme.titleSmall),
+              const SizedBox(height: 8),
+              SegmentedButton<ChannelFamily>(
+                segments: [
+                  for (final f in ChannelFamily.values)
+                    ButtonSegment(value: f, label: Text(f.label)),
+                ],
+                selected: {settings.channelFamily},
+                onSelectionChanged: (selection) =>
+                    settings.setChannelFamily(selection.first),
+              ),
               const SizedBox(height: 16),
 
               SwitchListTile(

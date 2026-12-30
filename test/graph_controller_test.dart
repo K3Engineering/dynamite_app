@@ -4,7 +4,9 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:dynamite_app/models/analysis_pane.dart';
 import 'package:dynamite_app/models/board_calibration.dart';
+import 'package:dynamite_app/models/derived_channel.dart';
 import 'package:dynamite_app/models/device_profile.dart';
 import 'package:dynamite_app/models/display_unit.dart';
 import 'package:dynamite_app/models/graph_data_source.dart';
@@ -398,7 +400,7 @@ void main() {
       Future<void> pumpGraph(
         GraphDataSource data, {
         bool isLiveSource = true,
-        bool showDerivative = false,
+        AnalysisPaneSelection analysis = const AnalysisPaneSelection(),
       }) => tester.pumpWidget(
         MaterialApp(
           home: GraphWorkspace(
@@ -407,7 +409,7 @@ void main() {
             unit: DisplayUnit.mVv,
             activeChannels: const [0, 1],
             onUnitChanged: (_) {},
-            showDerivative: showDerivative,
+            analysis: analysis,
           ),
         ),
       );
@@ -420,7 +422,13 @@ void main() {
         findsOneWidget,
       );
 
-      await pumpGraph(nominalHub(), isLiveSource: false, showDerivative: true);
+      await pumpGraph(
+        nominalHub(),
+        isLiveSource: false,
+        analysis: const AnalysisPaneSelection(
+          kind: AnalysisPaneKind.derivative,
+        ),
+      );
       expect(
         find.bySemanticsLabel(
           'Recorded force graph. Channels: CH 0, CH 1. Unit: mV/V. '
@@ -456,8 +464,9 @@ void main() {
               body: GraphViewControls(
                 data: hub,
                 ctrl: GraphController(),
-                showDerivative: false,
-                onToggleDerivative: () {},
+                selection: const AnalysisPaneSelection(),
+                onPaneChanged: (_) {},
+                mathProfile: MathProfile.none(),
                 unit: .mVv,
                 onUnitChanged: selected.add,
                 onConfigureLoadCells: () => configureCalled++,
@@ -512,8 +521,9 @@ void main() {
             body: GraphViewControls(
               data: DataHub(),
               ctrl: GraphController(),
-              showDerivative: false,
-              onToggleDerivative: () {},
+              selection: const AnalysisPaneSelection(),
+              onPaneChanged: (_) {},
+              mathProfile: MathProfile.none(),
               unit: .mVv,
               onUnitChanged: (_) {},
             ),
@@ -558,7 +568,9 @@ void main() {
             ctrl: GraphController(),
             unit: unit,
             activeChannels: channels,
-            showDerivative: true,
+            analysis: const AnalysisPaneSelection(
+              kind: AnalysisPaneKind.derivative,
+            ),
             onUnitChanged: selected.add,
             onConfigureLoadCells: () => configureCalled++,
           ),
@@ -608,8 +620,11 @@ void main() {
               body: GraphViewControls(
                 data: nominalHub(),
                 ctrl: GraphController(),
-                showDerivative: true,
-                onToggleDerivative: () {},
+                selection: const AnalysisPaneSelection(
+                  kind: AnalysisPaneKind.derivative,
+                ),
+                onPaneChanged: (_) {},
+                mathProfile: MathProfile.none(),
                 unit: .mVv,
                 onUnitChanged: (_) {},
               ),
@@ -738,7 +753,9 @@ void main() {
                 unit: .raw,
                 activeChannels: const [0],
                 onUnitChanged: (_) {},
-                showDerivative: true,
+                analysis: const AnalysisPaneSelection(
+                  kind: AnalysisPaneKind.derivative,
+                ),
               ),
             ),
           ),
@@ -920,7 +937,9 @@ void main() {
                 unit: .raw,
                 activeChannels: const [0],
                 onUnitChanged: (_) {},
-                showDerivative: true,
+                analysis: const AnalysisPaneSelection(
+                  kind: AnalysisPaneKind.derivative,
+                ),
               ),
             ),
           ),
@@ -1012,7 +1031,9 @@ void main() {
                 ctrl: ctrl,
                 unit: .raw,
                 activeChannels: const [0],
-                showDerivative: true,
+                analysis: const AnalysisPaneSelection(
+                  kind: AnalysisPaneKind.derivative,
+                ),
                 onUnitChanged: (_) {},
               ),
             ),

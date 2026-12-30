@@ -5,16 +5,26 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meta/meta.dart';
 import 'package:provider/provider.dart';
 
+import '../models/analysis_pane.dart';
 import '../models/app_meta.dart';
+import '../analysis/result_overlays.dart';
+import '../analysis/test_catalog.dart';
+import '../analysis/test_family.dart';
+import '../analysis/test_result.dart';
+import '../models/channel_limits.dart';
+import '../models/derived_channel.dart';
+import '../models/graph_overlays.dart';
 import '../models/session_catalog.dart';
 import '../models/display_unit.dart';
 import '../models/session_summary.dart';
+import '../services/app_settings.dart';
 import '../services/csv_export.dart';
 import '../services/export_delivery.dart';
 import '../services/session_data.dart';
 import '../services/session_store.dart';
 import '../utils/format.dart';
 import '../widgets/channel_stats_table.dart';
+import '../widgets/metrics_table.dart';
 import '../widgets/session_flows.dart';
 import '../widgets/empty_placeholder.dart';
 import '../widgets/graph_components.dart';
@@ -39,13 +49,21 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
 
   final GraphController _graphCtrl = GraphController(isLiveSource: false);
 
-  /// dF/dt pane visibility for the replay graph.
-  bool _showDerivative = false;
+  /// The analysis pane slot's selection (see [GraphWorkspace.analysis]).
+  final ValueNotifier<AnalysisPaneSelection> _analysisPane = ValueNotifier(
+    const AnalysisPaneSelection(),
+  );
 
   /// Viewing preference local to this open recording, initialized to the
   /// unit used when recording started. Unit changes never rewrite the
   /// recording or Live's app-wide default.
   late DisplayUnit _unit = widget.session.displayUnit;
+
+  /// Derived channels hidden in this screen's graph, by index within
+  /// [SessionData.derivedChannels]. Sessions persist only hardware-channel
+  /// visibility (recordings are raw-only), so derived visibility is
+  /// screen-local.
+  final Set<int> _hiddenDerived = {};
 
   late final SessionStore _store = context.read<SessionStore>();
   late final ValueListenable<SessionCatalogState> _catalog = _store.catalog;
@@ -55,6 +73,13 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
     super.initState();
     unawaited(_store.ensureCatalogLoaded().catchError((_) {}));
     unawaited(_loadData());
+  }
+
+  @override
+  void dispose() {
+    _analysisPane.dispose();
+    _graphCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _loadData() async {
@@ -68,13 +93,18 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
     }
   }
 
-  @override
-  void dispose() {
-    _graphCtrl.dispose();
-    super.dispose();
-  }
-
   void _setDisplayUnit(DisplayUnit unit) => setState(() => _unit = unit);
+
+  void _onAnalysisPaneChanged(SessionData data, AnalysisPaneSelection next) {
+    if (next.kind == AnalysisPaneKind.compare &&
+        _analysisPane.value.kind != AnalysisPaneKind.compare) {
+      _graphCtrl.goLive(
+        span: _graphCtrl.defaultLiveSpan(data.graphBounds),
+        bounds: data.graphBounds,
+      );
+    }
+    _analysisPane.value = next;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -155,70 +185,202 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
     },
   );
 
+  /// The per-test section for this session, if it has a test result: its
+  /// graph overlays plus the header/table block. The test definition comes
+  /// from the catalog (one source of truth for ids); unknown ids (written by
+  /// a newer build) get a count-only note rather than a crash.
+  ({GraphOverlays? overlays, Widget? section}) _testResultSection(
+    TestResult? result,
+    SessionData data,
+  ) {
+    final r = result;
+    if (r == null) return (overlays: null, section: null);
+
+    Widget section(String title, int repCount, Widget? table) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 4),
+          Text(
+            '$repCount valid rep${repCount == 1 ? '' : 's'} · body weight '
+            '${r.bodyWeightKgf.toStringAsFixed(1)} kgf',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          if (table != null) ...[const SizedBox(height: 8), table],
+        ],
+      ),
+    );
+
+    final def = findTestDef(r.testId);
+    if (def == null) {
+      return (
+        overlays: null,
+        section: section('Test: ${r.testId}', r.reps.length, null),
+      );
+    }
+
+    final List<EvaluatedRep> reps;
+    try {
+      reps = evaluateTestResult(r, data, def);
+    } on TestResultUnreadable catch (e) {
+      // Loud, not degraded: a table covering fewer reps than the header
+      // claims would hide the loss. The session's graphs and CSV export stay
+      // available.
+      return (
+        overlays: null,
+        section: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: EmptyPlaceholder(
+            icon: Icons.warning_amber_outlined,
+            title: 'Test analysis unavailable',
+            hint:
+                '${e.message} The recording itself is intact — export the '
+                'CSV to read the raw data.',
+            color: Theme.of(context).colorScheme.error,
+          ),
+        ),
+      );
+    }
+    if (reps.isEmpty) return (overlays: null, section: null);
+    return (
+      overlays: mergeOverlays([for (final rep in reps) rep.overlays]),
+      section: section(
+        'Test: ${def.name}',
+        reps.length,
+        MetricsTable(spec: opsFor(def.family).table(reps)),
+      ),
+    );
+  }
+
   Widget _buildContent(SessionSummary session, SessionData data) {
+    final settings = context.watch<AppSettings>();
     final visibleChannels = session.visibleChannels;
-    final channelLabels = session.channelLabels;
+    final hwCount = visibleChannels.length;
+    final channelLabels = [
+      ...session.channelLabels,
+      for (final d in data.derivedChannels) d.label,
+    ];
+    final activeChannels = [
+      ...visibleChannels,
+      for (int i = 0; i < data.derivedChannels.length; i++)
+        !_hiddenDerived.contains(i),
+    ];
     final unit = _unit;
+    final (overlays: testOverlays, section: testSection) = _testResultSection(
+      session.testResult,
+      data,
+    );
+
+    // The app-wide on-screen family (see [AppSettings.channelFamily]):
+    // [tableIds] for the header (inactive included, greyed), the filtered
+    // actives for the graphs.
+    final tableIds = [
+      for (int i = 0; i < channelLabels.length; i++)
+        if (settings.channelFamily.includes(i)) i,
+    ];
     final maxReadings = [
-      for (int ch = 0; ch < data.channels.length; ch++)
+      for (final ch in tableIds)
         switch (data.channelExtremes(ch)) {
-          final ext? =>
+          final ext? when ch < hwCount =>
             data
                 .converterFor(ch)
                 .maxReading(unit, minRaw: ext.$1, maxRaw: ext.$2),
+          final ext? => switch (data.seriesConverterFor(ch).netMap(unit)) {
+            final net? => (value: net(ext.$2), status: LimitStatus.ok),
+            null => null,
+          },
           null => null,
         },
     ];
+    // Math family selected but the session's own profile had no math
+    // channels — a dead end, explain rather than show an empty graph.
+    final showMathNote =
+        settings.channelFamily == ChannelFamily.math &&
+        data.derivedChannels.isEmpty;
 
     return SingleChildScrollView(
       child: Column(
         crossAxisAlignment: .stretch,
         children: [
           if (session.interrupted) const _InterruptedBanner(),
-          SizedBox(
-            height: 332,
-            child: Padding(
-              padding: const EdgeInsets.all(8.0),
-              child: GraphWorkspace(
-                data: data,
-                ctrl: _graphCtrl,
-                unit: unit,
-                activeChannels: [
-                  for (int i = 0; i < visibleChannels.length; i++)
-                    if (visibleChannels[i]) i,
+          ValueListenableBuilder<AnalysisPaneSelection>(
+            valueListenable: _analysisPane,
+            builder: (context, analysis, _) => SizedBox(
+              // The analysis pane shares space with the force graph; an
+              // active pane needs the taller block.
+              height: analysis.kind == null ? 332 : 520,
+              child: Column(
+                children: [
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.all(8.0),
+                      child: showMathNote
+                          ? const EmptyPlaceholder(
+                              icon: Icons.calculate_outlined,
+                              title: 'No math channels in this session',
+                              hint:
+                                  'Set up the rig\'s math channels in Settings '
+                                  'before recording to use the Math view',
+                            )
+                          : GraphWorkspace(
+                              data: data,
+                              ctrl: _graphCtrl,
+                              unit: unit,
+                              activeChannels: [
+                                for (final i in tableIds)
+                                  if (activeChannels[i]) i,
+                              ],
+                              analysis: analysis,
+                              onUnitChanged: _setDisplayUnit,
+                              overlays: testOverlays,
+                            ),
+                    ),
+                  ),
+                  GraphViewControls(
+                    selection: analysis,
+                    onPaneChanged: (s) => _onAnalysisPaneChanged(data, s),
+                    mathProfile: data.mathProfile,
+                    data: data,
+                    ctrl: _graphCtrl,
+                    unit: unit,
+                    onUnitChanged: _setDisplayUnit,
+                  ),
                 ],
-                showDerivative: _showDerivative,
-                onUnitChanged: _setDisplayUnit,
               ),
             ),
           ),
 
-          GraphViewControls(
-            showDerivative: _showDerivative,
-            onToggleDerivative: () =>
-                setState(() => _showDerivative = !_showDerivative),
-            data: data,
-            ctrl: _graphCtrl,
-            unit: unit,
-            onUnitChanged: _setDisplayUnit,
-          ),
-
-          // Channel header (same tappable table as the live view; toggles
-          // this session's per-session channel visibility).
+          // Channel header (same tappable table as the live view; hardware
+          // toggles persist per session, derived toggles are screen-local).
           ChannelStatsTable(
-            labels: channelLabels,
-            activeChannels: visibleChannels,
+            labels: [for (final i in tableIds) channelLabels[i]],
+            activeChannels: [for (final i in tableIds) activeChannels[i]],
             unassignedChannels: [
-              for (final calibration in data.calibrations)
+              for (final i in tableIds)
                 data.hasBoardNominals &&
+                    i < hwCount &&
                     unit.isForce &&
-                    calibration.loadCell == null,
+                    data.calibrations[i].loadCell == null,
             ],
-            onToggleChannel: (index) => unawaited(
-              _store
-                  .toggleVisibleChannel(session.id, index)
-                  .catchError(_showActionError),
-            ),
+            onToggleChannel: (pos) {
+              final index = tableIds[pos];
+              if (index < hwCount) {
+                unawaited(
+                  _store
+                      .toggleVisibleChannel(session.id, index)
+                      .catchError(_showActionError),
+                );
+              } else {
+                final i = index - hwCount;
+                setState(
+                  () => _hiddenDerived.contains(i)
+                      ? _hiddenDerived.remove(i)
+                      : _hiddenDerived.add(i),
+                );
+              }
+            },
             unit: unit,
             rows: [
               ChannelStatsRow(
@@ -231,16 +393,21 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
               ),
               // The amount the session's frozen tare zeroed out (gross at
               // the tare point; 0 for a channel recorded without a tare).
+              // A hardware-channel concept: derived channels show '—'.
               ChannelStatsRow(
                 label: 'Tare offset',
                 values: [
-                  for (int ch = 0; ch < data.channels.length; ch++)
-                    data.converterFor(ch).tareOffset(unit),
+                  for (final i in tableIds)
+                    i < hwCount ? data.converterFor(i).tareOffset(unit) : null,
                 ],
               ),
             ],
           ),
 
+          if (testSection case final section?) ...[
+            const Divider(height: 24),
+            section,
+          ],
           const Divider(height: 24),
 
           Padding(
