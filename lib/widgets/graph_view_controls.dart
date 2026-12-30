@@ -1,17 +1,21 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../models/analysis_pane.dart';
+import '../models/derived_channel.dart';
 import '../models/display_unit.dart';
 import '../models/graph_data_source.dart';
+import 'analysis_pane_bar.dart';
 import 'display_unit_picker.dart';
 import 'graph_components.dart';
 
-/// The chrome row below a [GraphWorkspace]: derivative and unit selectors on
-/// the left, the zoom-window controls at the right. Shared by live and replay.
+/// The analysis/unit selectors followed by [GraphZoomControls]. Shared by
+/// live and replay.
 class GraphViewControls extends StatelessWidget {
   const new({
     super.key,
-    required this.showDerivative,
-    required this.onToggleDerivative,
+    required this.selection,
+    required this.onPaneChanged,
+    required this.mathProfile,
     required this.data,
     required this.ctrl,
     required this.unit,
@@ -19,9 +23,12 @@ class GraphViewControls extends StatelessWidget {
     this.onConfigureLoadCells,
   });
 
-  /// Whether the derivative pane is shown.
-  final bool showDerivative;
-  final VoidCallback onToggleDerivative;
+  /// The analysis pane slot's selection, displayed by the pane bar.
+  final AnalysisPaneSelection selection;
+  final ValueChanged<AnalysisPaneSelection> onPaneChanged;
+
+  /// Forwarded to [AnalysisPaneBar]: gates which pane chips exist.
+  final MathProfile mathProfile;
 
   /// The plotted source and its viewport, driven by the zoom controls.
   final GraphDataSource data;
@@ -45,26 +52,13 @@ class GraphViewControls extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
     final left = Row(
       mainAxisSize: .min,
       children: [
-        Tooltip(
-          message:
-              '${showDerivative ? 'Hide' : 'Show'} dF/dt statistics and graph',
-          excludeFromSemantics: true,
-          child: FilterChip(
-            label: const Text('dF/dt'),
-            selected: showDerivative,
-            // A checkmark grows this tile by ~26dp on selection; the filled
-            // selection tint already carries the state.
-            showCheckmark: false,
-            onSelected: (_) => onToggleDerivative(),
-            visualDensity: .compact,
-            labelStyle: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: showDerivative ? cs.onSecondaryContainer : null,
-            ),
-          ),
+        AnalysisPaneBar(
+          selection: selection,
+          onChanged: onPaneChanged,
+          mathProfile: mathProfile,
         ),
         const SizedBox(width: 8),
         ActionChip(
