@@ -574,6 +574,9 @@ class _LiveStatsState extends State<LiveStats> {
     final rig = widget.rig;
     final unit = widget.unit;
     final (viewStart, viewEnd) = ctrl.resolve(hub.graphBounds).range;
+    final liveLimits = [
+      for (int i = 0; i < kAdcChannelCount; i++) hub.liveStatus(i),
+    ];
     final maxReadings = [
       for (int i = 0; i < kAdcChannelCount; i++)
         hub.maxReading(i, unit, start: viewStart, end: viewEnd),
@@ -593,6 +596,7 @@ class _LiveStatsState extends State<LiveStats> {
           onToggleChannel: (i) =>
               settings.setChannelActive(i, !settings.activeChannels[i]),
           unit: unit,
+          unassignedLimits: liveLimits,
           rows: [
             ChannelStatsRow(
               label: 'Live',
@@ -601,10 +605,17 @@ class _LiveStatsState extends State<LiveStats> {
               ],
               emphasized: true,
               stale: _stale,
+              limits: liveLimits,
             ),
             ChannelStatsRow(
               label: 'Max',
               values: [for (final reading in maxReadings) reading?.value],
+              // One railed sample keeps Max colored for its whole viewport
+              // lifetime, so Live needs neither a fade nor an unthrottled path.
+              // Its status belongs to the winning sample, not unrelated spikes.
+              limits: [
+                for (final reading in maxReadings) reading?.status ?? .ok,
+              ],
             ),
             if (settings.showDebugLiveValues) ...[
               ChannelStatsRow(
@@ -636,6 +647,7 @@ class _LiveStatsState extends State<LiveStats> {
                     hub.liveDerivative(i, unit),
                 ],
                 stale: _stale,
+                limits: liveLimits,
               ),
           ],
         ),

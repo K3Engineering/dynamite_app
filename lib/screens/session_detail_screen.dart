@@ -159,6 +159,16 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
     final visibleChannels = session.visibleChannels;
     final channelLabels = session.channelLabels;
     final unit = _unit;
+    final maxReadings = [
+      for (int ch = 0; ch < data.channels.length; ch++)
+        switch (data.channelExtremes(ch)) {
+          final ext? =>
+            data
+                .converterFor(ch)
+                .maxReading(unit, minRaw: ext.$1, maxRaw: ext.$2),
+          null => null,
+        },
+    ];
 
     return SingleChildScrollView(
       child: Column(
@@ -212,14 +222,11 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
             unit: unit,
             rows: [
               ChannelStatsRow(
-                label: 'Peak',
+                label: 'Max',
                 emphasized: true,
-                values: [
-                  for (int ch = 0; ch < data.channels.length; ch++)
-                    switch (data.channelExtremes(ch)?.$2) {
-                      final max? => data.converterFor(ch).net(unit, max),
-                      null => null,
-                    },
+                values: [for (final reading in maxReadings) reading?.value],
+                limits: [
+                  for (final reading in maxReadings) reading?.status ?? .ok,
                 ],
               ),
               // The amount the session's frozen tare zeroed out (gross at

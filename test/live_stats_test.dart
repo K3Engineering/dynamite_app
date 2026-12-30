@@ -71,6 +71,19 @@ void main() {
   Color? liveColor(WidgetTester tester, String value) =>
       liveText(tester, value).style?.color;
 
+  BoxDecoration decorationOf(WidgetTester tester, String value) =>
+      tester
+              .widget<DecoratedBox>(
+                find
+                    .ancestor(
+                      of: find.text(value).first,
+                      matching: find.byType(DecoratedBox),
+                    )
+                    .first,
+              )
+              .decoration
+          as BoxDecoration;
+
   testWidgets('stats content stays full-width until the centered width cap', (
     tester,
   ) async {
@@ -92,7 +105,7 @@ void main() {
     await fixture.unmount();
   });
 
-  testWidgets('Live is the 200 ms mean while Peak stays a window statistic', (
+  testWidgets('Live is the 200 ms mean while Max stays a window statistic', (
     tester,
   ) async {
     const elapsed = Duration.zero;
@@ -117,7 +130,7 @@ void main() {
     await fixture.unmount();
   });
 
-  testWidgets('short gap recovery never dims, and Peak remains live history', (
+  testWidgets('short gap recovery never dims, and Max remains live history', (
     tester,
   ) async {
     var elapsed = Duration.zero;
@@ -388,6 +401,72 @@ void main() {
       findsOneWidget,
       reason: 'An active channel stays visible even without load-cell specs',
     );
+  });
+
+  testWidgets('one rail sample colors its whole Live block and retained Max', (
+    tester,
+  ) async {
+    const elapsed = Duration.zero;
+    final fixture = await pumpStats(
+      tester,
+      now: () => elapsed,
+      showDerivative: true,
+    );
+    final hub = fixture.hub;
+    final scheme = AppTheme.light.colorScheme;
+    final liveMean = DisplayUnit.raw.formatValueOnly(
+      ChannelLimits.clipRawPos / 200,
+    );
+    final maxText = DisplayUnit.raw.formatValueOnly(
+      ChannelLimits.clipRawPos.toDouble(),
+    );
+
+    feed(hub, ChannelLimits.clipRawPos, 1);
+    feed(hub, 0, 199);
+    await tester.pump();
+    expect(decorationOf(tester, liveMean).color, scheme.error);
+    expect(decorationOf(tester, maxText).color, scheme.error);
+    expect(find.byIcon(Icons.warning_rounded), findsNothing);
+
+    // Pause-triggered redraws cannot erase the warning on the held data.
+    hub.pause();
+    await tester.pump();
+    expect(decorationOf(tester, liveMean).color, scheme.error);
+    await tester.pump(const Duration(seconds: 1));
+    expect(decorationOf(tester, liveMean).color, scheme.error);
+    hub.resume();
+
+    // The pause's one-sample marker invalidates one block; feed it to
+    // completion plus the first clean resumed one.
+    feed(hub, 0, 400);
+    await tester.pump();
+    final newest = hub.maxReading(
+      0,
+      DisplayUnit.raw,
+      start: 0,
+      end: hub.totalSamples,
+    );
+    // This fixture starts with a 200-sample live viewport, which by now has
+    // panned past the spike. Widen to follow everything for the Max check.
+    fixture.ctrl.goLive(
+      span: hub.totalSamples,
+      bounds: (
+        totalSamples: hub.totalSamples,
+        oldestSample: hub.oldestSample,
+        generation: hub.dataGeneration,
+      ),
+    );
+    await tester.pump();
+    expect(find.text(liveMean), findsNothing);
+    expect(decorationOf(tester, '+0').color, isNull);
+    expect(
+      decorationOf(tester, maxText).color,
+      scheme.error,
+      reason: 'Live clears with its new block; Max retains its clipped peak',
+    );
+    expect(newest!.status, LimitStatus.clipped);
+
+    await fixture.unmount();
   });
 
   testWidgets('a new stream drops the prior mean and cancels its deadline', (
