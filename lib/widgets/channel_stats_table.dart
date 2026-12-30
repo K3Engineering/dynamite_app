@@ -454,17 +454,14 @@ class _TableCellValue extends StatelessWidget {
     final status = isActive ? this.status : LimitStatus.ok;
     final color = switch (status) {
       LimitStatus.clipped => scheme.onError,
-      LimitStatus.overFullScale => statusColors.onWarningContainer,
+      LimitStatus.overFullScale => statusColors.onOverFullScaleContainer,
       _ =>
         !isActive
             ? staleColor.withValues(alpha: 0.4)
             : ((isStale || value == null) ? staleColor : null),
     };
     final background = status == LimitStatus.overFullScale
-        ? Color.alphaBlend(
-            statusColors.warningContainer.withValues(alpha: 0.25),
-            scheme.surface,
-          )
+        ? statusColors.overFullScaleContainer
         : status == LimitStatus.clipped
         ? scheme.error
         : null;
