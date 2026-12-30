@@ -561,7 +561,7 @@ class _LiveStatsState extends State<LiveStats> {
   }
 
   double? _liveValue(int channel) {
-    final mean = widget.hub.liveRawMeans?[channel];
+    final mean = widget.hub.liveBlocks?[channel].meanRaw;
     if (mean == null) return null;
     return widget.hub.converterFor(channel).net(widget.unit, mean);
   }
@@ -573,10 +573,11 @@ class _LiveStatsState extends State<LiveStats> {
     final settings = widget.settings;
     final rig = widget.rig;
     final unit = widget.unit;
-    final clipped = [
-      for (int i = 0; i < kAdcChannelCount; i++) hub.statsClipped(i),
-    ];
     final (viewStart, viewEnd) = ctrl.resolve(hub.graphBounds).range;
+    final maxReadings = [
+      for (int i = 0; i < kAdcChannelCount; i++)
+        hub.maxReading(i, unit, start: viewStart, end: viewEnd),
+    ];
 
     return Column(
       children: [
@@ -592,7 +593,6 @@ class _LiveStatsState extends State<LiveStats> {
           onToggleChannel: (i) =>
               settings.setChannelActive(i, !settings.activeChannels[i]),
           unit: unit,
-          clipped: clipped,
           rows: [
             ChannelStatsRow(
               label: 'Live',
@@ -603,11 +603,8 @@ class _LiveStatsState extends State<LiveStats> {
               stale: _stale,
             ),
             ChannelStatsRow(
-              label: 'Peak',
-              values: [
-                for (int i = 0; i < kAdcChannelCount; i++)
-                  hub.peakValue(i, unit, start: viewStart, end: viewEnd),
-              ],
+              label: 'Max',
+              values: [for (final reading in maxReadings) reading?.value],
             ),
             if (settings.showDebugLiveValues) ...[
               ChannelStatsRow(
@@ -636,7 +633,7 @@ class _LiveStatsState extends State<LiveStats> {
                 label: 'dF/dt (/s)',
                 values: [
                   for (int i = 0; i < kAdcChannelCount; i++)
-                    hub.currentDerivative(i, unit),
+                    hub.liveDerivative(i, unit),
                 ],
                 stale: _stale,
               ),
