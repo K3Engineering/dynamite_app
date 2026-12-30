@@ -21,6 +21,7 @@ import 'graph/axis_math.dart';
 import 'graph/block_reduction_cache.dart';
 import 'graph/envelope_renderer.dart';
 import 'graph/graph_controller.dart';
+import 'graph/histogram_renderer.dart';
 import 'graph/tile_cache.dart';
 import 'graph/surface_cache.dart';
 
@@ -1760,6 +1761,17 @@ const _derivativeGraphSeries = _GraphSeriesSpec(
   rawExtremes: _rawDiffExtremes,
 );
 
+/// Cache identity shared by the trace and histogram representations of [series].
+List<Object?> _seriesSuppressKey(
+  GraphDataSource data,
+  _GraphSeriesSpec series,
+  DisplayUnit unit,
+) => [
+  unit,
+  data.calibrationVersion,
+  series.includeTares ? data.tareVersion : 0,
+];
+
 /// Fold display extrema over every sample the block-aligned renderer can put
 /// into a bake. Both raw bounds are mapped because a negative display scale
 /// reverses their order. Null when no active channel covers a sample.
@@ -1855,11 +1867,7 @@ bool _paintEnvelopeDataLayer(
   }
   // Share the suppress-key list with the reduction cache's upkeep (the
   // identity model matches one-to-one, so both flip on the same change).
-  final suppressKey = <Object?>[
-    unit,
-    data.calibrationVersion,
-    series.includeTares ? data.tareVersion : 0,
-  ];
+  final suppressKey = _seriesSuppressKey(data, series, unit);
   final reductionCache = cache.reductions;
   reductionCache.prepare(
     generation: data.dataGeneration,
@@ -2377,6 +2385,45 @@ abstract class _TimeSeriesGraphPainter extends CustomPainter {
       data: _data,
       color: colorScheme.error,
     );
+
+    // -- Channel distributions (cached absolute sample blocks) --
+    const histogramBinCount = 32;
+    final binning = (
+      yMin: yRange.yMin,
+      yMax: yRange.yMax,
+      binCount: histogramBinCount,
+    );
+    cache.histograms.prepare(
+      generation: _data.dataGeneration,
+      suppressKey: _seriesSuppressKey(_data, series, _unit),
+      binning: binning,
+    );
+    final (retainedStart, retainedEnd) = _data.clampToRetained(
+      viewStart.ceil(),
+      viewEnd.ceil(),
+    );
+    final histogramStart = math.max(
+      retainedStart,
+      _data.oldestSample + series.firstSampleOffset,
+    );
+    if (histogramStart < retainedEnd) {
+      for (final bound in _channels) {
+        final histogram = cache.histograms.resolve(
+          channel: bound.channel,
+          start: histogramStart,
+          end: retainedEnd,
+          sampleAt: series.seriesFor(_data, bound).sampleAt,
+        );
+        drawChannelHistogram(
+          canvas,
+          color: getChannelColor(bound.channel),
+          graphSize: graphSz,
+          binning: binning,
+          histogram: histogram,
+          valueToY: valueToY,
+        );
+      }
+    }
 
     drawOverlay(canvas);
 
