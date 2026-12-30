@@ -13,6 +13,7 @@ import 'package:dynamite_app/services/app_settings.dart';
 import 'package:dynamite_app/services/data_hub.dart';
 import 'package:dynamite_app/services/rig_state.dart';
 import 'package:dynamite_app/widgets/graph/graph_controller.dart';
+import 'package:dynamite_app/widgets/wide_layout.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -61,6 +62,27 @@ void main() {
 
   Color? liveColor(WidgetTester tester, String value) =>
       liveText(tester, value).style?.color;
+
+  testWidgets('stats content stays full-width until the centered width cap', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1000, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final fixture = await pumpStats(tester, now: () => Duration.zero);
+    final content = find.descendant(
+      of: find.byType(LiveStats),
+      matching: find.byType(IntrinsicHeight),
+    );
+
+    expect(tester.getSize(content).width, kContentMaxWidth);
+    expect(tester.getRect(content).center.dx, 500);
+
+    await tester.binding.setSurfaceSize(const Size(360, 700));
+    await tester.pump();
+    expect(tester.getSize(content).width, 360);
+
+    await fixture.unmount();
+  });
 
   testWidgets('Live is the 200 ms mean while Peak stays a window statistic', (
     tester,

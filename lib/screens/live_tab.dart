@@ -28,6 +28,7 @@ import '../widgets/graph_components.dart';
 import '../widgets/graph_view_controls.dart';
 import '../widgets/rssi_indicator.dart';
 import '../widgets/snackbars.dart';
+import '../widgets/wide_layout.dart';
 import '../status_colors.dart';
 import '../utils/format.dart';
 import 'firmware_update_screen.dart';
@@ -192,36 +193,69 @@ class _LiveTabState extends State<LiveTab> {
             Expanded(
               child: ValueListenableBuilder<bool>(
                 valueListenable: _showDerivative,
-                builder: (context, showDerivative, _) => Column(
-                  children: [
-                    LiveStats(
-                      settings: settings,
-                      rig: rig,
+                builder: (context, showDerivative, _) {
+                  final stats = LiveStats(
+                    settings: settings,
+                    rig: rig,
+                    hub: hub,
+                    ctrl: _graphCtrl,
+                    unit: unit,
+                    showDerivative: showDerivative,
+                  );
+                  final actions = ActionButtons(
+                    isRecording: recording.sessionInProgress,
+                    sessionStartTime: recording.sessionStartTime,
+                    isPaused: paused,
+                    onToggleRecord: _onToggleRecord,
+                    onTogglePause: _onTogglePause,
+                    onTare: _onTare,
+                    onTareSettings: () => showTareSheet(
+                      context,
                       hub: hub,
-                      ctrl: _graphCtrl,
+                      rig: rig,
+                      settings: settings,
                       unit: unit,
-                      showDerivative: showDerivative,
                     ),
-                    Expanded(
-                      child: _buildGraphArea(
-                        hub,
-                        unit,
-                        settings.activeChannelIndices,
-                        showDerivative,
+                  );
+                  return Column(
+                    children: [
+                      Expanded(
+                        child: _buildGraphArea(
+                          hub,
+                          unit,
+                          settings.activeChannelIndices,
+                          showDerivative,
+                        ),
                       ),
-                    ),
-                    GraphViewControls(
-                      showDerivative: showDerivative,
-                      onToggleDerivative: () =>
-                          _showDerivative.value = !showDerivative,
-                      data: hub,
-                      ctrl: _graphCtrl,
-                      unit: unit,
-                      onUnitChanged: settings.setDisplayUnit,
-                      onConfigureLoadCells: widget.onGoToLoadCells,
-                    ),
-                  ],
-                ),
+                      GraphViewControls(
+                        showDerivative: showDerivative,
+                        onToggleDerivative: () =>
+                            _showDerivative.value = !showDerivative,
+                        data: hub,
+                        ctrl: _graphCtrl,
+                        unit: unit,
+                        onUnitChanged: settings.setDisplayUnit,
+                        onConfigureLoadCells: widget.onGoToLoadCells,
+                      ),
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          if (constraints.maxWidth >= kWideLayoutWidth) {
+                            return Row(
+                              children: [
+                                Expanded(child: stats),
+                                SizedBox(width: 400, child: actions),
+                              ],
+                            );
+                          }
+                          return Column(
+                            mainAxisSize: .min,
+                            children: [stats, actions],
+                          );
+                        },
+                      ),
+                    ],
+                  );
+                },
               ),
             )
           else
@@ -230,22 +264,6 @@ class _LiveTabState extends State<LiveTab> {
                 linkState: linkState,
                 deviceName: deviceName,
                 onConnect: widget.onGoToDevices,
-              ),
-            ),
-          if (streaming)
-            ActionButtons(
-              isRecording: recording.sessionInProgress,
-              sessionStartTime: recording.sessionStartTime,
-              isPaused: paused,
-              onToggleRecord: _onToggleRecord,
-              onTogglePause: _onTogglePause,
-              onTare: _onTare,
-              onTareSettings: () => showTareSheet(
-                context,
-                hub: hub,
-                rig: rig,
-                settings: settings,
-                unit: unit,
               ),
             ),
         ],
@@ -614,8 +632,7 @@ class _LiveStatsState extends State<LiveStats> {
             ],
             if (widget.showDerivative)
               ChannelStatsRow(
-                // Values already use widget.unit/second; the heading here is
-                // the suffix offset from the table-wide "In <unit>" label.
+                // Values already use widget.unit/second.
                 label: 'dF/dt (/s)',
                 values: [
                   for (int i = 0; i < kAdcChannelCount; i++)
