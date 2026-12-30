@@ -2,6 +2,7 @@ import 'package:meta/meta.dart';
 
 import 'board_calibration.dart';
 import 'channel_calibration.dart';
+import 'channel_limits.dart';
 import 'display_unit.dart';
 
 /// One channel's conversion between raw ADC counts and display values: its
@@ -135,6 +136,37 @@ class const ChannelConverter(
 
   /// One-shot [netMap] call.
   double? net(DisplayUnit unit, double raw) => netMap(unit)?.call(raw);
+
+  /// The display maximum of a raw (min, max) range, and the winning sample's
+  /// own [LimitStatus].
+  ///
+  /// "Max" reads the sample that produces the LARGEST converted value, not
+  /// blindly `maxRaw`: [netMap] flips direction on an inverted cell, where the
+  /// display maximum comes from the minimum raw sample. Comparing converted
+  /// endpoints picks the right side with no polarity branches and no way to
+  /// drift out of sync with the unit conversion.
+  ///
+  /// Status belongs to the extremum itself, not to anything in the window: a
+  /// negative-rail excursion can't fake a lower positive peak (max of a set
+  /// that contains no railed sample is exact), so a clean max after such a
+  /// spike correctly stays uncolored.
+  ({double value, LimitStatus status})? maxReading(
+    DisplayUnit unit, {
+    required num minRaw,
+    required num maxRaw,
+  }) {
+    final conv = netMap(unit);
+    if (conv == null) return null;
+    final lo = conv(minRaw.toDouble());
+    final hi = conv(maxRaw.toDouble());
+    if (hi >= lo) {
+      return (
+        value: hi,
+        status: ChannelLimits.classifyRaw(maxRaw, calibration),
+      );
+    }
+    return (value: lo, status: ChannelLimits.classifyRaw(minRaw, calibration));
+  }
 
   /// One-shot [grossMap] call.
   double? gross(DisplayUnit unit, double raw) => grossMap(unit)?.call(raw);

@@ -75,26 +75,36 @@ class DataHub extends ChangeNotifier
   bool _statsDirty = false;
 
   void _notifyStats() {
-    _statsClipMask = _pendingClipMask;
-    _pendingClipMask = 0;
     _statsChanges.notifyListeners();
   }
 
   /// Samples in the non-overlapping, absolute-sample-grid Live averaging block.
   int get liveMeanBlockSamples => sampleRateHz ~/ 5;
 
-  final Float64List _blockSum = Float64List(kAdcChannelCount);
+  /// Index before which samples belong to the block's first half. The
+  /// half-block derivative uses a mean of each half; for ODD block lengths the
+  /// halves are unequal, but their centers are still exactly N/2 samples
+  /// apart, which is the only property the rate scale needs.
+  int get liveBlockFirstHalfSamples => liveMeanBlockSamples ~/ 2;
+
+  final Float64List _blockFirstSum = Float64List(kAdcChannelCount);
+  final Float64List _blockSecondSum = Float64List(kAdcChannelCount);
+  final Int32List _blockMin = Int32List(kAdcChannelCount);
+  final Int32List _blockMax = Int32List(kAdcChannelCount);
   bool _blockHasGap = false;
-  List<double>? _liveRawMeans;
+  List<ChannelLiveBlock>? _liveBlocks;
   Duration? _liveFreshAt;
 
-  /// Raw means of the latest completed gap-free block. Conversion happens at
-  /// read time so a held mean uses current calibration and tare values.
-  List<double>? get liveRawMeans => _liveRawMeans;
+  /// Snapshot of the latest completed gap-free block. Conversion and the
+  /// rail/cell-capacity status happen at read time, so a held block still
+  /// tracks current calibration and tare. Pause/resume/tare deliberately do
+  /// NOT touch it: those transitions redraw the table, and wiping the block
+  /// there would strip the warning from the very reading that prompted it.
+  List<ChannelLiveBlock>? get liveBlocks => _liveBlocks;
 
   /// Age of the freshness-establishing valid block on the constructor's
   /// monotonic clock. Null before the first valid block and after pause/clear;
-  /// a held mean remains displayable while its freshness is invalid.
+  /// a held block remains displayable while its freshness is invalid.
   Duration? get liveStatsAge {
     final freshAt = _liveFreshAt;
     return freshAt == null ? null : _now() - freshAt;
@@ -109,11 +119,6 @@ class DataHub extends ChangeNotifier
 
   /// Latest raw value per channel.
   final Int32List _currentRaw = Int32List(kAdcChannelCount);
-
-  /// ADC rails on real samples since the last stats publication, and those
-  /// reported by that publication. Held gap samples never set either mask.
-  int _pendingClipMask = 0;
-  int _statsClipMask = 0;
 
   /// Per-channel raw storage, ring-addressed; read through [rawAt].
   final List<Int32List> _rawData = List.generate(
@@ -260,7 +265,7 @@ class DataHub extends ChangeNotifier
     packetAnchor = null;
     _statsDirty = false;
     _blockHasGap = false;
-    _liveRawMeans = null;
+    _liveBlocks = null;
     _liveFreshAt = null;
     _deviceClock.clear();
     gaps.clear();
@@ -268,8 +273,6 @@ class DataHub extends ChangeNotifier
       _currentRaw[i] = 0;
       _ingest[i].reset();
     }
-    _pendingClipMask = 0;
-    _statsClipMask = 0;
     _emit(const HubCleared());
     _notifyStats();
     notifyListeners();
@@ -385,18 +388,27 @@ class DataHub extends ChangeNotifier
       'frame has ${values.length} values, expected $kAdcChannelCount',
     );
     final blockOffset = totalSamples % liveMeanBlockSamples;
+    final firstHalf = liveBlockFirstHalfSamples;
     for (int i = 0; i < kAdcChannelCount; ++i) {
       final int val = values[i];
       _currentRaw[i] = val;
-      if (ChannelLimits.isClipped(val)) {
-        _pendingClipMask |= 1 << i;
-      }
       _addData(val, i);
       if (!_blockHasGap) {
         if (blockOffset == 0) {
-          _blockSum[i] = val.toDouble();
+          // 1-sample blocks have no first half, so bank the first sample in
+          // whichever sum the completion step actually divides.
+          _blockFirstSum[i] = firstHalf > 0 ? val.toDouble() : 0.0;
+          _blockSecondSum[i] = firstHalf > 0 ? 0.0 : val.toDouble();
+          _blockMin[i] = val;
+          _blockMax[i] = val;
         } else {
-          _blockSum[i] += val;
+          if (blockOffset < firstHalf) {
+            _blockFirstSum[i] += val;
+          } else {
+            _blockSecondSum[i] += val;
+          }
+          if (val < _blockMin[i]) _blockMin[i] = val;
+          if (val > _blockMax[i]) _blockMax[i] = val;
         }
       }
     }
@@ -409,8 +421,20 @@ class DataHub extends ChangeNotifier
   void _completeLiveMeanBlock() {
     if (!_blockHasGap) {
       final count = liveMeanBlockSamples;
-      _liveRawMeans = [
-        for (int ch = 0; ch < kAdcChannelCount; ch++) _blockSum[ch] / count,
+      final firstCount = liveBlockFirstHalfSamples;
+      // 5-9 Hz makes a 1-sample block: no first half, no meaningful rate.
+      final hasHalves = firstCount > 0;
+      _liveBlocks = [
+        for (int ch = 0; ch < kAdcChannelCount; ch++)
+          ChannelLiveBlock(
+            meanRaw: (_blockFirstSum[ch] + _blockSecondSum[ch]) / count,
+            firstHalfMeanRaw: hasHalves
+                ? _blockFirstSum[ch] / firstCount
+                : null,
+            secondHalfMeanRaw: _blockSecondSum[ch] / (count - firstCount),
+            minRaw: _blockMin[ch],
+            maxRaw: _blockMax[ch],
+          ),
       ];
       _liveFreshAt = _now();
     }
@@ -656,11 +680,18 @@ class DataHub extends ChangeNotifier
     return ext == null ? null : (ext.$1.toDouble(), ext.$2.toDouble());
   }
 
-  /// Whether any real sample since the previous stats publication reached an
-  /// ADC rail on [adcChannel].
-  bool statsClipped(int adcChannel) {
+  /// Whether the held Live block contains [adcChannel] samples warranting a
+  /// highlight, i.e. the displayed 200 ms mean (and its half-block rate) are
+  /// over capacity or clipped. Absent block => nothing to warn about.
+  LimitStatus liveStatus(int adcChannel) {
     _checkChannel(adcChannel);
-    return (_statsClipMask & (1 << adcChannel)) != 0;
+    final block = _liveBlocks;
+    if (block == null) return LimitStatus.ok;
+    return ChannelLimits.classifyRange(
+      block[adcChannel].minRaw,
+      block[adcChannel].maxRaw,
+      calibrationFor(adcChannel),
+    );
   }
 
   /// The tare amount being zeroed out, in [unit]. Null when unavailable.
@@ -669,47 +700,55 @@ class DataHub extends ChangeNotifier
     return converterFor(adcChannel).tareOffset(unit);
   }
 
-  /// Peak of [adcChannel] in [unit] over [start, end), clamped to retention and
-  /// bucket-accelerated. Null when the unit is unavailable or the window holds
-  /// no sample.
-  double? peakValue(
+  /// Maximum of [adcChannel] in [unit] over [start, end), clamped to retention
+  /// and bucket-accelerated, plus the winning extremum's [LimitStatus]. Null
+  /// when the unit is unavailable or the window holds no sample.
+  ///
+  /// TODO: an optional Min row in settings would give compression/bipolar work
+  /// the symmetric statistic (minReading is the exact mirror of maxReading).
+  ({double value, LimitStatus status})? maxReading(
     int adcChannel,
     DisplayUnit unit, {
     required int start,
     required int end,
   }) {
     _checkChannel(adcChannel);
-    // Resolve availability first: the LiveStats row asks for units the
-    // channel can't convert (a force unit with no cell), and a window fold
+    // Resolve availability before the fold: the LiveStats row asks for units
+    // the channel can't convert (a force unit with no cell), and a window fold
     // per such channel per packet is pure waste.
-    final conv = converterFor(adcChannel).netMap(unit);
-    if (conv == null) return null;
+    final conv = converterFor(adcChannel);
+    if (conv.netMap(unit) == null) return null;
     final ext = windowedRawExtremes(adcChannel, start, end);
-    return ext == null ? null : conv(ext.$2);
+    return ext == null
+        ? null
+        : conv.maxReading(unit, minRaw: ext.$1, maxRaw: ext.$2);
   }
 
-  /// Instantaneous derivative (first difference) of [adcChannel] in unit/s;
-  /// null when the unit is unavailable. A trailing gap holds the difference
-  /// immediately before it, so the pause marker does not replace it with zero.
-  double? currentDerivative(int adcChannel, DisplayUnit unit) {
+  /// Loading rate of the latest 200 ms Live block in unit/s: the difference
+  /// between the block's FIRST-half mean and SECOND-half mean, divided by the
+  /// time between those means (N/2 samples = 100 ms at any rate).
+  ///
+  /// The single-sample difference this replaces aliased ADC noise at 5 Hz
+  /// (~1400x sigma at 1 kHz) and used 2 of the block's 200 samples, so its
+  /// clipping status couldn't share Live's. Averaging the whole block in two
+  /// halves reuses every sample and agrees with Live by construction: it
+  /// publishes on the same block, holds the same way through a pause, and
+  /// goes stale together. A telescoping endpoint slope (y[last]-y[first])
+  /// would be equivalent to averaging two-sample derivatives but uses only 2
+  /// samples -- half-block means are ~5x quieter for the same 100 ms lag.
+  ///
+  /// Null before the first gap-free block, at 5-9 Hz (a 1-sample block has no
+  /// halves), or when [unit] is unavailable; the row then renders as '—'.
+  double? liveDerivative(int adcChannel, DisplayUnit unit) {
     _checkChannel(adcChannel);
+    final block = _liveBlocks?[adcChannel];
+    if (block == null || block.firstHalfMeanRaw == null) return null;
     final conv = converterFor(adcChannel).netMap(unit);
     if (conv == null) return null;
-    if (totalSamples < 2) return 0;
-
-    var j = totalSamples - 1;
-    if (gaps.contains(j)) {
-      j = gaps.rangesIn(j, totalSamples).single.$1 - 1;
-    }
-    // A held value on either side would fabricate a flat or spiking
-    // derivative; report 0 when no retained real difference precedes the gap.
-    if (j <= oldestSample || !diffDefinedAt(j)) return 0;
-
-    // Difference the converter output (not the raw diff): exact under the
-    // piecewise map, and tare cancels. Scaled to units/second.
-    return (conv(rawAt(adcChannel, j).toDouble()) -
-            conv(rawAt(adcChannel, j - 1).toDouble())) *
-        sampleRateHz;
+    // Convert the halves before subtracting so any tare cancels exactly;
+    // half-block mean spacing is N/2 samples regardless of odd/even N.
+    return (conv(block.secondHalfMeanRaw) - conv(block.firstHalfMeanRaw!)) *
+        (2.0 * sampleRateHz / liveMeanBlockSamples);
   }
 
   void _addData(int val, int idx) {
@@ -725,4 +764,35 @@ class DataHub extends ChangeNotifier
     _statsChanges.dispose();
     super.dispose();
   }
+}
+
+/// One channel's 200 ms Live block, published only when completed gap-free.
+/// Raw (not converted) so calibration/tare changes apply at read time. Holds
+/// everything the stats table's "Right now" rows share: the block mean, the
+/// two half means behind its loading rate, and the raw extrema that decide
+/// whether ANY sample backing those readings clipped or exceeded cell
+/// capacity -- not merely whether their averages did.
+@immutable
+class ChannelLiveBlock {
+  const new({
+    required this.meanRaw,
+    required this.firstHalfMeanRaw,
+    required this.secondHalfMeanRaw,
+    required this.minRaw,
+    required this.maxRaw,
+  });
+
+  /// Mean raw counts of the whole block.
+  final double meanRaw;
+
+  /// Mean raw counts of the block's first half; null when the sample rate is
+  /// so low the block has one sample (no meaningful split exists).
+  final double? firstHalfMeanRaw;
+
+  /// Mean raw counts of the block's second half. Always present.
+  final double secondHalfMeanRaw;
+
+  /// Smallest and largest raw sample in the block.
+  final int minRaw;
+  final int maxRaw;
 }

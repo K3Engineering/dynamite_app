@@ -91,7 +91,7 @@ final class _ConvertedChannel {
     required this.netMap,
     required this.meanFromMvV,
     required this.diffMap,
-    required this.sensitivityCountsPerMvV,
+    required this.rawFromMvV,
     required this.loadCell,
   });
 
@@ -115,8 +115,7 @@ final class _ConvertedChannel {
       netMap: net,
       meanFromMvV: converter.netMeanMvVMap(unit),
       diffMap: diff,
-      sensitivityCountsPerMvV:
-          converter.calibration.board?.sensitivityCountsPerMvV,
+      rawFromMvV: converter.calibration.board?.rawFromMvV,
       loadCell: converter.calibration.loadCell,
     );
   }
@@ -134,10 +133,10 @@ final class _ConvertedChannel {
   /// Raw diff -> display diff, terminal-slope based ([ChannelConverter.diffMap]).
   final double Function(double rawDiff) diffMap;
 
-  /// Board sensitivity, used to size the force graph gutter's capacity zone.
-  /// Null only for raw on a nominal-less board (raw bypasses the board map and
-  /// still converts).
-  final double? sensitivityCountsPerMvV;
+  /// Gross mV/V -> raw inverse board map, used to place the cell's physical
+  /// capacity limits before converting into the tared display scale. Null for
+  /// raw on a nominal-less board (raw bypasses the board map and converts).
+  final double Function(double mvV)? rawFromMvV;
 
   /// Null when no cell is assigned.
   final LoadCellProfile? loadCell;
@@ -2430,9 +2429,9 @@ class _ForceGraphPainter extends _TimeSeriesGraphPainter {
 
   /// Limit bars in the right gutter: one column per channel, a rail zone from
   /// the ADC rail to the plot edge and (with a load cell) a capacity zone from
-  /// 100% capacity to the rail. Projected through the unit converter net of
-  /// tare (see [ChannelConverter.diffMap]); clamping to the plot rect
-  /// collapses off-view and empty zones.
+  /// the cell's GROSS rated full scale to the rail. The plot remains net of
+  /// tare, so a gross capacity point is mapped through the board inverse then
+  /// the tared display map; a zero-height rect collapses off-view zones.
   @override
   void drawGutterChrome(
     Canvas canvas,
@@ -2445,11 +2444,15 @@ class _ForceGraphPainter extends _TimeSeriesGraphPainter {
 
     for (final bound in _channels) {
       final cell = bound.loadCell;
-      final span = bound.sensitivityCountsPerMvV;
-      // Net display value at 100% cell capacity; null without a cell or the
-      // board sensitivity to size it.
-      final cellNet = cell != null && span != null
-          ? bound.diffMap(cell.sensitivityMvV * span)
+      final rawFromMvV = bound.rawFromMvV;
+      // A tared trace is shifted relative to the cell's gross fixed limits.
+      // Map both physical endpoints onto the displayed net scale so the
+      // gutter and the value-cell over-FS warning agree around the tare.
+      final topCapacity = cell != null && rawFromMvV != null
+          ? bound.netMap(rawFromMvV(cell.sensitivityMvV))
+          : null;
+      final botCapacity = cell != null && rawFromMvV != null
+          ? bound.netMap(rawFromMvV(-cell.sensitivityMvV))
           : null;
       final left = graphSz.width + colW * bound.channel;
 
@@ -2467,10 +2470,9 @@ class _ForceGraphPainter extends _TimeSeriesGraphPainter {
         railPaint,
       );
 
-      if (cellNet == null) continue;
-      // Capacity zones fill the gap between each rail bar and 100% capacity.
-      final cellTop = valueToY(cellNet).clamp(0.0, graphSz.height);
-      final cellBot = valueToY(-cellNet).clamp(0.0, graphSz.height);
+      if (topCapacity == null || botCapacity == null) continue;
+      final cellTop = valueToY(topCapacity).clamp(0.0, graphSz.height);
+      final cellBot = valueToY(botCapacity).clamp(0.0, graphSz.height);
       canvas.drawRect(
         Rect.fromLTRB(left, railTop, left + colW, cellTop),
         cellPaint,

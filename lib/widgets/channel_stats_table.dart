@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../models/channel_limits.dart';
 import '../models/display_unit.dart';
 import '../models/load_cell.dart';
+import '../status_colors.dart';
 import 'channel_palette.dart';
 import 'wide_layout.dart';
 
@@ -12,6 +14,7 @@ class ChannelStatsRow {
     required this.values,
     this.emphasized = false,
     this.stale = false,
+    this.limits,
   });
 
   /// Row label shown in the leading column.
@@ -26,6 +29,15 @@ class ChannelStatsRow {
 
   /// Dim the values (a stale reading).
   final bool stale;
+
+  /// One value status per channel. Null carries no status (for example a
+  /// seconds-long noise window, not a popped instantaneous reading).
+  ///
+  /// [LimitStatus] is evaluated against the actual samples behind EACH row:
+  /// Live and loading-rate rows share their block limits; Max owns the status
+  /// of its extremum. A zero-sized window can therefore override their styles
+  /// per row without any table knowledge of which label means what.
+  final List<LimitStatus>? limits;
 }
 
 /// Per-channel header and stats. Tapping any channel cell toggles its owner-
@@ -39,16 +51,16 @@ class ChannelStatsTable extends StatelessWidget {
     required this.onToggleChannel,
     required this.unit,
     required this.rows,
-    this.clipped,
+    this.unassignedLimits,
   }) : assert(
          _oneValuePerChannel(
            labels,
            activeChannels,
            unassignedChannels,
            rows,
-           clipped,
+           unassignedLimits,
          ),
-         'labels, channel flags, rows and clipped must agree in length',
+         'labels, channel flags and row limits must agree in length',
        );
 
   static bool _oneValuePerChannel(
@@ -56,12 +68,16 @@ class ChannelStatsTable extends StatelessWidget {
     List<bool> activeChannels,
     List<bool> unassignedChannels,
     List<ChannelStatsRow> rows,
-    List<bool>? clipped,
+    List<LimitStatus>? unassignedLimits,
   ) =>
       activeChannels.length == labels.length &&
       unassignedChannels.length == labels.length &&
-      rows.every((r) => r.values.length == labels.length) &&
-      (clipped == null || clipped.length == labels.length);
+      rows.every(
+        (r) =>
+            r.values.length == labels.length &&
+            (r.limits == null || r.limits!.length == labels.length),
+      ) &&
+      (unassignedLimits == null || unassignedLimits.length == labels.length);
 
   final List<String> labels;
 
@@ -82,8 +98,12 @@ class ChannelStatsTable extends StatelessWidget {
   /// Stat rows below the channel header.
   final List<ChannelStatsRow> rows;
 
-  /// Per-channel ADC-rail flag; null = no status display.
-  final List<bool>? clipped;
+  /// Status of the Live band for active-but-unassigned channels. That row is
+  /// occupied by [_UnassignedChannelPanel] instead of ordinary cells, so its
+  /// rail status travels separately. Capacity status cannot exist there:
+  /// without cell specifications there is no rated full scale. Null enables
+  /// no panel highlighting (recorded sessions).
+  final List<LimitStatus>? unassignedLimits;
 
   // The icon/text row is 16, followed by 4 padding, a 3-high bar and 8 padding.
   // The label gutter reserves this height so its first stat aligns with Live.
@@ -138,31 +158,17 @@ class ChannelStatsTable extends StatelessWidget {
                         ),
                       ),
                       Flexible(
-                        child: Stack(
-                          children: [
-                            Positioned.fill(
-                              child: Text(
-                                labels[i],
-                                textAlign: .right,
-                                style: Theme.of(context).textTheme.labelSmall
-                                    ?.copyWith(
-                                      color: active
-                                          ? getChannelColor(i)
-                                          : staleColor.withValues(alpha: 0.5),
-                                    ),
-                                maxLines: 1,
-                                overflow: .ellipsis,
+                        child: Text(
+                          labels[i],
+                          textAlign: .right,
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                color: active
+                                    ? getChannelColor(i)
+                                    : staleColor.withValues(alpha: 0.5),
                               ),
-                            ),
-                            if (active)
-                              Positioned(
-                                right: 0,
-                                child: _ClipStatusIcon(
-                                  clipped: clipped?[i] ?? false,
-                                  channel: i,
-                                ),
-                              ),
-                          ],
+                          maxLines: 1,
+                          overflow: .ellipsis,
                         ),
                       ),
                     ],
@@ -231,9 +237,16 @@ class ChannelStatsTable extends StatelessWidget {
                             channel: i,
                             active: true,
                             onTap: () => onToggleChannel(i),
-                            child: const Padding(
-                              padding: EdgeInsets.symmetric(horizontal: 2),
-                              child: _UnassignedChannelPanel(),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 2,
+                              ),
+                              child: _UnassignedChannelPanel(
+                                clipped:
+                                    unassignedLimits?[i] == LimitStatus.clipped,
+                                channel: i,
+                                clipHeight: emphasizedRowHeight,
+                              ),
                             ),
                           ),
                         )
@@ -245,6 +258,7 @@ class ChannelStatsTable extends StatelessWidget {
                             unit: unit,
                             isActive: activeChannels[i],
                             isStale: row.stale,
+                            status: row.limits?[i],
                             textStyle: row.emphasized
                                 ? emphasizedStyle
                                 : monoStyle,
@@ -317,94 +331,60 @@ class _DashedBarPainter extends CustomPainter {
 /// (capacity / sensitivity) rather than claiming nothing is wired in — the
 /// device cannot detect whether a cell is plugged in.
 class _UnassignedChannelPanel extends StatelessWidget {
-  const new();
+  const new({
+    required this.clipped,
+    required this.channel,
+    required this.clipHeight,
+  });
 
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Text(
-        // Two lines: the longest word fits a narrow phone column, and the
-        // extra height fits inside even a two-row session stats table.
-        'No cell\nspecs',
-        textAlign: .center,
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-          height: 1.2,
-          color: Theme.of(context).colorScheme.outline,
-        ),
-      ),
-    );
-  }
-}
-
-/// ADC-rail warning icon: snaps on at the first clipped sample and fades out
-/// once clear, so a hovering rail reads as steady. The subtree unmounts when
-/// faded (an opacity-zero tooltip trigger would still answer pointer hits).
-class _ClipStatusIcon extends StatefulWidget {
-  const new({required this.clipped, required this.channel});
-
-  /// Instantaneous rail flag.
   final bool clipped;
   final int channel;
 
-  static const Duration _fadeOut = Duration(milliseconds: 800);
-
-  @override
-  State<_ClipStatusIcon> createState() => _ClipStatusIconState();
-}
-
-class _ClipStatusIconState extends State<_ClipStatusIcon> {
-  /// Whether the icon is fully faded and unmounted. A never-clipped channel
-  /// mounts nothing, and the initial zero-opacity build never animates, so
-  /// [AnimatedOpacity.onEnd] alone can't be relied on.
-  bool _gone = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _gone = !widget.clipped;
-  }
-
-  @override
-  void didUpdateWidget(_ClipStatusIcon oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    // The zero-duration fade-in makes the reappearance instant in this
-    // build; no setState needed since a build follows didUpdateWidget.
-    if (widget.clipped) _gone = false;
-  }
-
-  void _onFadeEnd() {
-    if (!widget.clipped) setState(() => _gone = true);
-  }
+  /// Height of the normal Live value cell; keeps the rail band aligned.
+  final double clipHeight;
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.clipped && _gone) return const SizedBox.shrink();
-    return AnimatedOpacity(
-      opacity: widget.clipped ? 1.0 : 0.0,
-      duration: widget.clipped ? Duration.zero : _ClipStatusIcon._fadeOut,
-      onEnd: _onFadeEnd,
-      child: ColoredBox(
-        key: ValueKey('channel-clip-badge-${widget.channel}'),
-        // The warning overlays the label's trailing glyphs; hide those rather
-        // than reserving label width and moving the name when clipping starts.
-        color: Theme.of(context).colorScheme.surface,
-        child: SizedBox(
-          width: 20,
-          height: 16,
-          child: Tooltip(
-            message:
-                '${rigSlotTitle(widget.channel)} is at the ADC rail. The reading is clipping.',
-            child: Icon(
-              Icons.warning_rounded,
-              size: 14,
-              color: Theme.of(context).colorScheme.error,
+    return Stack(
+      children: [
+        if (clipped)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: clipHeight,
+            child: Tooltip(
+              message: _clipMessage(channel),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.error,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+            ),
+          ),
+        Center(
+          child: Text(
+            // Two lines: the longest word fits a narrow phone column, and the
+            // extra height fits inside even a two-row session stats table.
+            'No cell\nspecs',
+            textAlign: .center,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              height: 1.2,
+              color: Theme.of(context).colorScheme.outline,
             ),
           ),
         ),
-      ),
+      ],
     );
   }
 }
+
+String _clipMessage(int channel) =>
+    '${rigSlotTitle(channel)} hit the ADC rail. This reading is clipped.';
+
+String _capacityMessage(int channel) =>
+    '${rigSlotTitle(channel)} exceeded the cell\'s rated capacity (FS).';
 
 /// Tap-target wrapper for a channel cell: pointer cursor, opaque hit testing,
 /// the toggle callback, and screen-reader semantics.
@@ -443,6 +423,7 @@ class _TableCellValue extends StatelessWidget {
     required this.unit,
     required this.isActive,
     required this.isStale,
+    required this.status,
     required this.textStyle,
     required this.onTap,
   });
@@ -454,25 +435,46 @@ class _TableCellValue extends StatelessWidget {
   final DisplayUnit unit;
   final bool isActive;
   final bool isStale;
+
+  /// Status of the samples that produced THIS cell, never a channel-wide flag.
+  final LimitStatus? status;
   final TextStyle? textStyle;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final staleColor = Theme.of(context).colorScheme.outline;
+    final scheme = Theme.of(context).colorScheme;
+    final statusColors = Theme.of(context).extension<StatusColors>()!;
+    final staleColor = scheme.outline;
     final value = this.value;
+    // Hidden channels retain no warning: hiding an unused input is how the
+    // user silences an open channel that floats to a rail. Stale but VISIBLE
+    // readings keep their warning -- hiding it would break the promise that
+    // an uncolored number can be trusted.
+    final status = isActive ? this.status : LimitStatus.ok;
+    final color = switch (status) {
+      LimitStatus.clipped => scheme.onError,
+      LimitStatus.overFullScale => statusColors.onOverFullScaleContainer,
+      _ =>
+        !isActive
+            ? staleColor.withValues(alpha: 0.4)
+            : ((isStale || value == null) ? staleColor : null),
+    };
+    final background = status == LimitStatus.overFullScale
+        ? statusColors.overFullScaleContainer
+        : status == LimitStatus.clipped
+        ? scheme.error
+        : null;
 
     final String displayText = !isActive
         ? '--'
         : (value == null ? '—' : unit.formatValueOnly(value));
-    final color = !isActive
-        ? staleColor.withValues(alpha: 0.4)
-        : ((isStale || value == null) ? staleColor : null);
 
-    return _TappableChannelCell(
-      channel: channel,
-      active: isActive,
-      onTap: onTap,
+    final cell = DecoratedBox(
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(4),
+      ),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 1, horizontal: 1),
         child: Text(
@@ -483,6 +485,17 @@ class _TableCellValue extends StatelessWidget {
           overflow: .visible,
         ),
       ),
+    );
+
+    return _TappableChannelCell(
+      channel: channel,
+      active: isActive,
+      onTap: onTap,
+      child: status == LimitStatus.clipped
+          ? Tooltip(message: _clipMessage(channel), child: cell)
+          : status == LimitStatus.overFullScale
+          ? Tooltip(message: _capacityMessage(channel), child: cell)
+          : cell,
     );
   }
 }

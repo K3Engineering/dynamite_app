@@ -16,6 +16,8 @@ class StatusColors extends ThemeExtension<StatusColors> {
     required this.onConnectedWarning,
     required this.warningContainer,
     required this.onWarningContainer,
+    required this.overFullScaleContainer,
+    required this.onOverFullScaleContainer,
   });
 
   /// Prominent device-state surfaces: the connected row/banner and the
@@ -43,6 +45,12 @@ class StatusColors extends ThemeExtension<StatusColors> {
   final Color warningContainer;
   final Color onWarningContainer;
 
+  /// Capacity-warning cell colors. Unlike [warningContainer], these describe
+  /// the exact cell surface, so their content color always matches what is
+  /// painted rather than a source color later blended with the background.
+  final Color overFullScaleContainer;
+  final Color onOverFullScaleContainer;
+
   static const StatusColors light = StatusColors(
     stateContainer: Color(0xFF455A64),
     onStateContainer: Colors.white,
@@ -52,6 +60,8 @@ class StatusColors extends ThemeExtension<StatusColors> {
     onConnectedWarning: Color(0xFFFF8A80), // redAccent 100
     warningContainer: Color(0xFFFFB300), // amber 600
     onWarningContainer: Colors.black,
+    overFullScaleContainer: Color(0xFFFFCA28),
+    onOverFullScaleContainer: Colors.black,
   );
 
   static const StatusColors dark = StatusColors(
@@ -65,6 +75,8 @@ class StatusColors extends ThemeExtension<StatusColors> {
     onConnectedWarning: Color(0xFFEF5350), // red 400
     warningContainer: Color(0xFFFFCA28), // amber 400
     onWarningContainer: Colors.black,
+    overFullScaleContainer: Color(0xFFFFCA28), // amber 400
+    onOverFullScaleContainer: Colors.black,
   );
 
   @useResult
@@ -78,6 +90,8 @@ class StatusColors extends ThemeExtension<StatusColors> {
     Color? onConnectedWarning,
     Color? warningContainer,
     Color? onWarningContainer,
+    Color? overFullScaleContainer,
+    Color? onOverFullScaleContainer,
   }) => StatusColors(
     stateContainer: stateContainer ?? this.stateContainer,
     onStateContainer: onStateContainer ?? this.onStateContainer,
@@ -87,6 +101,10 @@ class StatusColors extends ThemeExtension<StatusColors> {
     onConnectedWarning: onConnectedWarning ?? this.onConnectedWarning,
     warningContainer: warningContainer ?? this.warningContainer,
     onWarningContainer: onWarningContainer ?? this.onWarningContainer,
+    overFullScaleContainer:
+        overFullScaleContainer ?? this.overFullScaleContainer,
+    onOverFullScaleContainer:
+        onOverFullScaleContainer ?? this.onOverFullScaleContainer,
   );
 
   @override
@@ -115,6 +133,16 @@ class StatusColors extends ThemeExtension<StatusColors> {
       onWarningContainer: Color.lerp(
         onWarningContainer,
         other.onWarningContainer,
+        t,
+      )!,
+      overFullScaleContainer: Color.lerp(
+        overFullScaleContainer,
+        other.overFullScaleContainer,
+        t,
+      )!,
+      onOverFullScaleContainer: Color.lerp(
+        onOverFullScaleContainer,
+        other.onOverFullScaleContainer,
         t,
       )!,
     );
