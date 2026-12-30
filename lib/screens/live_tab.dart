@@ -803,7 +803,9 @@ class ActionButtons extends StatelessWidget {
                 sizingCaptions: const ['Monitoring', 'Paused'],
                 onPressed: isRecording ? null : onTogglePause,
                 outlined: !isPaused,
-                backgroundColor: isPaused ? status.warningContainer : null,
+                backgroundColor: isPaused
+                    ? status.warningContainer
+                    : cs.surface,
                 foregroundColor: isPaused ? status.onWarningContainer : null,
               ),
               const SizedBox(width: 24),
@@ -831,6 +833,7 @@ class ActionButtons extends StatelessWidget {
                 child: OutlinedButton(
                   onPressed: isRecording || isPaused ? null : onTare,
                   style: OutlinedButton.styleFrom(
+                    backgroundColor: cs.surface,
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     shape: _splitLeft,
                   ),
@@ -851,7 +854,10 @@ class ActionButtons extends StatelessWidget {
                 excludeFromSemantics: true,
                 child: OutlinedButton(
                   onPressed: isRecording || isPaused ? null : onTareSettings,
-                  style: OutlinedButton.styleFrom(shape: _splitRight),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: cs.surface,
+                    shape: _splitRight,
+                  ),
                   child: const Icon(Icons.tune, semanticLabel: 'Tare options'),
                 ),
               ),
@@ -866,9 +872,9 @@ class ActionButtons extends StatelessWidget {
 /// One toggle-style mode control of the action row: the icon grants the
 /// action, the caption names the current state. Mode controls (record,
 /// monitor pause) use this; momentary actions (TARE) stay plain buttons.
-/// Loud states (recording in flight, monitoring paused) paint filled with
-/// [backgroundColor]; the mutual exclusion guarantees a loud control is
-/// never the disabled one, so styled buttons need no disabled tokens.
+/// Loud states (recording in flight, monitoring paused) override the default
+/// fill with [backgroundColor]; the mutual exclusion guarantees a loud control
+/// is never the disabled one, so styled buttons need no disabled tokens.
 class _ModeControl extends StatelessWidget {
   const new({
     required this.tooltip,
@@ -905,22 +911,24 @@ class _ModeControl extends StatelessWidget {
       color: Theme.of(context).colorScheme.onSurfaceVariant,
       fontFeatures: const [FontFeature.tabularFigures()],
     );
+    final style = backgroundColor == null
+        ? null
+        : IconButton.styleFrom(
+            backgroundColor: backgroundColor,
+            foregroundColor: foregroundColor,
+          );
     final button = outlined
         ? IconButton.outlined(
             onPressed: onPressed,
             tooltip: tooltip,
             icon: icon,
+            style: style,
           )
         : IconButton.filled(
             onPressed: onPressed,
             tooltip: tooltip,
             icon: icon,
-            style: backgroundColor == null
-                ? null
-                : IconButton.styleFrom(
-                    backgroundColor: backgroundColor,
-                    foregroundColor: foregroundColor,
-                  ),
+            style: style,
           );
     return Column(
       mainAxisSize: .min,
