@@ -196,8 +196,8 @@ jobs:
       - name: Upload ${{ matrix.platform }} artifact
         uses: actions/upload-artifact@v7
         with:
-          name: release-${{ matrix.platform }}
           path: ${{ steps.package.outputs.asset }}
+          archive: false
       # Unsigned F-Droid Android packages are CI artifacts, not release downloads.
       - name: Publish ${{ matrix.platform }} to GitHub Release
         if: >-
@@ -238,8 +238,8 @@ jobs:
         run: (cd build/web && zip -qr "$OLDPWD/release-web.zip" .)
       - uses: actions/upload-artifact@v7
         with:
-          name: release-web
           path: release-web.zip
+          archive: false
       - name: Publish web to GitHub Release
         if: github.event_name == 'release' && needs.version.outputs.publish == 'true'
         env:
