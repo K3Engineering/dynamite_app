@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -26,8 +27,8 @@ import '../widgets/session_flows.dart';
 import '../widgets/empty_placeholder.dart';
 import '../widgets/graph_components.dart';
 import '../widgets/graph_view_controls.dart';
-import '../widgets/rssi_indicator.dart';
 import '../widgets/snackbars.dart';
+import '../widgets/tx_power_picker.dart';
 import '../widgets/wide_layout.dart';
 import '../status_colors.dart';
 import '../utils/format.dart';
@@ -419,7 +420,7 @@ class LiveStatusBar extends StatelessWidget {
                 ],
               ),
             ),
-            const _ConnectedRssiIndicator(),
+            const _TxPowerControl(),
             Text(
               noData ? 'no data' : '$sampleRateHz Hz',
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
@@ -441,29 +442,25 @@ class LiveStatusBar extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// _ConnectedRssiIndicator
+// _TxPowerControl
 // ---------------------------------------------------------------------------
 
-/// The connected device's live signal strength; a narrow select so RSSI polls
-/// rebuild only this indicator.
-class _ConnectedRssiIndicator extends StatelessWidget {
+/// TX-power action for the connected device; a narrow select so RSSI polls
+/// rebuild only this control. The demo has no radio to configure.
+class _TxPowerControl extends StatelessWidget {
   const new();
 
   @override
   Widget build(BuildContext context) {
+    final simulated = context.select<BleLinkManager, bool>(
+      (l) => l.linkIsSimulated,
+    );
+    if (simulated) return const SizedBox.shrink();
     final rssi = context.select<BleLinkManager, int?>((l) => l.connectedRssi);
-    if (rssi == null) return const SizedBox.shrink();
-    final color = Theme.of(context).extension<StatusColors>()!.onStateContainer;
-    return Padding(
-      padding: const EdgeInsets.only(right: 8),
-      child: DefaultTextStyle(
-        // Match the sample-rate label; the ambient default style's color is
-        // wrong on this tinted stateContainer surface.
-        style:
-            Theme.of(context).textTheme.labelSmall?.copyWith(color: color) ??
-            TextStyle(color: color),
-        child: RssiIndicator(rssi: rssi, color: color, size: 14),
-      ),
+    return TxPowerActionChip(
+      rssi: rssi,
+      showRssi: !kIsWeb,
+      onPressed: () => showTxPowerPicker(context),
     );
   }
 }

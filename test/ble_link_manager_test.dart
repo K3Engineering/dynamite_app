@@ -21,11 +21,38 @@ import 'package:dynamite_app/services/link_backend.dart';
 import 'package:dynamite_app/services/ota_client.dart';
 import 'package:dynamite_app/services/rig_state.dart';
 import 'package:dynamite_app/services/stream_reset_coordinator.dart';
+import 'package:dynamite_app/services/tx_power_protocol.dart';
 
 import 'helpers/flash_docs.dart';
 import 'helpers/mockble.dart';
 
 void main() {
+  group('TX power protocol', () {
+    test('supported levels round-trip through one signed byte', () {
+      for (final dbm in txPowerLevelsDbm) {
+        final bytes = encodeTxPowerDbm(dbm);
+        expect(bytes, hasLength(1));
+        expect(decodeTxPowerDbm(bytes), dbm);
+      }
+      expect(encodeTxPowerDbm(-24), [0xE8]);
+    });
+
+    test('rejects unsupported values and malformed bytes', () {
+      for (final dbm in [-25, -23, 19, 21]) {
+        expect(() => encodeTxPowerDbm(dbm), throwsArgumentError);
+      }
+      expect(() => decodeTxPowerDbm(Uint8List(0)), throwsFormatException);
+      expect(
+        () => decodeTxPowerDbm(Uint8List.fromList([0, 0])),
+        throwsFormatException,
+      );
+      expect(
+        () => decodeTxPowerDbm(Uint8List.fromList([0xFF])),
+        throwsFormatException,
+      );
+    });
+  });
+
   /// Tests for the [BleLinkManager] state machine against [MockBlePlatform],
   /// driven deterministically with [fakeAsync]; no real time passes.
   ///
@@ -209,6 +236,121 @@ void main() {
         expect(link.negotiatedMtu, 517);
 
         teardownLink(async, link);
+      });
+    });
+
+    test('TX power read/write round-trips without pausing the feed', () {
+      fakeAsync((async) {
+        final mock = MockBlePlatform.instance..txPowerDbm = -24;
+        final (link, _) = wire();
+
+        unawaited(link.connectToDevice(deviceId));
+        async.elapse(const Duration(seconds: 4));
+        expect(link.isStreaming, isTrue);
+
+        int? read;
+        Object? error;
+        unawaited(() async {
+          try {
+            read = await link.readTxPowerDbm();
+            await link.setTxPowerDbm(20);
+            read = await link.readTxPowerDbm();
+          } catch (e) {
+            error = e;
+          }
+        }());
+        async.flushMicrotasks();
+
+        expect(error, isNull);
+        expect(read, 20);
+        expect(mock.txPowerWriteLog, [20]);
+        expect(mock.txPowerWritePropertyLog, [BleOutputProperty.withResponse]);
+        expect(mock.feedUnsubscribeCalls, 0);
+        expect(
+          mock.activeSubscriptions,
+          contains((btServiceId, btChrAdcFeedId)),
+        );
+
+        teardownLink(async, link);
+      });
+    });
+
+    test('TX power validates before touching the platform', () {
+      fakeAsync((async) {
+        final mock = MockBlePlatform.instance;
+        final (link, _) = wire();
+
+        unawaited(link.connectToDevice(deviceId));
+        async.elapse(const Duration(seconds: 4));
+
+        final errors = <Object>[];
+        unawaited(link.setTxPowerDbm(-23).catchError(errors.add));
+        async.flushMicrotasks();
+
+        expect(errors, [isA<ArgumentError>()]);
+        expect(mock.txPowerWriteLog, isEmpty);
+
+        teardownLink(async, link);
+      });
+    });
+
+    test(
+      'TX power rejects malformed device responses and propagates failures',
+      () {
+        fakeAsync((async) {
+          final mock = MockBlePlatform.instance;
+          final (link, _) = wire();
+
+          unawaited(link.connectToDevice(deviceId));
+          async.elapse(const Duration(seconds: 4));
+
+          final errors = <Object>[];
+          mock.txPowerReadBytes = Uint8List.fromList([255]);
+          unawaited(
+            link.readTxPowerDbm().then<void>((_) {}, onError: errors.add),
+          );
+          async.flushMicrotasks();
+          expect(errors, [isA<FormatException>()]);
+
+          mock.txPowerReadBytes = null;
+          final readError = StateError('read failed');
+          mock.txPowerReadError = readError;
+          unawaited(
+            link.readTxPowerDbm().then<void>((_) {}, onError: errors.add),
+          );
+          async.flushMicrotasks();
+          expect(errors.last, same(readError));
+
+          mock.txPowerReadError = null;
+          final writeError = StateError('write failed');
+          mock.txPowerWriteError = writeError;
+          unawaited(
+            link.setTxPowerDbm(0).then<void>((_) {}, onError: errors.add),
+          );
+          async.flushMicrotasks();
+          expect(errors.last, same(writeError));
+
+          teardownLink(async, link);
+        });
+      },
+    );
+
+    test('TX power requires a streaming link', () {
+      fakeAsync((async) {
+        final (link, _) = wire();
+        settleStartup(async);
+
+        final errors = <Object>[];
+        unawaited(
+          link.readTxPowerDbm().then<void>((_) {}, onError: errors.add),
+        );
+        unawaited(
+          link.setTxPowerDbm(0).then<void>((_) {}, onError: errors.add),
+        );
+        async.flushMicrotasks();
+        expect(errors, hasLength(2));
+        expect(errors, everyElement(isA<StateError>()));
+        expect(MockBlePlatform.instance.txPowerWriteLog, isEmpty);
       });
     });
 
@@ -1227,6 +1369,28 @@ void main() {
 
         unawaited(toggleScan(link)); // stop scanning
         async.elapse(const Duration(milliseconds: 100));
+      });
+    });
+
+    test('web picker requests the TX-power services', () {
+      fakeAsync((async) {
+        final (link, _) = wire(isWeb: true);
+        settleStartup(async);
+        unawaited(toggleScan(link));
+        async.elapse(const Duration(seconds: 4));
+
+        expect(link.isStreaming, isTrue);
+        expect(
+          MockBlePlatform.instance.lastPickerOptionalServices,
+          containsAll([
+            btServiceId,
+            btSvcDeviceInfo,
+            otaServiceId,
+            btSvcTxPower,
+            btSvcTxPowerSet,
+          ]),
+        );
+        teardownLink(async, link);
       });
     });
 

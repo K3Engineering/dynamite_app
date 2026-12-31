@@ -6,6 +6,13 @@ const btChrKvs = "10adce11-68a6-450b-9810-ca11b39fd283";
 // took at boot — the per-channel PGA gains come from its GAIN register.
 const btChrAdcConfig = "adcc0f19-2575-4502-9a48-0e99974eb34f";
 
+// TX power: the SIG characteristic reads the current level; the custom
+// characteristic writes it. Both carry one signed dBm byte.
+const btSvcTxPower = "00001804-0000-1000-8000-00805f9b34fb";
+const btChrTxPowerLevel = "00002a07-0000-1000-8000-00805f9b34fb";
+const btSvcTxPowerSet = "74788a4c-72aa-4180-a478-59e969b959c9";
+const btChrTxPowerSet = "7478c418-35d3-4c3d-99d9-2de090159664";
+
 // OTA firmware update (see ble_ota.cpp): Control carries the session
 // handshake opcodes (write + single-byte status notifies), Data carries raw
 // image bytes (write only).

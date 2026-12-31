@@ -12,6 +12,7 @@ import 'gatt_link_backend.dart';
 import 'kvs_client.dart';
 import 'link_backend.dart';
 import 'ota_client.dart';
+import 'tx_power_protocol.dart';
 
 /// The platform-facing half of one link: everything [BleLinkManager] drives
 /// during connect, post-connect setup, and teardown — one shape for a real BLE
@@ -70,6 +71,13 @@ abstract interface class LinkTransport {
 
   /// Read the live RSSI. Only called when ![isSimulated].
   Future<int> readRssi();
+
+  /// Read the device's current transmit power in dBm.
+  Future<int> readTxPowerDbm();
+
+  /// Set the device's transmit power. Throws on a level the firmware won't
+  /// accept.
+  Future<void> setTxPowerDbm(int dbm);
 
   /// Route one OTA control notification to the live flash session's client.
   /// Frames only arrive during [runOta]; anything else drops like any
@@ -334,6 +342,19 @@ class BleLinkTransport implements LinkTransport {
 
   @override
   Future<int> readRssi() => UniversalBle.readRssi(deviceId);
+
+  @override
+  Future<int> readTxPowerDbm() async => decodeTxPowerDbm(
+    await UniversalBle.read(deviceId, btSvcTxPower, btChrTxPowerLevel),
+  );
+
+  @override
+  Future<void> setTxPowerDbm(int dbm) => UniversalBle.write(
+    deviceId,
+    btSvcTxPowerSet,
+    btChrTxPowerSet,
+    encodeTxPowerDbm(dbm),
+  );
 
   @override
   void handleOtaFrame(Uint8List data) => _otaClient?.handleNotification(data);
