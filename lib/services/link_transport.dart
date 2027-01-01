@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show min;
 
 import 'package:flutter/foundation.dart';
 import 'package:universal_ble/universal_ble.dart';
@@ -349,10 +350,13 @@ class BleLinkTransport implements LinkTransport {
           await _subscribe(otaServiceId, btChrOtaControl);
           if (_disposed) throw StateError('OTA on a disposed link transport');
 
-          // chunkSize 495 is optimal for large MTU/DLE (two DLE payloads: 495 + ATT(3) + L2CAP(4) = 2 * 251).
-          // It's also close to optimal for smaller packets, as long as we use write with response.
+          // Web doesn't report MTU. Use two DLE payloads for fast modern web;
+          // low-MTU web will get chunked up and is the untested, known slower tradeoff.
+          // Native still respects its negotiated MTU.
+          // TODO investigate mod64 to align with firmware flash writes
+          final chunkSize = isWeb ? 495 : min(_mtu! - 3, 495);
           final client = OtaClient(
-            chunkSize: 495,
+            chunkSize: chunkSize,
             writeControl: (bytes) => UniversalBle.write(
               deviceId,
               otaServiceId,
