@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/device_profile.dart';
 import '../models/display_unit.dart';
+import '../models/stats_table_options.dart';
 
 /// Application-wide settings, persisted via SharedPreferences.
 ///
@@ -26,12 +27,21 @@ class AppSettings extends ChangeNotifier {
     _wakelockEnabled = _prefs.getBool(_keyWakelock) ?? false;
 
     _showDebugLiveValues = _prefs.getBool(_keyDebugLiveValues) ?? false;
+
+    _statsTableLayout = StatsTableLayout.fromName(
+      _prefs.getString(_keyStatsTableLayout),
+    );
+    _statsSurfaceStyle = StatsSurfaceStyle.fromName(
+      _prefs.getString(_keyStatsSurfaceStyle),
+    );
   }
 
   static const String _keyUnit = 'display_unit';
   static const String _keyActiveChannels = 'active_channels';
   static const String _keyWakelock = 'wakelock_enabled';
   static const String _keyDebugLiveValues = 'debug_live_values';
+  static const String _keyStatsTableLayout = 'stats_table_layout';
+  static const String _keyStatsSurfaceStyle = 'stats_surface_style';
 
   final SharedPreferences _prefs;
 
@@ -61,6 +71,12 @@ class AppSettings extends ChangeNotifier {
   bool _showDebugLiveValues = false;
   bool get showDebugLiveValues => _showDebugLiveValues;
 
+  StatsTableLayout _statsTableLayout = StatsTableLayout.channelsAsColumns;
+  StatsTableLayout get statsTableLayout => _statsTableLayout;
+
+  StatsSurfaceStyle _statsSurfaceStyle = StatsSurfaceStyle.neutral;
+  StatsSurfaceStyle get statsSurfaceStyle => _statsSurfaceStyle;
+
   Future<void> setDisplayUnit(DisplayUnit unit) async {
     _displayUnit = unit;
     notifyListeners();
@@ -86,5 +102,17 @@ class AppSettings extends ChangeNotifier {
     _showDebugLiveValues = enabled;
     notifyListeners();
     await _prefs.setBool(_keyDebugLiveValues, enabled);
+  }
+
+  Future<void> setStatsTableLayout(StatsTableLayout value) async {
+    _statsTableLayout = value;
+    notifyListeners();
+    await _prefs.setString(_keyStatsTableLayout, value.storageName);
+  }
+
+  Future<void> setStatsSurfaceStyle(StatsSurfaceStyle value) async {
+    _statsSurfaceStyle = value;
+    notifyListeners();
+    await _prefs.setString(_keyStatsSurfaceStyle, value.storageName);
   }
 }

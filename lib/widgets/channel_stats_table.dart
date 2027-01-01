@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/channel_limits.dart';
 import '../models/display_unit.dart';
 import '../models/load_cell.dart';
+import '../models/stats_table_options.dart';
 import '../status_colors.dart';
 import 'channel_palette.dart';
 import 'wide_layout.dart';
@@ -17,7 +18,7 @@ class ChannelStatsRow {
     this.limits,
   });
 
-  /// Row label shown in the leading column.
+  /// Row label shown in the leading column (or heading in the row layout).
   final String label;
 
   /// One value per channel, in [ChannelStatsTable.unit] units; null means the
@@ -51,6 +52,8 @@ class ChannelStatsTable extends StatelessWidget {
     required this.onToggleChannel,
     required this.unit,
     required this.rows,
+    required this.layout,
+    required this.surfaceStyle,
     this.unassignedLimits,
   }) : assert(
          _oneValuePerChannel(
@@ -95,15 +98,19 @@ class ChannelStatsTable extends StatelessWidget {
   /// Unit the row [ChannelStatsRow.values] are expressed in.
   final DisplayUnit unit;
 
-  /// Stat rows below the channel header.
+  /// Stat rows below the channel header (or beside each channel in the row
+  /// layout).
   final List<ChannelStatsRow> rows;
 
   /// Status of the Live band for active-but-unassigned channels. That row is
-  /// occupied by [_UnassignedChannelPanel] instead of ordinary cells, so its
+  /// occupied by unassigned-channel text instead of ordinary cells, so its
   /// rail status travels separately. Capacity status cannot exist there:
   /// without cell specifications there is no rated full scale. Null enables
   /// no panel highlighting (recorded sessions).
   final List<LimitStatus>? unassignedLimits;
+
+  final StatsTableLayout layout;
+  final StatsSurfaceStyle surfaceStyle;
 
   // The icon/text row is 16, followed by 4 padding, a 3-high bar and 8 padding.
   // The label gutter reserves this height so its first stat aligns with Live.
@@ -119,6 +126,58 @@ class ChannelStatsTable extends StatelessWidget {
     final height = painter.height + 2;
     painter.dispose();
     return height;
+  }
+
+  Color _channelBarColor(BuildContext context, int channel) =>
+      activeChannels[channel]
+      ? getChannelColor(channel)
+      : Theme.of(context).colorScheme.outline.withValues(alpha: 0.3);
+
+  Color _channelPanelColor(BuildContext context, int channel) {
+    final surface = Theme.of(context).colorScheme.surface;
+    final tinted =
+        activeChannels[channel] &&
+        (surfaceStyle == StatsSurfaceStyle.tinted ||
+            surfaceStyle == StatsSurfaceStyle.tintedOutline);
+    if (!tinted) return surface;
+    return Color.alphaBlend(
+      getChannelColor(channel).withValues(alpha: 0.08),
+      surface,
+    );
+  }
+
+  BoxDecoration _channelPanelDecoration(
+    BuildContext context,
+    int channel, {
+    bool withSideStripe = false,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final active = activeChannels[channel];
+    final channelColor = getChannelColor(channel);
+    final outlined =
+        surfaceStyle == StatsSurfaceStyle.outlined ||
+        surfaceStyle == StatsSurfaceStyle.tintedOutline;
+    final outlineColor = active
+        ? channelColor.withValues(alpha: 0.45)
+        : scheme.outlineVariant;
+    final edge = outlined ? BorderSide(color: outlineColor) : BorderSide.none;
+    return BoxDecoration(
+      color: _channelPanelColor(context, channel),
+      border: Border(
+        left: withSideStripe
+            ? BorderSide(
+                color: outlined
+                    ? outlineColor
+                    : _channelBarColor(context, channel),
+                width: 3,
+              )
+            : edge,
+        top: edge,
+        right: edge,
+        bottom: edge,
+      ),
+      borderRadius: BorderRadius.circular(5),
+    );
   }
 
   Widget _channelHeader(BuildContext context, int i) {
@@ -186,47 +245,69 @@ class ChannelStatsTable extends StatelessWidget {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final channelCount = labels.length;
-    final headerStyle = Theme.of(context).textTheme.labelSmall
-        ?.copyWith(fontWeight: FontWeight.bold);
-    const tabularFigures = [FontFeature.tabularFigures()];
-    final monoStyle = Theme.of(context).textTheme.bodySmall
-        ?.copyWith(fontFeatures: tabularFigures);
-    final emphasizedStyle = Theme.of(context).textTheme.titleMedium
-        ?.copyWith(fontWeight: .bold, fontFeatures: tabularFigures);
-    final normalRowHeight = _valueRowHeight(context, monoStyle);
-    final emphasizedRowHeight = _valueRowHeight(context, emphasizedStyle);
+  Widget _tableCell(
+    int channel,
+    int rowIndex,
+    TextStyle? textStyle, {
+    bool transposed = false,
+  }) {
+    final row = rows[rowIndex];
+    return _TableCellValue(
+      key: rowIndex == 0 ? ValueKey('channel-live-value-$channel') : null,
+      channel: channel,
+      value: row.values[channel],
+      unit: unit,
+      isActive: activeChannels[channel],
+      isStale: row.stale,
+      status: row.limits?[channel],
+      textStyle: textStyle,
+      tappable: !transposed,
+      onTap: () => onToggleChannel(channel),
+    );
+  }
 
-    return Align(
-      heightFactor: 1,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: kContentMaxWidth),
-        child: IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: .stretch,
+  Widget _channelsAsColumns(
+    BuildContext context,
+    TextStyle? headerStyle,
+    TextStyle? monoStyle,
+    TextStyle? emphasizedStyle,
+    double normalRowHeight,
+    double emphasizedRowHeight,
+  ) {
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: .stretch,
+        children: [
+          Column(
+            mainAxisSize: .min,
+            crossAxisAlignment: .start,
             children: [
-              Column(
-                mainAxisSize: .min,
-                crossAxisAlignment: .start,
+              const SizedBox(height: _channelHeaderHeight),
+              for (final row in rows)
+                SizedBox(
+                  height: row.emphasized
+                      ? emphasizedRowHeight
+                      : normalRowHeight,
+                  child: Align(
+                    alignment: .centerLeft,
+                    child: Text(row.label, style: headerStyle),
+                  ),
+                ),
+            ],
+          ),
+          for (int i = 0; i < labels.length; i++)
+            Expanded(
+              child: Stack(
                 children: [
-                  const SizedBox(height: _channelHeaderHeight),
-                  for (final row in rows)
-                    SizedBox(
-                      height: row.emphasized
-                          ? emphasizedRowHeight
-                          : normalRowHeight,
-                      child: Align(
-                        alignment: .centerLeft,
-                        child: Text(row.label, style: headerStyle),
-                      ),
+                  Positioned.fill(
+                    left: 1,
+                    right: 1,
+                    child: DecoratedBox(
+                      key: ValueKey('channel-stats-panel-$i'),
+                      decoration: _channelPanelDecoration(context, i),
                     ),
-                ],
-              ),
-              for (int i = 0; i < channelCount; i++)
-                Expanded(
-                  child: Column(
+                  ),
+                  Column(
                     mainAxisSize: .min,
                     crossAxisAlignment: .stretch,
                     children: [
@@ -251,25 +332,230 @@ class ChannelStatsTable extends StatelessWidget {
                           ),
                         )
                       else
-                        for (final row in rows)
-                          _TableCellValue(
-                            channel: i,
-                            value: row.values[i],
-                            unit: unit,
-                            isActive: activeChannels[i],
-                            isStale: row.stale,
-                            status: row.limits?[i],
-                            textStyle: row.emphasized
-                                ? emphasizedStyle
-                                : monoStyle,
-                            onTap: () => onToggleChannel(i),
+                        for (final (index, row) in rows.indexed)
+                          _tableCell(
+                            i,
+                            index,
+                            row.emphasized ? emphasizedStyle : monoStyle,
                           ),
                     ],
                   ),
-                ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _rowChannelHeader(BuildContext context, int channel) {
+    final scheme = Theme.of(context).colorScheme;
+    final active = activeChannels[channel];
+    return Row(
+      children: [
+        SizedBox(
+          width: 20,
+          height: 16,
+          child: Icon(
+            active ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+            size: 14,
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(width: 4),
+        Expanded(
+          child: Text(
+            labels[channel],
+            maxLines: 1,
+            overflow: .ellipsis,
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+              color: active
+                  ? scheme.onSurface
+                  : scheme.outline.withValues(alpha: 0.7),
+              fontWeight: .w600,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _rowValues(
+    BuildContext context,
+    int channel,
+    TextStyle? monoStyle,
+    TextStyle? emphasizedStyle,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    if (activeChannels[channel] && unassignedChannels[channel]) {
+      final isClipped = unassignedLimits?[channel] == LimitStatus.clipped;
+      final cell = DecoratedBox(
+        key: isClipped ? ValueKey('channel-unassigned-clip-$channel') : null,
+        decoration: BoxDecoration(
+          color: isClipped ? scheme.error : null,
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 1),
+          child: Align(
+            alignment: .centerRight,
+            child: FittedBox(
+              fit: .scaleDown,
+              alignment: .centerRight,
+              child: Text(
+                'No cell specs',
+                maxLines: 1,
+                style: monoStyle?.copyWith(color: scheme.outline),
+              ),
+            ),
+          ),
+        ),
+      );
+      return [
+        Expanded(
+          child: isClipped
+              ? Tooltip(message: _clipMessage(channel), child: cell)
+              : cell,
+        ),
+      ];
+    }
+    return [
+      for (final (index, row) in rows.indexed)
+        Expanded(
+          child: FittedBox(
+            fit: .scaleDown,
+            alignment: .centerRight,
+            child: _tableCell(
+              channel,
+              index,
+              row.emphasized ? emphasizedStyle : monoStyle,
+              transposed: true,
+            ),
+          ),
+        ),
+    ];
+  }
+
+  Widget _rowPanel(
+    BuildContext context,
+    int channel,
+    double height,
+    TextStyle? monoStyle,
+    TextStyle? emphasizedStyle,
+  ) {
+    return Tooltip(
+      message:
+          '${activeChannels[channel] ? 'Hide' : 'Show'} ${rigSlotTitle(channel)}',
+      child: _TappableChannelCell(
+        key: ValueKey('channel-stats-header-$channel'),
+        channel: channel,
+        active: activeChannels[channel],
+        onTap: () => onToggleChannel(channel),
+        child: Container(
+          key: ValueKey('channel-stats-panel-$channel'),
+          height: height,
+          padding: const EdgeInsets.fromLTRB(6, 0, 4, 0),
+          decoration: _channelPanelDecoration(
+            context,
+            channel,
+            withSideStripe: true,
+          ),
+          child: Row(
+            children: [
+              Expanded(flex: 2, child: _rowChannelHeader(context, channel)),
+              ..._rowValues(context, channel, monoStyle, emphasizedStyle),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _channelsAsRows(
+    BuildContext context,
+    TextStyle? headerStyle,
+    TextStyle? monoStyle,
+    TextStyle? emphasizedStyle,
+    double normalRowHeight,
+    double emphasizedRowHeight,
+  ) {
+    final rowHeight = normalRowHeight > emphasizedRowHeight
+        ? normalRowHeight
+        : emphasizedRowHeight;
+    final rowHeaderStyle = headerStyle?.copyWith(
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+      fontWeight: .w600,
+    );
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 9, right: 4, bottom: 2),
+          child: SizedBox(
+            height: 20,
+            child: Row(
+              children: [
+                Expanded(
+                  flex: 2,
+                  child: Text(
+                    'Channel · ${unit.symbol}',
+                    style: rowHeaderStyle,
+                  ),
+                ),
+                for (final row in rows)
+                  Expanded(
+                    child: Text(
+                      row.label,
+                      textAlign: .right,
+                      style: rowHeaderStyle,
+                      maxLines: 1,
+                      overflow: .ellipsis,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        for (int i = 0; i < labels.length; i++)
+          _rowPanel(context, i, rowHeight, monoStyle, emphasizedStyle),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final headerStyle = Theme.of(context).textTheme.labelSmall
+        ?.copyWith(fontWeight: FontWeight.bold);
+    const tabularFigures = [FontFeature.tabularFigures()];
+    final monoStyle = Theme.of(context).textTheme.bodySmall
+        ?.copyWith(fontFeatures: tabularFigures);
+    final emphasizedStyle = Theme.of(context).textTheme.titleMedium
+        ?.copyWith(fontWeight: .bold, fontFeatures: tabularFigures);
+    final normalRowHeight = _valueRowHeight(context, monoStyle);
+    final emphasizedRowHeight = _valueRowHeight(context, emphasizedStyle);
+
+    return Align(
+      heightFactor: 1,
+      child: ConstrainedBox(
+        key: const ValueKey('channel-stats-table-content'),
+        constraints: const BoxConstraints(maxWidth: kContentMaxWidth),
+        child: switch (layout) {
+          StatsTableLayout.channelsAsColumns => _channelsAsColumns(
+            context,
+            headerStyle,
+            monoStyle,
+            emphasizedStyle,
+            normalRowHeight,
+            emphasizedRowHeight,
+          ),
+          StatsTableLayout.channelsAsRows => _channelsAsRows(
+            context,
+            headerStyle,
+            monoStyle,
+            emphasizedStyle,
+            normalRowHeight,
+            emphasizedRowHeight,
+          ),
+        },
       ),
     );
   }
@@ -324,12 +610,10 @@ class _DashedBarPainter extends CustomPainter {
       oldDelegate.color != color;
 }
 
-/// The stats substitute for an active channel with no load cell. Bare text on
-/// the scaffold background: a 1-cell rig in force units leaves three columns
-/// in this state permanently, so any fill/border here reads louder than the
-/// live numbers beside it. "No cell specs" names the missing configuration
-/// (capacity / sensitivity) rather than claiming nothing is wired in — the
-/// device cannot detect whether a cell is plugged in.
+/// The stats substitute for an active channel with no load cell. "No cell
+/// specs" names the missing configuration (capacity / sensitivity) rather than
+/// claiming nothing is wired in — the device cannot detect whether a cell is
+/// plugged in.
 class _UnassignedChannelPanel extends StatelessWidget {
   const new({
     required this.clipped,
@@ -356,6 +640,7 @@ class _UnassignedChannelPanel extends StatelessWidget {
             child: Tooltip(
               message: _clipMessage(channel),
               child: DecoratedBox(
+                key: ValueKey('channel-unassigned-clip-$channel'),
                 decoration: BoxDecoration(
                   color: Theme.of(context).colorScheme.error,
                   borderRadius: BorderRadius.circular(4),
@@ -418,6 +703,7 @@ class _TappableChannelCell extends StatelessWidget {
 
 class _TableCellValue extends StatelessWidget {
   const new({
+    super.key,
     required this.channel,
     required this.value,
     required this.unit,
@@ -425,6 +711,7 @@ class _TableCellValue extends StatelessWidget {
     required this.isStale,
     required this.status,
     required this.textStyle,
+    required this.tappable,
     required this.onTap,
   });
 
@@ -439,6 +726,7 @@ class _TableCellValue extends StatelessWidget {
   /// Status of the samples that produced THIS cell, never a channel-wide flag.
   final LimitStatus? status;
   final TextStyle? textStyle;
+  final bool tappable;
   final VoidCallback onTap;
 
   @override
@@ -486,16 +774,17 @@ class _TableCellValue extends StatelessWidget {
         ),
       ),
     );
-
+    final statusCell = status == LimitStatus.clipped
+        ? Tooltip(message: _clipMessage(channel), child: cell)
+        : status == LimitStatus.overFullScale
+        ? Tooltip(message: _capacityMessage(channel), child: cell)
+        : cell;
+    if (!tappable) return statusCell;
     return _TappableChannelCell(
       channel: channel,
       active: isActive,
       onTap: onTap,
-      child: status == LimitStatus.clipped
-          ? Tooltip(message: _clipMessage(channel), child: cell)
-          : status == LimitStatus.overFullScale
-          ? Tooltip(message: _capacityMessage(channel), child: cell)
-          : cell,
+      child: statusCell,
     );
   }
 }

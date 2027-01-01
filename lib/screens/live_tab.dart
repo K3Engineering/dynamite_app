@@ -597,6 +597,8 @@ class _LiveStatsState extends State<LiveStats> {
               settings.setChannelActive(i, !settings.activeChannels[i]),
           unit: unit,
           unassignedLimits: liveLimits,
+          layout: settings.statsTableLayout,
+          surfaceStyle: settings.statsSurfaceStyle,
           rows: [
             ChannelStatsRow(
               label: 'Live',
