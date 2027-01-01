@@ -126,6 +126,8 @@ jobs:
               artifact: build/app/outputs/apk/store/release/app-store-release.apk }
           - { platform: android-fdroid, os: ubuntu-latest, cmd: "flutter build apk --release --flavor fdroid",
               artifact: build/app/outputs/flutter-apk/app-fdroid-release.apk }
+          - { platform: web,     os: ubuntu-latest,  cmd: "flutter build web --wasm --release --no-deprecated-js-interop --web-content-hash",
+              artifact: build/web }
     steps:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
