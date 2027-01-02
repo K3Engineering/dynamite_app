@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:fake_async/fake_async.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -334,6 +335,30 @@ void main() {
     expect(find.text('Connection info'), findsOneWidget);
     expect(find.text('Board calibration'), findsOneWidget);
     expect(find.widgetWithText(ListTile, 'Firmware'), findsOneWidget);
+
+    String? clipboardText;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+          if (call.method == 'Clipboard.setData') {
+            clipboardText = call.arguments['text'] as String;
+          }
+          return null;
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await tester.tap(find.widgetWithText(TextButton, 'Copy'));
+    await tester.pumpAndSettle();
+    expect(
+      clipboardText,
+      'Model: Dynamite Sampler Demo\n'
+      'Hardware: demo\n'
+      'Firmware: demo\n'
+      'Framework: ESP-IDF demo\n'
+      'Serial: DEMO00000000\n'
+      'Manufacturer: K3 Engineering',
+    );
   });
 
   testWidgets('connected device actions use their intended styles', (

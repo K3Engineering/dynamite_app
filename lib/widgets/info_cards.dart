@@ -1,8 +1,10 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/device_info.dart';
 import '../utils/format.dart';
+import 'snackbars.dart';
 
 /// The connected sampler's static identity, read from the BLE Device
 /// Information service (0x180A) once per link at connect time. Purely
@@ -16,6 +18,19 @@ class DeviceInfoCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final serial = info.serial ?? (kIsWeb ? 'Unavailable on web' : null);
+    final serialColor = info.serial == null && kIsWeb
+        ? Theme.of(context).colorScheme.onSurfaceVariant
+        : null;
+    final clipboardText = [
+      'Model: ${info.model}',
+      'Hardware: ${info.hardwareRev}',
+      'Firmware: ${info.firmwareRev}',
+      'Framework: ${info.frameworkRev ?? '—'}',
+      'Serial: ${serial ?? '—'}',
+      'Manufacturer: ${info.manufacturer}',
+    ].join('\n');
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -25,11 +40,23 @@ class DeviceInfoCard extends StatelessWidget {
             infoRow('Hardware', info.hardwareRev),
             infoRow('Firmware', info.firmwareRev),
             infoRow('Framework', info.frameworkRev),
-            infoRow(
-              'Serial',
-              info.serial ?? (kIsWeb ? 'Unavailable on web' : null),
+            DefaultTextStyle.merge(
+              style: TextStyle(color: serialColor),
+              child: infoRow('Serial', serial),
             ),
             infoRow('Manufacturer', info.manufacturer),
+            const SizedBox(height: 8),
+            Align(
+              alignment: .centerRight,
+              child: TextButton.icon(
+                onPressed: () => runExportAction(context, () async {
+                  await Clipboard.setData(ClipboardData(text: clipboardText));
+                  return 'Device info copied to clipboard';
+                }, errorTitle: 'Device info copy'),
+                icon: const Icon(Icons.copy),
+                label: const Text('Copy'),
+              ),
+            ),
           ],
         ),
       ),
