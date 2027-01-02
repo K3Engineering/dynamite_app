@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/device_info.dart';
@@ -5,9 +6,9 @@ import '../utils/format.dart';
 
 /// The connected sampler's static identity, read from the BLE Device
 /// Information service (0x180A) once per link at connect time. Purely
-/// read-only. The serial is always null on web (0x2A25 is blocklisted
-/// there), and framework is null on firmware predating 0x2A28; either renders
-/// as an em dash.
+/// read-only. Web cannot read serial (0x2A25 is blocklisted), so its null
+/// value is explained in the row; framework renders as an em dash on firmware
+/// predating 0x2A28.
 class DeviceInfoCard extends StatelessWidget {
   const new({super.key, required this.info});
 
@@ -24,7 +25,10 @@ class DeviceInfoCard extends StatelessWidget {
             infoRow('Hardware', info.hardwareRev),
             infoRow('Firmware', info.firmwareRev),
             infoRow('Framework', info.frameworkRev),
-            infoRow('Serial', info.serial),
+            infoRow(
+              'Serial',
+              info.serial ?? (kIsWeb ? 'Unavailable on web' : null),
+            ),
             infoRow('Manufacturer', info.manufacturer),
           ],
         ),
