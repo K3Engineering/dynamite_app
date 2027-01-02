@@ -207,10 +207,11 @@ bool _bytesAt(Uint8List frame, int offset, Uint8List bytes) =>
   if (eq <= 0 || eq == payload.length - 1) {
     throw FormatException('malformed IDX payload: "$payload"');
   }
-  final type = int.tryParse(payload.substring(eq + 1), radix: 16);
+  final key = payload.substring(0, eq);
+  final value = payload.substring(eq + 1);
+  final type = int.tryParse(value, radix: 16);
   if (type == null) throw FormatException('malformed IDX payload: "$payload"');
-
-  return (payload.substring(0, eq), type);
+  return (key, type);
 }
 
 (Map<String, String> data, bool noMore) parseKvsRangePayload(String payload) {
