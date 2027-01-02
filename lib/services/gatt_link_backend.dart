@@ -71,28 +71,10 @@ class KvsFlashTransport {
 
   final KvsClient _client;
 
-  /// Read every key from the Factory and User folders. Throws on
-  /// transport/protocol failure: a store that can't be read completely is
-  /// not the device state, so the connect-time caller fails the connection
-  /// and the save-time caller fails the save — no partial snapshot ever
-  /// diverges silently from the device.
+  /// Read every key from the Factory and User folders.
   Future<KvsSnapshot> readKvsSnapshot() async {
-    final factory = <String, String>{};
-    final user = <String, String>{};
-    for (final folder in const [kvsFolderFactory, kvsFolderUser]) {
-      final target = folder == kvsFolderFactory ? factory : user;
-      final keys = await _client.listKeys(folder);
-      for (final key in keys) {
-        final value = await _client.get(folder, key);
-        // A key that vanished between IDX and GET means another writer
-        // mutated the store mid-read — the reassembled snapshot would not
-        // be coherent, so abort loudly.
-        if (value == null) {
-          throw StateError('KVS key "$key" vanished mid-read in $folder');
-        }
-        target[key] = value;
-      }
-    }
+    final factory = await _client.listFolder(kvsFolderFactory);
+    final user = await _client.listFolder(kvsFolderUser);
     return KvsSnapshot(factory: factory, user: user);
   }
 

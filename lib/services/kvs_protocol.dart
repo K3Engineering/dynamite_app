@@ -13,6 +13,7 @@ const String kvsCmdGet = 'GET';
 const String kvsCmdSet = 'SET';
 const String kvsCmdDelete = 'DEL';
 const String kvsCmdIndex = 'IDX';
+const String kvsCmdRange = 'IDR';
 
 /// Factory information, not factory-resettable: the board calibration. The app
 /// NEVER writes this folder; [_checkWritableFolder] enforces it at the SET/DEL
@@ -91,6 +92,10 @@ String encodeKvsDelete(String folder, String key) {
 /// IDX takes the entry number as hex text (firmware parses base 16).
 String encodeKvsIndex(String folder, int index) =>
     '$kvsCmdIndex$folder${index.toRadixString(16)}';
+
+/// IDX takes the start number as hex text (firmware parses base 16).
+String encodeKvsRange(String folder, int index) =>
+    '$kvsCmdRange$folder${index.toRadixString(16)}';
 
 /// The answer's status byte.
 enum KvsStatus {
@@ -199,11 +204,29 @@ bool _bytesAt(Uint8List frame, int offset, Uint8List bytes) =>
 /// LAST '='. Throws [FormatException] on a malformed payload.
 (String key, int nvsType) parseKvsIndexPayload(String payload) {
   final eq = payload.lastIndexOf('=');
-  final type = eq <= 0 || eq == payload.length - 1
-      ? null
-      : int.tryParse(payload.substring(eq + 1), radix: 16);
-  if (type == null) {
+  if (eq <= 0 || eq == payload.length - 1) {
     throw FormatException('malformed IDX payload: "$payload"');
   }
+  final type = int.tryParse(payload.substring(eq + 1), radix: 16);
+  if (type == null) throw FormatException('malformed IDX payload: "$payload"');
+
   return (payload.substring(0, eq), type);
+}
+
+(Map<String, String> data, bool noMore) parseKvsRangePayload(String payload) {
+  final endOfData = payload.endsWith('\n');
+  final lines = payload.split('\n');
+  final out = <String, String>{};
+  for (final line in lines) {
+    if (line.isEmpty) continue;
+    final eq = line.indexOf('=');
+    if (eq > 0) {
+      final key = line.substring(0, eq);
+      final value = line.substring(eq + 1);
+      out[key] = value;
+    } else {
+      throw FormatException('Invalid key=value: "$line"');
+    }
+  }
+  return (out, endOfData || out.isEmpty);
 }

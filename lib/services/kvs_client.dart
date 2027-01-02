@@ -66,11 +66,25 @@ class KvsClient {
   /// stable within a snapshot.
   Future<List<String>> listKeys(String folder) async {
     final out = <String>[];
-    for (var i = 0; ; ++i) {
-      final response = await _execute(encodeKvsIndex(folder, i));
+    while (true) {
+      final response = await _execute(encodeKvsIndex(folder, out.length));
       response.throwIfBusyOrError();
       if (response.status != KvsStatus.ok) break;
       out.add(parseKvsIndexPayload(response.payload).$1);
+    }
+    return out;
+  }
+
+  Future<Map<String, String>> listFolder(String folder) async {
+    final out = <String, String>{};
+    while (true) {
+      final response = await _execute(encodeKvsRange(folder, out.length));
+      response.throwIfBusyOrError();
+      if (response.status != KvsStatus.ok) break;
+
+      final data = parseKvsRangePayload(response.payload);
+      out.addAll(data.$1);
+      if (data.$2) break;
     }
     return out;
   }
